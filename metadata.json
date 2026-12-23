@@ -1,0 +1,6 @@
+{
+  "name": "VectorAnim Studio",
+  "description": "Offline 2D Character Animation and Video Editing Studio",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

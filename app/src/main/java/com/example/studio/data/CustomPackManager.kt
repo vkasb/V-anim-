@@ -1,0 +1,375 @@
+package com.example.studio.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import com.example.studio.model.CustomCharacterTemplate
+import com.example.studio.model.CustomCreatorKind
+import com.example.studio.model.CustomPartAttachment
+import com.example.studio.model.CustomSceneTemplate
+import com.example.studio.model.SpriteSlot
+import com.example.studio.rig.CustomSpriteSheetCache
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.UUID
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/**
+ * Local persistent library for reusable Custom Scenes created inside Create -> Scene
+ * or imported via portable .zip packs.
+ */
+object CustomSceneRepository {
+  private const val DIR_ROOT = "custom_scenes"
+  private const val DIR_IMAGES = "images"
+  private const val FILE_INDEX = "scenes.json"
+  private const val MAX_SCENE_DIM = 1440
+
+  private fun rootDir(context: Context): File =
+    File(context.filesDir, DIR_ROOT).apply { if (!exists()) mkdirs() }
+
+  fun imagesDir(context: Context): File =
+    File(rootDir(context), DIR_IMAGES).apply { if (!exists()) mkdirs() }
+
+  private fun indexFile(context: Context): File =
+    File(rootDir(context), FILE_INDEX)
+
+  fun listScenes(context: Context): List<CustomSceneTemplate> {
+    val file = indexFile(context)
+    if (!file.exists()) return emptyList()
+    return runCatching { deserializeScenesJson(file.readText()) }.getOrDefault(emptyList())
+  }
+
+  fun saveScene(context: Context, scene: CustomSceneTemplate): List<CustomSceneTemplate> {
+    val list = listScenes(context).toMutableList()
+    val idx = list.indexOfFirst { it.id == scene.id }
+    if (idx >= 0) list[idx] = scene else list.add(0, scene)
+    indexFile(context).writeText(serializeScenesJson(list))
+    return list
+  }
+
+  fun duplicateScene(context: Context, sceneId: String): List<CustomSceneTemplate> {
+    val list = listScenes(context).toMutableList()
+    val src = list.firstOrNull { it.id == sceneId } ?: return list
+    val newPath = src.imagePath?.let { p ->
+      val f = File(p)
+      if (f.exists()) {
+        val dst = File(imagesDir(context), "scene_${UUID.randomUUID()}.png")
+        runCatching { f.copyTo(dst, overwrite = true) }
+        dst.absolutePath
+      } else null
+    }
+    list.add(0, src.copy(id = UUID.randomUUID().toString(), name = "${src.name} Copy", imagePath = newPath, createdAtMs = System.currentTimeMillis()))
+    indexFile(context).writeText(serializeScenesJson(list))
+    return list
+  }
+
+  fun deleteScene(context: Context, sceneId: String): List<CustomSceneTemplate> {
+    val existing = listScenes(context)
+    val removed = existing.firstOrNull { it.id == sceneId }
+    val remaining = existing.filterNot { it.id == sceneId }
+    indexFile(context).writeText(serializeScenesJson(remaining))
+    if (removed?.imagePath != null) {
+      val stillUsed = remaining.any { it.imagePath == removed.imagePath }
+      if (!stillUsed) {
+        CustomSpriteSheetCache.invalidate(removed.imagePath)
+        runCatching { File(removed.imagePath).delete() }
+      }
+    }
+    return remaining
+  }
+
+  fun importSceneImage(context: Context, uri: Uri): String? {
+    return runCatching {
+      val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+      var sample = 1
+      val largest = maxOf(bounds.outWidth, bounds.outHeight)
+      while (largest / sample > MAX_SCENE_DIM * 2 && sample < 16) sample *= 2
+
+      val decoded = BitmapFactory.decodeByteArray(
+        bytes, 0, bytes.size,
+        BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 },
+      ) ?: return null
+
+      val maxDim = maxOf(decoded.width, decoded.height)
+      val finalBmp = if (maxDim > MAX_SCENE_DIM) {
+        val ratio = MAX_SCENE_DIM.toFloat() / maxDim.toFloat()
+        Bitmap.createScaledBitmap(decoded, (decoded.width * ratio).toInt().coerceAtLeast(1), (decoded.height * ratio).toInt().coerceAtLeast(1), true)
+      } else decoded
+
+      val outFile = File(imagesDir(context), "scene_${UUID.randomUUID()}.png")
+      FileOutputStream(outFile).use { fos ->
+        finalBmp.compress(Bitmap.CompressFormat.PNG, 96, fos)
+      }
+      if (finalBmp !== decoded) finalBmp.recycle()
+      decoded.recycle()
+      outFile.absolutePath
+    }.getOrNull()
+  }
+
+  fun serializeScenesJson(list: List<CustomSceneTemplate>): String {
+    val arr = JSONArray()
+    list.forEach { s ->
+      arr.put(
+        JSONObject().apply {
+          put("id", s.id)
+          put("name", s.name)
+          put("imagePath", s.imagePath ?: "")
+          put("bgColorHex", s.bgColorHex)
+          put("zoom", s.zoom.toDouble())
+          put("offsetX", s.offsetX.toDouble())
+          put("offsetY", s.offsetY.toDouble())
+          put("createdAtMs", s.createdAtMs)
+        },
+      )
+    }
+    return arr.toString(2)
+  }
+
+  fun deserializeScenesJson(json: String): List<CustomSceneTemplate> {
+    if (json.isBlank()) return emptyList()
+    val arr = JSONArray(json)
+    val out = mutableListOf<CustomSceneTemplate>()
+    for (i in 0 until arr.length()) {
+      val o = arr.optJSONObject(i) ?: continue
+      out += CustomSceneTemplate(
+        id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+        name = o.optString("name", "Custom Scene"),
+        imagePath = o.optString("imagePath").takeIf { it.isNotBlank() },
+        bgColorHex = o.optLong("bgColorHex", 0xFF1E293B),
+        zoom = o.optDouble("zoom", 1.0).toFloat(),
+        offsetX = o.optDouble("offsetX", 0.0).toFloat(),
+        offsetY = o.optDouble("offsetY", 0.0).toFloat(),
+        createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
+      )
+    }
+    return out
+  }
+}
+
+sealed class ImportedCustomPackResult {
+  data class CharacterImported(val template: CustomCharacterTemplate) : ImportedCustomPackResult()
+  data class SceneImported(val scene: CustomSceneTemplate) : ImportedCustomPackResult()
+  data class Error(val message: String) : ImportedCustomPackResult()
+}
+
+/**
+ * Portable .zip pack exporter/importer so custom characters (with all PNG parts)
+ * and custom scenes (with background image) can be shared or moved to another device.
+ */
+object CustomPackManager {
+  private const val MANIFEST_NAME = "manifest.json"
+  private const val TYPE_CHARACTER = "CHARACTER"
+  private const val TYPE_SCENE = "SCENE"
+
+  fun exportCharacterZip(template: CustomCharacterTemplate, output: OutputStream) {
+    ZipOutputStream(output).use { zos ->
+      val partsArr = JSONArray()
+      template.parts.forEachIndexed { idx, p ->
+        var entryName = ""
+        val srcPath = p.imagePath
+        if (!srcPath.isNullOrBlank()) {
+          val f = File(srcPath)
+          if (f.exists()) {
+            entryName = "assets/part_${idx}_${p.slot.name.lowercase()}.png"
+            zos.putNextEntry(ZipEntry(entryName))
+            f.inputStream().use { it.copyTo(zos) }
+            zos.closeEntry()
+          }
+        }
+        partsArr.put(
+          JSONObject().apply {
+            put("slot", p.slot.name)
+            put("assetEntry", entryName)
+            put("useVectorFallback", p.useVectorFallback)
+            put("visible", p.visible)
+            put("scale", p.scale.toDouble())
+            put("rotationDeg", p.rotationDeg.toDouble())
+            put("offsetXNorm", p.offsetXNorm.toDouble())
+            put("offsetYNorm", p.offsetYNorm.toDouble())
+            put("pivotX", p.pivotX.toDouble())
+            put("pivotY", p.pivotY.toDouble())
+            put("flipH", p.flipH)
+            put("layerOffset", p.layerOffset)
+          },
+        )
+      }
+
+      val manifest = JSONObject().apply {
+        put("packType", TYPE_CHARACTER)
+        put("version", 1)
+        put("name", template.name)
+        put("roleTag", template.roleTag)
+        put("categoryKind", template.categoryKind.name)
+        put("baseTemplateId", template.baseTemplateId ?: "")
+        put("skinColorHex", template.skinColorHex)
+        put("shirtColorHex", template.shirtColorHex)
+        put("pantsColorHex", template.pantsColorHex)
+        put("hairColorHex", template.hairColorHex)
+        put("defaultFrontView", template.defaultFrontView)
+        put("parts", partsArr)
+      }
+      zos.putNextEntry(ZipEntry(MANIFEST_NAME))
+      zos.write(manifest.toString(2).toByteArray(Charsets.UTF_8))
+      zos.closeEntry()
+    }
+  }
+
+  fun exportSceneZip(scene: CustomSceneTemplate, output: OutputStream) {
+    ZipOutputStream(output).use { zos ->
+      var assetEntry = ""
+      val srcPath = scene.imagePath
+      if (!srcPath.isNullOrBlank()) {
+        val f = File(srcPath)
+        if (f.exists()) {
+          assetEntry = "assets/scene_bg.png"
+          zos.putNextEntry(ZipEntry(assetEntry))
+          f.inputStream().use { it.copyTo(zos) }
+          zos.closeEntry()
+        }
+      }
+      val manifest = JSONObject().apply {
+        put("packType", TYPE_SCENE)
+        put("version", 1)
+        put("name", scene.name)
+        put("assetEntry", assetEntry)
+        put("bgColorHex", scene.bgColorHex)
+        put("zoom", scene.zoom.toDouble())
+        put("offsetX", scene.offsetX.toDouble())
+        put("offsetY", scene.offsetY.toDouble())
+      }
+      zos.putNextEntry(ZipEntry(MANIFEST_NAME))
+      zos.write(manifest.toString(2).toByteArray(Charsets.UTF_8))
+      zos.closeEntry()
+    }
+  }
+
+  /**
+   * Reads a .zip pack from [input] safely (ignoring path-traversal entries) and extracts
+   * images into [characterPartsDir] or [sceneImagesDir] based on packType.
+   */
+  fun importPackStream(
+    input: InputStream,
+    characterPartsDir: File,
+    sceneImagesDir: File,
+  ): ImportedCustomPackResult {
+    return runCatching {
+      var manifestJson: String? = null
+      val extractedBytes = mutableMapOf<String, ByteArray>()
+      var totalBytes = 0L
+      val maxTotalBytes = 40L * 1024L * 1024L
+
+      ZipInputStream(input).use { zis ->
+        var entry = zis.nextEntry
+        while (entry != null) {
+          val safeName = entry.name.replace('\\', '/').trimStart('/')
+          if (!entry.isDirectory && !safeName.contains("..")) {
+            val baos = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var read = zis.read(buf)
+            while (read > 0) {
+              totalBytes += read
+              if (totalBytes > maxTotalBytes) {
+                return ImportedCustomPackResult.Error("Pack file is too large (max 40 MB).")
+              }
+              baos.write(buf, 0, read)
+              read = zis.read(buf)
+            }
+            if (safeName == MANIFEST_NAME) {
+              manifestJson = baos.toString(Charsets.UTF_8.name())
+            } else if (safeName.startsWith("assets/")) {
+              extractedBytes[safeName] = baos.toByteArray()
+            }
+          }
+          zis.closeEntry()
+          entry = zis.nextEntry
+        }
+      }
+
+      val jsonText = manifestJson ?: return ImportedCustomPackResult.Error("Invalid pack: missing manifest.json")
+      val o = JSONObject(jsonText)
+      when (o.optString("packType")) {
+        TYPE_CHARACTER -> {
+          characterPartsDir.mkdirs()
+          val arr = o.optJSONArray("parts") ?: JSONArray()
+          val parts = mutableListOf<CustomPartAttachment>()
+          for (i in 0 until arr.length()) {
+            val p = arr.optJSONObject(i) ?: continue
+            val slot = runCatching { SpriteSlot.valueOf(p.optString("slot")) }.getOrNull() ?: continue
+            val assetEntry = p.optString("assetEntry")
+            val localPath = extractedBytes[assetEntry]?.let { bytes ->
+              val dst = File(characterPartsDir, "imp_${slot.name.lowercase()}_${UUID.randomUUID()}.png")
+              dst.writeBytes(bytes)
+              dst.absolutePath
+            }
+            val (dx, dy) = slot.defaultPivot()
+            parts += CustomPartAttachment(
+              slot = slot,
+              imagePath = localPath,
+              useVectorFallback = p.optBoolean("useVectorFallback", true),
+              visible = p.optBoolean("visible", true),
+              scale = p.optDouble("scale", 1.0).toFloat(),
+              rotationDeg = p.optDouble("rotationDeg", 0.0).toFloat(),
+              offsetXNorm = p.optDouble("offsetXNorm", 0.0).toFloat(),
+              offsetYNorm = p.optDouble("offsetYNorm", 0.0).toFloat(),
+              pivotX = p.optDouble("pivotX", dx.toDouble()).toFloat(),
+              pivotY = p.optDouble("pivotY", dy.toDouble()).toFloat(),
+              flipH = p.optBoolean("flipH", false),
+              layerOffset = p.optInt("layerOffset", 0),
+            )
+          }
+          val template = CustomCharacterTemplate(
+            id = UUID.randomUUID().toString(),
+            name = o.optString("name", "Imported Character"),
+            roleTag = o.optString("roleTag", "Imported"),
+            categoryKind = runCatching { CustomCreatorKind.valueOf(o.optString("categoryKind")) }
+              .getOrDefault(CustomCreatorKind.HUMAN),
+            baseTemplateId = o.optString("baseTemplateId").takeIf { it.isNotBlank() },
+            parts = parts,
+            skinColorHex = o.optLong("skinColorHex", 0xFFE2AB83),
+            shirtColorHex = o.optLong("shirtColorHex", 0xFF3B82F6),
+            pantsColorHex = o.optLong("pantsColorHex", 0xFF1E293B),
+            hairColorHex = o.optLong("hairColorHex", 0xFF1C1917),
+            defaultFrontView = o.optBoolean("defaultFrontView", false),
+            createdAtMs = System.currentTimeMillis(),
+          )
+          ImportedCustomPackResult.CharacterImported(template)
+        }
+        TYPE_SCENE -> {
+          sceneImagesDir.mkdirs()
+          val assetEntry = o.optString("assetEntry")
+          val localPath = extractedBytes[assetEntry]?.let { bytes ->
+            val dst = File(sceneImagesDir, "imp_scene_${UUID.randomUUID()}.png")
+            dst.writeBytes(bytes)
+            dst.absolutePath
+          }
+          val scene = CustomSceneTemplate(
+            id = UUID.randomUUID().toString(),
+            name = o.optString("name", "Imported Scene"),
+            imagePath = localPath,
+            bgColorHex = o.optLong("bgColorHex", 0xFF1E293B),
+            zoom = o.optDouble("zoom", 1.0).toFloat(),
+            offsetX = o.optDouble("offsetX", 0.0).toFloat(),
+            offsetY = o.optDouble("offsetY", 0.0).toFloat(),
+            createdAtMs = System.currentTimeMillis(),
+          )
+          ImportedCustomPackResult.SceneImported(scene)
+        }
+        else -> ImportedCustomPackResult.Error("Unknown pack type.")
+      }
+    }.getOrElse {
+      ImportedCustomPackResult.Error(it.message ?: "Failed to import pack.")
+    }
+  }
+}

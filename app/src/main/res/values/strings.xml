@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">VectorAnim Studio</string>
+    <string name="studio_title">VectorAnim Studio</string>
+    <string name="offline_badge">100% OFFLINE</string>
+    <string name="tab_create">Create</string>
+    <string name="tab_animate">Animate</string>
+    <string name="tab_editor_fx">Editor FX</string>
+    <string name="tab_voice">Voice</string>
+    <string name="tab_timeline">Timeline</string>
+    <string name="action_undo">Undo</string>
+    <string name="action_redo">Redo</string>
+    <string name="action_play">Play</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_export">Export</string>
+    <string name="action_save">Save Project</string>
+    <string name="mic_permission_needed">Microphone permission is required for offline voice recording.</string>
+</resources>

@@ -1,0 +1,3118 @@
+package com.example.studio.ui
+
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.studio.audio.AudioMixerAndTtsEngine
+import com.example.studio.audio.OfflineMicRecorder
+import com.example.studio.audio.VoiceToAnimationEngine
+import com.example.studio.data.CustomCharacterRepository
+import com.example.studio.data.CustomPackManager
+import com.example.studio.data.CustomSceneRepository
+import com.example.studio.data.ImportedCustomPackResult
+import com.example.studio.data.LocalProjectRepository
+import com.example.studio.model.CustomCharacterTemplate
+import com.example.studio.model.CustomCreatorKind
+import com.example.studio.model.CustomSceneTemplate
+import com.example.studio.render.StudioItemPreviewCache
+import com.example.studio.data.ProjectSummary
+import com.example.studio.export.ExportConfig
+import com.example.studio.export.ExportResult
+import com.example.studio.export.VideoExporter
+import com.example.studio.model.ActionKeyframe
+import com.example.studio.model.AspectRatioPreset
+import com.example.studio.model.AttachBone
+import com.example.studio.model.AudioClipTrack
+import com.example.studio.model.BackgroundPreset
+import com.example.studio.model.BoneId
+import com.example.studio.model.BottomMenuCategory
+import com.example.studio.model.BottomSubTool
+import com.example.studio.model.CameraKeyframe
+import com.example.studio.model.CharacterAction
+import com.example.studio.model.CharacterRigStyle
+import com.example.studio.model.ColorFilterPreset
+import com.example.studio.model.ExportFrameRate
+import com.example.studio.model.ExportResolution
+import com.example.studio.model.ExpressionKeyframe
+import com.example.studio.model.FacialExpression
+import com.example.studio.model.InterpolationCurve
+import com.example.studio.model.LinkKeyframe
+import com.example.studio.model.LiveNatureFx
+import com.example.studio.model.LowerActionKeyframe
+import com.example.studio.model.LowerBodyAction
+import com.example.studio.model.OverlayEffectPreset
+import com.example.studio.model.ParticlePreset
+import com.example.studio.model.PoseKeyframe
+import com.example.studio.model.PropCategory
+import com.example.studio.model.SavedImageAsset
+import com.example.studio.model.SpritePartCrop
+import com.example.studio.model.StageElement
+import com.example.studio.model.StageElementType
+import com.example.studio.model.StickerPreset
+import com.example.studio.model.StudioProject
+import com.example.studio.model.TransformKeyframe
+import com.example.studio.model.TransitionType
+import com.example.studio.model.UpperActionKeyframe
+import com.example.studio.model.UpperBodyAction
+import com.example.studio.model.VoiceEffect
+import com.example.studio.model.VolumeKeyframe
+import com.example.studio.rig.BuiltInCharacterPreset
+import com.example.studio.rig.CharacterPresetCatalog
+import com.example.studio.rig.ChromaToonsRigEngine
+import com.example.studio.rig.CustomSpriteSheetCache
+import com.example.studio.rig.EvaluatedRigWorld
+import com.example.studio.rig.SkeletonPose
+import com.example.studio.timeline.EvaluatedElementState
+import com.example.studio.timeline.ProximityLinkCandidate
+import com.example.studio.timeline.TimelineAndCameraMath
+import com.example.studio.timeline.TimelineLanePlanner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
+import kotlin.math.abs
+
+sealed class ExportUiState {
+  data object Idle : ExportUiState()
+  data class Exporting(val progress: Float, val status: String) : ExportUiState()
+  data class Success(val result: ExportResult) : ExportUiState()
+  data class Error(val message: String) : ExportUiState()
+}
+
+data class StudioUiState(
+  val project: StudioProject = LocalProjectRepository.createStarterProject(),
+  val projectSummaries: List<ProjectSummary> = emptyList(),
+  val savedImages: List<SavedImageAsset> = emptyList(),
+  val playheadMs: Long = 0L,
+  val isPlaying: Boolean = false,
+  val isFullscreenPreview: Boolean = false,
+  val selectedElementId: String? = null,
+  val selectedAudioTrackId: String? = null,
+  val selectedTimelineLane: Int? = null,
+  val selectedKeyframeTimeMs: Long? = null,
+  val selectedKeyframeTimeMs: Long? = null,
+  val selectedAudioLane: Int? = null,
+  val selectedBone: BoneId? = null,
+  val ikEditMode: Boolean = false,
+  val proximityLinkCandidate: ProximityLinkCandidate? = null,
+  val activeCategory: BottomMenuCategory? = null,
+  val activeSubTool: BottomSubTool? = null,
+  val autoKeyframe: Boolean = false,
+  val showProjectsSheet: Boolean = false,
+  val showExportSheet: Boolean = false,
+  val showHomeScreen: Boolean = true,
+  val isMainMenuOpen: Boolean = false,
+  val activeSubMenuCategory: BottomMenuCategory? = null,
+  val showEditModeDialog: Boolean = false,
+  val showCreateKindDialog: Boolean = false,
+  val showCustomCharacterCreator: Boolean = false,
+  val creatorInitialKind: CustomCreatorKind = CustomCreatorKind.HUMAN,
+  val editingCustomCharacter: CustomCharacterTemplate? = null,
+  val customCharacters: List<CustomCharacterTemplate> = emptyList(),
+  val showCustomSceneCreator: Boolean = false,
+  val editingCustomScene: CustomSceneTemplate? = null,
+  val customScenes: List<CustomSceneTemplate> = emptyList(),
+  val openCustomListSignal: Int = 0,
+  val statusBannerMessage: String? = null,
+  val spriteEditorElementId: String? = null,
+  val timelineZoomPxPerSec: Float = 96f,
+  val canUndo: Boolean = false,
+  val canRedo: Boolean = false,
+  val isRecordingMic: Boolean = false,
+  val isProcessingAudio: Boolean = false,
+  val voiceStatusMessage: String? = null,
+  val selectedCurve: InterpolationCurve = InterpolationCurve.LINEAR,
+  val copiedTransformKeyframe: TransformKeyframe? = null,
+  val exportResolution: ExportResolution = ExportResolution.HD_720P,
+  val exportFrameRate: ExportFrameRate = ExportFrameRate.FPS_30,
+  val exportState: ExportUiState = ExportUiState.Idle,
+)
+
+class StudioViewModel(application: Application) : AndroidViewModel(application) {
+
+  private val appContext: Context = application.applicationContext
+  val audioEngine = AudioMixerAndTtsEngine(appContext)
+  private val micRecorder = OfflineMicRecorder()
+
+  private val undoStack = ArrayDeque<StudioProject>()
+  private val redoStack = ArrayDeque<StudioProject>()
+  private var playbackJob: Job? = null
+  private var exportJob: Job? = null
+  private var audioProcessJob: Job? = null
+
+  private val _uiState = MutableStateFlow(StudioUiState())
+  val uiState: StateFlow<StudioUiState> = _uiState.asStateFlow()
+
+  init {
+    val loaded = LocalProjectRepository.loadActiveProject(appContext)
+    val summaries = LocalProjectRepository.listProjects(appContext)
+    val savedImgs = LocalProjectRepository.listSavedImages(appContext)
+    val savedCustomChars = CustomCharacterRepository.listTemplates(appContext)
+    val savedCustomScenes = CustomSceneRepository.listScenes(appContext)
+    val firstChar = loaded.elements.firstOrNull { it.type == StageElementType.CHARACTER }?.id
+      ?: loaded.elements.firstOrNull { it.type != StageElementType.BACKGROUND }?.id
+      ?: loaded.elements.firstOrNull()?.id
+    _uiState.update {
+      it.copy(
+        project = loaded,
+        projectSummaries = summaries,
+        savedImages = savedImgs,
+        customCharacters = savedCustomChars,
+        customScenes = savedCustomScenes,
+        selectedElementId = firstChar,
+        selectedAudioTrackId = loaded.audioTracks.firstOrNull()?.id,
+      )
+    }
+  }
+
+  companion object {
+    const val MAX_PROJECT_DURATION_MS = 3_600_000L // 60 minutes for long stories
+  }
+
+  private fun commitProject(
+    recordUndo: Boolean = true,
+    transform: (StudioProject) -> StudioProject,
+  ) {
+    val current = _uiState.value.project
+    val rawUpdated = transform(current)
+    val autoDur = rawUpdated.effectiveContentDurationMs()
+    val updated = if (rawUpdated.durationMs != autoDur) rawUpdated.copy(durationMs = autoDur) else rawUpdated
+    if (updated == current) return
+    if (recordUndo) {
+      if (undoStack.size >= 40) undoStack.removeFirst()
+      undoStack.addLast(current)
+      redoStack.clear()
+    }
+    _uiState.update {
+      it.copy(
+        project = updated,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
+    }
+    viewModelScope.launch(Dispatchers.IO) {
+      LocalProjectRepository.saveProject(appContext, updated)
+      val list = LocalProjectRepository.listProjects(appContext)
+      _uiState.update { it.copy(projectSummaries = list) }
+    }
+  }
+
+  fun undo() {
+    if (undoStack.isEmpty()) return
+    val prev = undoStack.removeLast()
+    redoStack.addLast(_uiState.value.project)
+    _uiState.update {
+      it.copy(project = prev, canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty())
+    }
+    viewModelScope.launch(Dispatchers.IO) {
+      LocalProjectRepository.saveProject(appContext, prev)
+    }
+  }
+
+  fun redo() {
+    if (redoStack.isEmpty()) return
+    val next = redoStack.removeLast()
+    undoStack.addLast(_uiState.value.project)
+    _uiState.update {
+      it.copy(project = next, canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty())
+    }
+    viewModelScope.launch(Dispatchers.IO) {
+      LocalProjectRepository.saveProject(appContext, next)
+    }
+  }
+
+  // ---- Clickable Expandable Bottom Menu & Sub-Tools ----
+
+  fun selectMenuCategory(category: BottomMenuCategory) {
+    _uiState.update { state ->
+      if (state.activeCategory == category) {
+        state.copy(activeCategory = null, activeSubTool = null)
+      } else {
+        val defaultSub = BottomSubTool.entries.first { it.category == category }
+        state.copy(activeCategory = category, activeSubTool = defaultSub)
+      }
+    }
+  }
+
+  fun selectSubTool(subTool: BottomSubTool) {
+    _uiState.update { it.copy(activeCategory = subTool.category, activeSubTool = subTool) }
+  }
+
+  fun closeMenuDrawer() {
+    _uiState.update { it.copy(activeCategory = null, activeSubTool = null) }
+  }
+
+  fun toggleAutoKeyframe() {
+    _uiState.update { it.copy(autoKeyframe = !it.autoKeyframe) }
+  }
+
+  fun toggleFullscreenPreview() {
+    _uiState.update { it.copy(isFullscreenPreview = !it.isFullscreenPreview) }
+  }
+
+  fun openProjectsSheet() {
+    val list = LocalProjectRepository.listProjects(appContext)
+    _uiState.update { it.copy(showProjectsSheet = true, projectSummaries = list) }
+  }
+
+  fun closeProjectsSheet() {
+    _uiState.update { it.copy(showProjectsSheet = false) }
+  }
+
+  fun openExportSheet() {
+    _uiState.update { it.copy(showExportSheet = true) }
+  }
+
+  fun closeExportSheet() {
+    _uiState.update { it.copy(showExportSheet = false) }
+  }
+
+  fun openSpriteSheetEditor(elementId: String) {
+    _uiState.update { it.copy(spriteEditorElementId = elementId) }
+  }
+
+  fun closeSpriteSheetEditor() {
+    _uiState.update { it.copy(spriteEditorElementId = null) }
+  }
+
+  fun renameCurrentProject(newTitle: String) {
+    val trimmed = newTitle.trim().ifBlank { return }
+    commitProject { it.copy(title = trimmed) }
+  }
+
+  fun openHomeScreen() {
+    pausePlayback()
+    val list = LocalProjectRepository.listProjects(appContext)
+    _uiState.update {
+      it.copy(
+        showHomeScreen = true,
+        projectSummaries = list,
+        showProjectsSheet = false,
+        showExportSheet = false,
+      )
+    }
+  }
+
+  fun closeHomeScreen() {
+    _uiState.update { it.copy(showHomeScreen = false) }
+  }
+
+  fun createNewProjectWithRatio(
+    title: String,
+    ratio: AspectRatioPreset,
+    isVideoEditor: Boolean = false,
+  ) {
+    pausePlayback()
+    val base = if (isVideoEditor) {
+      LocalProjectRepository.createBlankVideoEditorProject(title)
+    } else {
+      LocalProjectRepository.createBlankProject(title)
+    }
+    val created = base.copy(aspectRatio = ratio)
+    LocalProjectRepository.saveProject(appContext, created)
+    undoStack.clear()
+    redoStack.clear()
+    val firstSel = created.elements.firstOrNull { it.type == StageElementType.CHARACTER }?.id
+      ?: created.elements.firstOrNull()?.id
+    _uiState.update {
+      it.copy(
+        project = created,
+        projectSummaries = LocalProjectRepository.listProjects(appContext),
+        playheadMs = 0L,
+        selectedElementId = firstSel,
+        selectedAudioTrackId = null,
+        selectedBone = null,
+        canUndo = false,
+        canRedo = false,
+        showProjectsSheet = false,
+        showHomeScreen = false,
+        activeCategory = if (isVideoEditor) BottomMenuCategory.CREATE else null,
+        activeSubTool = if (isVideoEditor) BottomSubTool.MEDIA_IMPORT else null,
+      )
+    }
+  }
+
+  fun createNewProject(title: String) {
+    pausePlayback()
+    val created = LocalProjectRepository.createBlankProject(title)
+    LocalProjectRepository.saveProject(appContext, created)
+    undoStack.clear()
+    redoStack.clear()
+    val firstChar = created.elements.firstOrNull { it.type == StageElementType.CHARACTER }?.id
+    _uiState.update {
+      it.copy(
+        project = created,
+        projectSummaries = LocalProjectRepository.listProjects(appContext),
+        playheadMs = 0L,
+        selectedElementId = firstChar,
+        selectedAudioTrackId = null,
+        selectedBone = null,
+        canUndo = false,
+        canRedo = false,
+        showProjectsSheet = false,
+        showHomeScreen = false,
+      )
+    }
+  }
+
+  fun createNewVideoEditProject(title: String) {
+    pausePlayback()
+    val created = LocalProjectRepository.createBlankVideoEditorProject(title)
+    LocalProjectRepository.saveProject(appContext, created)
+    undoStack.clear()
+    redoStack.clear()
+    _uiState.update {
+      it.copy(
+        project = created,
+        projectSummaries = LocalProjectRepository.listProjects(appContext),
+        playheadMs = 0L,
+        selectedElementId = created.elements.firstOrNull()?.id,
+        selectedAudioTrackId = null,
+        selectedBone = null,
+        canUndo = false,
+        canRedo = false,
+        showProjectsSheet = false,
+        showHomeScreen = false,
+        activeCategory = BottomMenuCategory.CREATE,
+        activeSubTool = BottomSubTool.MEDIA_IMPORT,
+      )
+    }
+  }
+
+  fun openProject(projectId: String) {
+    pausePlayback()
+    val loaded = LocalProjectRepository.loadProjectById(appContext, projectId) ?: return
+    LocalProjectRepository.saveProject(appContext, loaded)
+    undoStack.clear()
+    redoStack.clear()
+    val firstChar = loaded.elements.firstOrNull { it.type == StageElementType.CHARACTER }?.id
+      ?: loaded.elements.firstOrNull { it.type != StageElementType.BACKGROUND }?.id
+      ?: loaded.elements.firstOrNull()?.id
+    _uiState.update {
+      it.copy(
+        project = loaded,
+        projectSummaries = LocalProjectRepository.listProjects(appContext),
+        playheadMs = 0L,
+        selectedElementId = firstChar,
+        selectedAudioTrackId = loaded.audioTracks.firstOrNull()?.id,
+        selectedBone = null,
+        canUndo = false,
+        canRedo = false,
+        showProjectsSheet = false,
+        showHomeScreen = false,
+      )
+    }
+  }
+
+  fun duplicateCurrentProject() {
+    pausePlayback()
+    val copy = LocalProjectRepository.duplicateProject(appContext, _uiState.value.project)
+    undoStack.clear()
+    redoStack.clear()
+    _uiState.update {
+      it.copy(
+        project = copy,
+        projectSummaries = LocalProjectRepository.listProjects(appContext),
+        playheadMs = 0L,
+        canUndo = false,
+        canRedo = false,
+        showProjectsSheet = false,
+        showHomeScreen = false,
+      )
+    }
+  }
+
+  fun deleteProjectById(projectId: String) {
+    LocalProjectRepository.deleteProject(appContext, projectId)
+    val summaries = LocalProjectRepository.listProjects(appContext)
+    if (summaries.isEmpty()) {
+      pausePlayback()
+      undoStack.clear()
+      redoStack.clear()
+      _uiState.update {
+        it.copy(
+          project = LocalProjectRepository.createBlankProject("New Scene"),
+          projectSummaries = emptyList(),
+          selectedElementId = null,
+          selectedAudioTrackId = null,
+          selectedBone = null,
+          playheadMs = 0L,
+          canUndo = false,
+          canRedo = false,
+          showProjectsSheet = false,
+          showHomeScreen = true,
+        )
+      }
+      return
+    }
+    if (_uiState.value.project.id == projectId) {
+      val nextProj = LocalProjectRepository.loadExistingActiveProject(appContext)
+        ?: LocalProjectRepository.loadActiveProject(appContext)
+      LocalProjectRepository.setActiveProjectId(appContext, nextProj.id)
+      val firstChar = nextProj.elements.firstOrNull { it.type == StageElementType.CHARACTER }?.id
+        ?: nextProj.elements.firstOrNull()?.id
+      _uiState.update {
+        it.copy(
+          project = nextProj,
+          projectSummaries = summaries,
+          selectedElementId = firstChar,
+          selectedAudioTrackId = nextProj.audioTracks.firstOrNull()?.id,
+          selectedBone = null,
+          playheadMs = 0L,
+        )
+      }
+    } else {
+      _uiState.update { it.copy(projectSummaries = summaries) }
+    }
+  }
+
+  // ---- Selection & Playback ----
+
+  fun selectElement(elementId: String?) {
+    val lane = elementId?.let { id ->
+      TimelineLanePlanner.resolveElementLanes(_uiState.value.project.elements)[id]
+    }
+    _uiState.update {
+      it.copy(
+        selectedElementId = elementId,
+        selectedTimelineLane = lane ?: it.selectedTimelineLane,
+        selectedKeyframeTimeMs = null,
+        selectedBone = null,
+        proximityLinkCandidate = null,
+      )
+    }
+  }
+
+  fun selectTimelineLane(lane: Int?) {
+    if (lane == null) {
+      _uiState.update { it.copy(selectedTimelineLane = null) }
+      return
+    }
+    val state = _uiState.value
+    val laneMap = TimelineLanePlanner.resolveElementLanes(state.project.elements)
+    val t = state.playheadMs
+    val atPlayhead = state.project.elements.firstOrNull { laneMap[it.id] == lane && t in it.startMs..it.endMs }
+    _uiState.update {
+      it.copy(
+        selectedTimelineLane = lane,
+        selectedElementId = atPlayhead?.id,
+        selectedBone = null,
+        proximityLinkCandidate = null,
+      )
+    }
+  }
+
+  fun selectAudioTrack(trackId: String?) {
+    val lane = trackId?.let { id ->
+      TimelineLanePlanner.resolveAudioLanes(_uiState.value.project.audioTracks)[id]
+    }
+    _uiState.update {
+      it.copy(
+        selectedAudioTrackId = trackId,
+        selectedAudioLane = lane ?: it.selectedAudioLane,
+      )
+    }
+  }
+
+  fun selectAudioLane(lane: Int?) {
+    if (lane == null) {
+      _uiState.update { it.copy(selectedAudioLane = null) }
+      return
+    }
+    val state = _uiState.value
+    val laneMap = TimelineLanePlanner.resolveAudioLanes(state.project.audioTracks)
+    val t = state.playheadMs
+    val atPlayhead = state.project.audioTracks.firstOrNull { laneMap[it.id] == lane && t in it.startMs..it.endMs }
+    _uiState.update {
+      it.copy(
+        selectedAudioLane = lane,
+        selectedAudioTrackId = atPlayhead?.id,
+      )
+    }
+  }
+
+  fun selectBone(boneId: BoneId?) {
+    _uiState.update { it.copy(selectedBone = boneId) }
+  }
+
+  fun deselectAll() {
+    _uiState.update {
+      it.copy(
+        selectedElementId = null,
+        selectedAudioTrackId = null,
+        selectedTimelineLane = null,
+        selectedAudioLane = null,
+        selectedBone = null,
+        proximityLinkCandidate = null,
+      )
+    }
+  }
+
+  fun toggleIkEditMode() {
+    _uiState.update {
+      val next = !it.ikEditMode
+      it.copy(ikEditMode = next, selectedBone = if (next) it.selectedBone else null)
+    }
+  }
+
+  fun updateProximityLinkCandidate(states: List<EvaluatedElementState>, stageHeightPx: Float) {
+    val selId = _uiState.value.selectedElementId
+    val cand = if (selId != null) {
+      TimelineAndCameraMath.findNearestBoneLinkCandidate(states, selId, stageHeightPx)
+    } else null
+    if (_uiState.value.proximityLinkCandidate != cand) {
+      _uiState.update { it.copy(proximityLinkCandidate = cand) }
+    }
+  }
+
+  fun clearProximityLinkCandidate() {
+    if (_uiState.value.proximityLinkCandidate != null) {
+      _uiState.update { it.copy(proximityLinkCandidate = null) }
+    }
+  }
+
+  fun snapSelectedToProximityBone() {
+    val cand = _uiState.value.proximityLinkCandidate ?: return
+    val selId = _uiState.value.selectedElementId ?: return
+    val sel = _uiState.value.project.elements.firstOrNull { it.id == selId } ?: return
+    val t = _uiState.value.playheadMs
+    val selEval = TimelineAndCameraMath.evaluateTransform(sel.transformKeyframes, t)
+    val parent = _uiState.value.project.elements.firstOrNull { it.id == cand.parentElementId }
+    val parentEval = parent?.let { TimelineAndCameraMath.evaluateTransform(it.transformKeyframes, t) }
+    val parentHeightFactor = if (parent?.type == StageElementType.CHARACTER) {
+      parent.rigStyle.heightFactor.coerceIn(0.4f, 1.8f)
+    } else 1f
+    val effectiveParentScale = (parentEval?.scale ?: 1f) * parentHeightFactor
+    val relScale = if (parentEval != null && effectiveParentScale > 0.05f) {
+      (selEval.scale / effectiveParentScale).coerceIn(0.08f, 4f)
+    } else 1f
+    setLinkAtPlayhead(
+      parentId = cand.parentElementId,
+      attachBone = cand.attachBone,
+      offsetX = cand.localOffsetX,
+      offsetY = cand.localOffsetY,
+      offsetRotDeg = cand.localRotationDeg,
+      offsetScale = relScale,
+      wholeClip = true,
+    )
+    _uiState.update { it.copy(proximityLinkCandidate = null) }
+  }
+
+  fun setTimelineZoom(pxPerSec: Float) {
+    _uiState.update { it.copy(timelineZoomPxPerSec = pxPerSec.coerceIn(12f, 320f)) }
+  }
+
+  fun seekTo(ms: Long) {
+    val clamped = ms.coerceIn(0L, MAX_PROJECT_DURATION_MS)
+    _uiState.update {
+      val keepSelKf = it.selectedKeyframeTimeMs != null && abs(clamped - it.selectedKeyframeTimeMs) <= 20L
+      it.copy(
+        playheadMs = clamped,
+        selectedKeyframeTimeMs = if (keepSelKf) it.selectedKeyframeTimeMs else null,
+      )
+    }
+  }
+
+  fun selectKeyframeAt(elementId: String?, timeMs: Long) {
+    val clamped = timeMs.coerceIn(0L, MAX_PROJECT_DURATION_MS)
+    val lane = elementId?.let { id ->
+      TimelineLanePlanner.resolveElementLanes(_uiState.value.project.elements)[id]
+    }
+    _uiState.update {
+      it.copy(
+        selectedElementId = elementId ?: it.selectedElementId,
+        selectedTimelineLane = lane ?: it.selectedTimelineLane,
+        playheadMs = clamped,
+        selectedKeyframeTimeMs = clamped,
+      )
+    }
+  }
+
+  fun stepFrame(deltaFrames: Int) {
+    val frameMs = (1000L / _uiState.value.exportFrameRate.fps).coerceAtLeast(16L)
+    seekTo(_uiState.value.playheadMs + deltaFrames * frameMs)
+  }
+
+  fun togglePlayPause() {
+    if (_uiState.value.isPlaying) pausePlayback() else startPlayback()
+  }
+
+  private fun startPlayback() {
+    playbackJob?.cancel()
+    val contentDur = _uiState.value.project.effectiveContentDurationMs()
+    val startMs = if (_uiState.value.playheadMs >= contentDur - 40L) 0L else _uiState.value.playheadMs
+    _uiState.update { it.copy(isPlaying = true, playheadMs = startMs) }
+
+    audioEngine.startRealtimePlayback(
+      scope = viewModelScope,
+      tracks = _uiState.value.project.audioTracks,
+      startTimeMs = startMs,
+      currentTimeProvider = { _uiState.value.playheadMs },
+    )
+
+    playbackJob = viewModelScope.launch {
+      var lastTick = System.nanoTime()
+      while (isActive && _uiState.value.isPlaying) {
+        delay(16L)
+        val now = System.nanoTime()
+        val dtMs = ((now - lastTick) / 1_000_000L).coerceIn(1L, 80L)
+        lastTick = now
+        val dur = _uiState.value.project.effectiveContentDurationMs()
+        val nextMs = _uiState.value.playheadMs + dtMs
+        if (nextMs >= dur) {
+          _uiState.update { it.copy(playheadMs = 0L) }
+          audioEngine.startRealtimePlayback(
+            scope = viewModelScope,
+            tracks = _uiState.value.project.audioTracks,
+            startTimeMs = 0L,
+            currentTimeProvider = { _uiState.value.playheadMs },
+          )
+        } else {
+          _uiState.update { it.copy(playheadMs = nextMs) }
+        }
+      }
+    }
+  }
+
+  fun pausePlayback() {
+    playbackJob?.cancel()
+    playbackJob = null
+    audioEngine.stopRealtimePlayback()
+    _uiState.update { it.copy(isPlaying = false) }
+  }
+
+  fun updateAspectRatio(preset: AspectRatioPreset) {
+    commitProject { it.copy(aspectRatio = preset) }
+  }
+
+  fun updateProjectDuration(durationMs: Long) {
+    val clamped = durationMs.coerceIn(1_000L, MAX_PROJECT_DURATION_MS)
+    commitProject { proj -> proj.copy(durationMs = clamped) }
+  }
+
+  fun updateSelectedCurve(curve: InterpolationCurve) {
+    _uiState.update { it.copy(selectedCurve = curve) }
+    val id = _uiState.value.selectedElementId ?: return
+    val t = _uiState.value.playheadMs
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id) el else {
+            el.copy(
+              transformKeyframes = el.transformKeyframes.map { kf ->
+                if (abs(kf.timeMs - t) < 80L) kf.copy(curve = curve) else kf
+              },
+              poseKeyframes = el.poseKeyframes.map { kf ->
+                if (abs(kf.timeMs - t) < 80L) kf.copy(curve = curve) else kf
+              },
+            )
+          }
+        },
+      )
+    }
+  }
+
+  // ---- Element Creation & Video Editor FX ----
+
+  private fun pickLaneForNewElementInProject(
+    proj: StudioProject,
+    startMs: Long,
+    endMs: Long,
+    preferredOverride: Int? = null,
+  ): Int {
+    val preferred = preferredOverride
+      ?: _uiState.value.selectedTimelineLane
+      ?: _uiState.value.selectedElementId?.let { TimelineLanePlanner.resolveElementLanes(proj.elements)[it] }
+    return TimelineLanePlanner.pickLaneForNewElement(proj.elements, preferred, startMs, endMs)
+  }
+
+  fun addCharacter(preset: BuiltInCharacterPreset) {
+    val t = _uiState.value.playheadMs
+    val dur = _uiState.value.project.durationMs
+    val endMs = if (t == 0L) maxOf(dur, 8_000L) else (t + 6_000L).coerceAtMost(MAX_PROJECT_DURATION_MS)
+    val newZ = (_uiState.value.project.elements.maxOfOrNull { it.zOrder } ?: 0) + 1
+    var createdId = ""
+    commitProject { proj ->
+      val lane = pickLaneForNewElementInProject(proj, t, endMs)
+      val el = StageElement(
+        name = preset.name,
+        type = StageElementType.CHARACTER,
+        zOrder = newZ,
+        timelineLane = lane,
+        startMs = t,
+        endMs = endMs,
+        rigStyle = preset.style,
+        transformKeyframes = listOf(TransformKeyframe(timeMs = t, x = 0.5f, y = 0.78f, scale = 0.95f)),
+      )
+      createdId = el.id
+      proj.copy(elements = proj.elements + el)
+    }
+    if (createdId.isNotEmpty()) selectElement(createdId)
+  }
+
+  fun toggleMainMenu() {
+    _uiState.update { it.copy(isMainMenuOpen = !it.isMainMenuOpen) }
+  }
+
+  fun closeMainMenu() {
+    _uiState.update { it.copy(isMainMenuOpen = false) }
+  }
+
+  fun openCreateKindDialog() {
+    _uiState.update {
+      it.copy(
+        isMainMenuOpen = false,
+        activeSubMenuCategory = null,
+        showEditModeDialog = false,
+        showCreateKindDialog = true,
+      )
+    }
+  }
+
+  fun closeCreateKindDialog() {
+    _uiState.update { it.copy(showCreateKindDialog = false) }
+  }
+
+  fun openSubMenuDialog(category: BottomMenuCategory) {
+    _uiState.update {
+      it.copy(
+        isMainMenuOpen = false,
+        showCreateKindDialog = false,
+        showEditModeDialog = false,
+        activeSubMenuCategory = category,
+      )
+    }
+  }
+
+  fun closeSubMenuDialog() {
+    _uiState.update { it.copy(activeSubMenuCategory = null) }
+  }
+
+  fun openEditMode() {
+    _uiState.update {
+      it.copy(
+        isMainMenuOpen = false,
+        activeSubMenuCategory = null,
+        showCreateKindDialog = false,
+        showEditModeDialog = true,
+      )
+    }
+  }
+
+  fun closeEditMode() {
+    _uiState.update { it.copy(showEditModeDialog = false) }
+  }
+
+  fun clearStatusBanner() {
+    _uiState.update { it.copy(statusBannerMessage = null) }
+  }
+
+  fun showStatusBanner(msg: String) {
+    _uiState.update { it.copy(statusBannerMessage = msg) }
+  }
+
+  fun openCustomCharacterCreator(
+    template: CustomCharacterTemplate? = null,
+    kind: CustomCreatorKind = template?.categoryKind ?: CustomCreatorKind.HUMAN,
+  ) {
+    if (_uiState.value.isPlaying) pausePlayback()
+    _uiState.update {
+      it.copy(
+        isMainMenuOpen = false,
+        activeSubMenuCategory = null,
+        showEditModeDialog = false,
+        showCreateKindDialog = false,
+        showCustomCharacterCreator = true,
+        creatorInitialKind = kind,
+        editingCustomCharacter = template,
+      )
+    }
+  }
+
+  fun closeCustomCharacterCreator() {
+    _uiState.update {
+      it.copy(
+        showCustomCharacterCreator = false,
+        editingCustomCharacter = null,
+      )
+    }
+  }
+
+  fun saveCustomCharacter(template: CustomCharacterTemplate, addToStage: Boolean) {
+    StudioItemPreviewCache.invalidate("custom_char_${template.id}")
+    val updatedList = CustomCharacterRepository.saveTemplate(appContext, template)
+    _uiState.update {
+      it.copy(
+        customCharacters = updatedList,
+        showCustomCharacterCreator = false,
+        editingCustomCharacter = null,
+        statusBannerMessage = "Saved: ${template.name}",
+      )
+    }
+    // Sync any existing stage instances referencing this custom character ID
+    val hasExistingOnStage = _uiState.value.project.elements.any { it.rigStyle.customCharacterId == template.id }
+    if (hasExistingOnStage) {
+      val refreshedStyle = template.toRigStyle()
+      commitProject { proj ->
+        proj.copy(
+          elements = proj.elements.map { el ->
+            if (el.rigStyle.customCharacterId == template.id) {
+              el.copy(name = template.name, rigStyle = refreshedStyle)
+            } else el
+          },
+        )
+      }
+    }
+    if (addToStage) {
+      addCustomCharacterToStage(template)
+    }
+  }
+
+  fun addCustomCharacterToStage(template: CustomCharacterTemplate) {
+    val t = _uiState.value.playheadMs
+    val dur = _uiState.value.project.durationMs
+    val endMs = if (t == 0L) maxOf(dur, 8_000L) else (t + 6_000L).coerceAtMost(MAX_PROJECT_DURATION_MS)
+    val newZ = (_uiState.value.project.elements.maxOfOrNull { it.zOrder } ?: 0) + 1
+    var createdId = ""
+    commitProject { proj ->
+      val lane = pickLaneForNewElementInProject(proj, t, endMs)
+      val el = StageElement(
+        name = template.name,
+        type = StageElementType.CHARACTER,
+        zOrder = newZ,
+        timelineLane = lane,
+        startMs = t,
+        endMs = endMs,
+        rigStyle = template.toRigStyle(),
+        transformKeyframes = listOf(TransformKeyframe(timeMs = t, x = 0.5f, y = 0.78f, scale = 0.95f)),
+      )
+      createdId = el.id
+      proj.copy(elements = proj.elements + el)
+    }
+    if (createdId.isNotEmpty()) selectElement(createdId)
+  }
+
+  fun duplicateCustomCharacter(templateId: String) {
+    val updated = CustomCharacterRepository.duplicateTemplate(appContext, templateId)
+    _uiState.update { it.copy(customCharacters = updated, statusBannerMessage = "Character copied") }
+  }
+
+  fun deleteCustomCharacter(templateId: String) {
+    StudioItemPreviewCache.invalidate("custom_char_$templateId")
+    val updated = CustomCharacterRepository.deleteTemplate(appContext, templateId)
+    _uiState.update { it.copy(customCharacters = updated, statusBannerMessage = "Character deleted") }
+  }
+
+  fun openCustomSceneCreator(scene: CustomSceneTemplate? = null) {
+    if (_uiState.value.isPlaying) pausePlayback()
+    _uiState.update {
+      it.copy(
+        isMainMenuOpen = false,
+        activeSubMenuCategory = null,
+        showEditModeDialog = false,
+        showCreateKindDialog = false,
+        showCustomSceneCreator = true,
+        editingCustomScene = scene,
+      )
+    }
+  }
+
+  fun closeCustomSceneCreator() {
+    _uiState.update { it.copy(showCustomSceneCreator = false, editingCustomScene = null) }
+  }
+
+  fun saveCustomScene(scene: CustomSceneTemplate, applyToStage: Boolean) {
+    val updated = CustomSceneRepository.saveScene(appContext, scene)
+    _uiState.update {
+      it.copy(
+        customScenes = updated,
+        showCustomSceneCreator = false,
+        editingCustomScene = null,
+        statusBannerMessage = "Scene saved: ${scene.name}",
+      )
+    }
+    if (applyToStage) applyCustomSceneToStage(scene)
+  }
+
+  fun applyCustomSceneToStage(scene: CustomSceneTemplate) {
+    val t = _uiState.value.playheadMs
+    val dur = _uiState.value.project.durationMs
+    val selectedId = _uiState.value.selectedElementId
+    var targetBgId: String? = null
+    commitProject { proj ->
+      val selectedBg = proj.elements.firstOrNull { it.id == selectedId && it.type == StageElementType.BACKGROUND }
+      val bgAtTime = proj.elements.lastOrNull { it.type == StageElementType.BACKGROUND && t in it.startMs..it.endMs }
+      val existingBg = selectedBg ?: bgAtTime
+      if (existingBg != null) {
+        targetBgId = existingBg.id
+        proj.copy(
+          elements = proj.elements.map { el ->
+            if (el.id == existingBg.id) {
+              el.copy(
+                name = scene.name,
+                backgroundPreset = BackgroundPreset.CUSTOM_IMAGE,
+                mediaPath = scene.imagePath,
+                colorTintHex = scene.bgColorHex,
+                transformKeyframes = listOf(
+                  TransformKeyframe(timeMs = el.startMs, x = 0.5f + scene.offsetX, y = 0.5f + scene.offsetY, scale = scene.zoom),
+                ),
+              )
+            } else el
+          },
+        )
+      } else {
+        val endMs = if (t == 0L) maxOf(dur, 8_000L) else (t + 8_000L).coerceAtMost(MAX_PROJECT_DURATION_MS)
+        val lane = pickLaneForNewElementInProject(proj, t, endMs)
+        val bg = StageElement(
+          name = scene.name,
+          type = StageElementType.BACKGROUND,
+          zOrder = -10,
+          timelineLane = lane,
+          startMs = t,
+          endMs = endMs,
+          backgroundPreset = BackgroundPreset.CUSTOM_IMAGE,
+          mediaPath = scene.imagePath,
+          colorTintHex = scene.bgColorHex,
+          transformKeyframes = listOf(
+            TransformKeyframe(timeMs = t, x = 0.5f + scene.offsetX, y = 0.5f + scene.offsetY, scale = scene.zoom),
+          ),
+        )
+        targetBgId = bg.id
+        proj.copy(elements = listOf(bg) + proj.elements)
+      }
+    }
+    targetBgId?.let { selectElement(it) }
+  }
+
+  fun duplicateCustomScene(sceneId: String) {
+    val updated = CustomSceneRepository.duplicateScene(appContext, sceneId)
+    _uiState.update { it.copy(customScenes = updated, statusBannerMessage = "Scene copied") }
+  }
+
+  fun deleteCustomScene(sceneId: String) {
+    val updated = CustomSceneRepository.deleteScene(appContext, sceneId)
+    _uiState.update { it.copy(customScenes = updated, statusBannerMessage = "Scene deleted") }
+  }
+
+  fun exportCharacterPackToUri(template: CustomCharacterTemplate, uri: Uri) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val ok = runCatching {
+        appContext.contentResolver.openOutputStream(uri)?.use { os ->
+          CustomPackManager.exportCharacterZip(template, os)
+        } != null
+      }.getOrDefault(false)
+      _uiState.update {
+        it.copy(statusBannerMessage = if (ok) "Exported: ${template.name}.zip" else "Export failed")
+      }
+    }
+  }
+
+  fun exportScenePackToUri(scene: CustomSceneTemplate, uri: Uri) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val ok = runCatching {
+        appContext.contentResolver.openOutputStream(uri)?.use { os ->
+          CustomPackManager.exportSceneZip(scene, os)
+        } != null
+      }.getOrDefault(false)
+      _uiState.update {
+        it.copy(statusBannerMessage = if (ok) "Exported: ${scene.name}.zip" else "Export failed")
+      }
+    }
+  }
+
+  fun importCustomPackUri(uri: Uri) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val result = appContext.contentResolver.openInputStream(uri)?.use { ins ->
+        CustomPackManager.importPackStream(
+          input = ins,
+          characterPartsDir = CustomCharacterRepository.partsDir(appContext),
+          sceneImagesDir = CustomSceneRepository.imagesDir(appContext),
+        )
+      } ?: ImportedCustomPackResult.Error("Could not open selected file.")
+
+      when (result) {
+        is ImportedCustomPackResult.CharacterImported -> {
+          val list = CustomCharacterRepository.saveTemplate(appContext, result.template)
+          _uiState.update {
+            it.copy(
+              customCharacters = list,
+              activeCategory = BottomMenuCategory.CREATE,
+              activeSubTool = BottomSubTool.CHARACTERS,
+              openCustomListSignal = it.openCustomListSignal + 1,
+              statusBannerMessage = "Imported Character: ${result.template.name}",
+            )
+          }
+        }
+        is ImportedCustomPackResult.SceneImported -> {
+          val list = CustomSceneRepository.saveScene(appContext, result.scene)
+          _uiState.update {
+            it.copy(
+              customScenes = list,
+              activeCategory = BottomMenuCategory.CREATE,
+              activeSubTool = BottomSubTool.CHARACTERS,
+              openCustomListSignal = it.openCustomListSignal + 1,
+              statusBannerMessage = "Imported Scene: ${result.scene.name}",
+            )
+          }
+        }
+        is ImportedCustomPackResult.Error -> {
+          _uiState.update { it.copy(statusBannerMessage = result.message) }
+        }
+      }
+    }
+  }
+
+  fun updateCharacterStyle(elementId: String, style: CharacterRigStyle) {
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id == elementId && el.type == StageElementType.CHARACTER) {
+            el.copy(rigStyle = style)
+          } else el
+        },
+      )
+    }
+  }
+
+  fun setCustomPngMode(elementId: String, singleBody: Boolean) {
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id == elementId && el.type == StageElementType.CHARACTER) {
+            el.rigStyle.customSpriteSheetPath?.let { CustomSpriteSheetCache.invalidate(it) }
+            val crops = if (!singleBody && el.rigStyle.customSpriteCrops.isEmpty()) {
+              CustomSpriteSheetCache.defaultGrid4x4Crops()
+            } else el.rigStyle.customSpriteCrops
+            el.copy(rigStyle = el.rigStyle.copy(customPngAsSingleBody = singleBody, customSpriteCrops = crops))
+          } else el
+        },
+      )
+    }
+  }
+
+  fun updateCharacterSpriteCrops(elementId: String, crops: List<SpritePartCrop>) {
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id == elementId && el.type == StageElementType.CHARACTER) {
+            el.rigStyle.customSpriteSheetPath?.let { CustomSpriteSheetCache.invalidate(it) }
+            el.copy(rigStyle = el.rigStyle.copy(customPngAsSingleBody = false, customSpriteCrops = crops))
+          } else el
+        },
+      )
+    }
+  }
+
+  fun addPropOrVehicle(category: PropCategory) {
+    val t = _uiState.value.playheadMs
+    val dur = _uiState.value.project.durationMs
+    val endMs = if (t == 0L) maxOf(dur, 8_000L) else (t + 6_000L).coerceAtMost(MAX_PROJECT_DURATION_MS)
+    val newZ = (_uiState.value.project.elements.maxOfOrNull { it.zOrder } ?: 0) + 1
+    val defaultY = when {
+      category.isAircraft -> 0.28f
+      category.isVehicle -> 0.78f
+      else -> 0.56f
+    }
+    var createdId = ""
+    commitProject { proj ->
+      val lane = pickLaneForNewElementInProject(proj, t, endMs)
+      val el = StageElement(
+        name = category.label,
+        type = StageElementType.PROP_VEHICLE,
+        zOrder = newZ,
+        timelineLane = lane,
+        startMs = t,
+        endMs = endMs,
+        propCategory = category,
+        autoWheelSpinSpeed = if (category.isVehicle && !category.isAircraft) 1.0f else 0f,
+        transformKeyframes = listOf(TransformKeyframe(timeMs = t, x = 0.5f, y = defaultY, scale = 1.0f)),
+      )
+      createdId = el.id
+      proj.copy(elements = proj.elements + el)
+    }
+    if (createdId.isNotEmpty()) selectElement(createdId)
+  }
+
+  fun addTextOverlay(text: String) {
+    val t = _uiState.value.playheadMs
+    val endMs = (t + 3500L).coerceAtMost(MAX_PROJECT_DURATION_MS)
+    val newZ = (_uiState.value.project.elements.maxOfOrNull { it.zOrder } ?: 0) + 1
+    var createdId = ""
+    commitProject { proj ->
+      val lane = pickLaneForNewElementInProject(proj, t, endMs)
+      val el = StageElement(
+        name = text.take(16).ifBlank { "Title" },
+        type = StageElementType.TEXT_OVERLAY,
+        zOrder = newZ,
+        timelineLane = lane,
+        startMs = t,
+        endMs = endMs,
+        textContent = text.ifBlank { "Dialogue Subtitle" },
+        transformKeyframes = listOf(TransformKeyframe(timeMs = t, x = 0.5f, y = 0.16f)),
+      )
+      createdId = el.id
+      proj.copy(elements = proj.elements + el)
+    }
+    if (createdId.isNotEmpty()) selectElement(createdId)
+  }
+
+  fun addParticleLayer(preset: ParticlePreset) {
+    val t = _uiState.value.playheadMs
+    val endMs = (t + 5000L).coerceAtMost(MAX_PROJECT_DURATION_MS)
+    val newZ = (_uiState.value.project.elements.maxOfOrNull { it.zOrder } ?: 0) + 1
+    var createdId = ""
+    commitProject { proj ->
+      val lane = pickLaneForNewElementInProject(proj, t, endMs)
+      val el = StageElement(
+        name = preset.label,
+        type = StageElementType.PARTICLE_FX,
+        zOrder = newZ,
+        timelineLane = lane,
+        startMs = t,
+        endMs = endMs,
+        particlePreset = preset,
+        particleIntensity = 0.75f,
+        transformKeyframes = listOf(TransformKeyframe(timeMs = t, x = 0.5f, y = 0.5f)),
+      )
+      createdId = el.id
+      proj.copy(elements = proj.elements + el)
+    }
+    if (createdId.isNotEmpty()) selectElement(createdId)
+  }
+
+  fun addLiveNatureFx(fx: LiveNatureFx) {
+    val t = _uiState.value.playheadMs
+    val dur = _uiState.value.project.durationMs
+    val newZ = (_uiState.value.project.elements.maxOfOrNull { it.zOrder } ?: 0) + 1
+    val defaultY = when (fx) {
+      LiveNatureFx.FLOWING_WATER, LiveNatureFx.OCEAN_WAVES, LiveNatureFx.RAIN_PUDDLE,
+      LiveNatureFx.SWAYING_GRASS, LiveNatureFx.SWIMMING_FISH -> 0.80f
+      LiveNatureFx.DRIFTING_CLOUD, LiveNatureFx.CEILING_FAN, LiveNatureFx.TUBE_LIGHT,
+      LiveNatureFx.SHINING_SUN, LiveNatureFx.CRESCENT_MOON, LiveNatureFx.TWINKLE_STARS,
+      LiveNatureFx.RAINBOW_ARC, LiveNatureFx.FLYING_BIRD_FLOCK, LiveNatureFx.FLYING_KITE,
+      LiveNatureFx.CCTV_CAMERA, LiveNatureFx.TEMPLE_BELL, LiveNatureFx.FIREWORK_BURST -> 0.24f
+      LiveNatureFx.FIRE_FLAME, LiveNatureFx.CAMPFIRE_WOOD, LiveNatureFx.GAS_BURNER_FLAME,
+      LiveNatureFx.BOILING_POT, LiveNatureFx.WATER_FOUNTAIN -> 0.72f
+      LiveNatureFx.RISING_SMOKE, LiveNatureFx.STEAM_IRON, LiveNatureFx.WASHING_DRUM -> 0.65f
+      else -> 0.50f
+    }
+    val endMs = if (t == 0L) maxOf(dur, 8_000L) else (t + 5000L).coerceAtMost(MAX_PROJECT_DURATION_MS)
+    var createdId = ""
+    commitProject { proj ->
+      val lane = pickLaneForNewElementInProject(proj, t, endMs)
+      val el = StageElement(
+        name = fx.label,
+        type = StageElementType.LIVE_FX,
+        zOrder = newZ,
+        timelineLane = lane,
+        startMs = t,
+        endMs = endMs,
+        liveNatureFx = fx,
+        fxIntensity = 0.85f,
+        transformKeyframes = listOf(TransformKeyframe(timeMs = t, x = 0.5f, y = defaultY)),
+      )
+      createdId = el.id
+      proj.copy(elements = proj.elements + el)
+    }
+    if (createdId.isNotEmpty()) selectElement(createdId)
+  }
+
+  fun updateLiveNatureFxIntensity(intensity: Float) {
+    val id = _uiState.value.selectedElementId ?: return
+    commitProject(recordUndo = false) { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id == id && el.type == StageElementType.LIVE_FX) {
+            el.copy(fxIntensity = intensity.coerceIn(0.2f, 1.5f))
+          } else el
+        },
+      )
+    }
+  }
+
+  fun updateAutoWheelSpinSpeed(speed: Float) {
+    val id = _uiState.value.selectedElementId ?: return
+    commitProject(recordUndo = false) { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id == id && el.type == StageElementType.PROP_VEHICLE) {
+            el.copy(autoWheelSpinSpeed = speed.coerceIn(-4f, 4f))
+          } else el
+        },
+      )
+    }
+  }
+
+  fun addStickerLayer(preset: StickerPreset, customLabel: String = "") {
+    val t = _uiState.value.playheadMs
+    val endMs = (t + 3500L).coerceAtMost(MAX_PROJECT_DURATION_MS)
+    val newZ = (_uiState.value.project.elements.maxOfOrNull { it.zOrder } ?: 0) + 1
+    var createdId = ""
+    commitProject { proj ->
+      val lane = pickLaneForNewElementInProject(proj, t, endMs)
+      val el = StageElement(
+        name = preset.label,
+        type = StageElementType.STICKER,
+        zOrder = newZ,
+        timelineLane = lane,
+        startMs = t,
+        endMs = endMs,
+        stickerPreset = preset,
+        textContent = customLabel.ifBlank { "Hello!" },
+        transformKeyframes = listOf(TransformKeyframe(timeMs = t, x = 0.5f, y = 0.35f)),
+      )
+      createdId = el.id
+      proj.copy(elements = proj.elements + el)
+    }
+    if (createdId.isNotEmpty()) selectElement(createdId)
+  }
+
+  fun updateSelectedTransitions(
+    inTransition: TransitionType? = null,
+    outTransition: TransitionType? = null,
+    durationMs: Long? = null,
+  ) {
+    val id = _uiState.value.selectedElementId ?: return
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id) el else el.copy(
+            inTransition = inTransition ?: el.inTransition,
+            outTransition = outTransition ?: el.outTransition,
+            transitionDurationMs = (durationMs ?: el.transitionDurationMs).coerceIn(150L, 2000L),
+          )
+        },
+      )
+    }
+  }
+
+  fun updateColorFilter(filter: ColorFilterPreset) {
+    commitProject { it.copy(colorFilter = filter) }
+  }
+
+  fun updateOverlayEffect(overlay: OverlayEffectPreset, intensity: Float? = null) {
+    commitProject { proj ->
+      proj.copy(
+        overlayEffect = overlay,
+        overlayIntensity = (intensity ?: proj.overlayIntensity).coerceIn(0f, 1f),
+      )
+    }
+  }
+
+  fun addBackgroundClip(preset: BackgroundPreset, customPath: String? = null) {
+    val t = _uiState.value.playheadMs
+    val bgAtPlayhead = _uiState.value.project.elements.lastOrNull {
+      it.type == StageElementType.BACKGROUND && t in it.startMs..it.endMs
+    }
+    val startMs = bgAtPlayhead?.endMs ?: t
+    val endMs = (startMs + 8_000L).coerceAtMost(MAX_PROJECT_DURATION_MS)
+    val minZ = (_uiState.value.project.elements.minOfOrNull { it.zOrder } ?: 0) - 1
+    var createdId = ""
+    commitProject { proj ->
+      val bgLane = bgAtPlayhead?.let { TimelineLanePlanner.resolveElementLanes(proj.elements)[it.id] }
+      val lane = pickLaneForNewElementInProject(proj, startMs, endMs, preferredOverride = bgLane)
+      val bg = StageElement(
+        name = preset.label,
+        type = StageElementType.BACKGROUND,
+        zOrder = minZ.coerceAtMost(-10),
+        timelineLane = lane,
+        startMs = startMs,
+        endMs = endMs,
+        backgroundPreset = preset,
+        mediaPath = customPath,
+        transformKeyframes = listOf(TransformKeyframe(timeMs = startMs, x = 0.5f, y = 0.5f, scale = 1.0f)),
+      )
+      createdId = bg.id
+      proj.copy(elements = listOf(bg) + proj.elements)
+    }
+    if (createdId.isNotEmpty()) selectElement(createdId)
+  }
+
+  fun setBackgroundPreset(
+    preset: BackgroundPreset,
+    customPath: String? = null,
+    addNewClip: Boolean = false,
+  ) {
+    if (addNewClip) {
+      addBackgroundClip(preset, customPath)
+      return
+    }
+    val t = _uiState.value.playheadMs
+    val dur = _uiState.value.project.durationMs
+    val selectedId = _uiState.value.selectedElementId
+    var targetBgId: String? = null
+    commitProject { proj ->
+      val selectedBg = proj.elements.firstOrNull { it.id == selectedId && it.type == StageElementType.BACKGROUND }
+      val bgAtTime = proj.elements.lastOrNull { it.type == StageElementType.BACKGROUND && t in it.startMs..it.endMs }
+      val existingBg = selectedBg ?: bgAtTime
+      if (existingBg != null) {
+        targetBgId = existingBg.id
+        proj.copy(
+          elements = proj.elements.map {
+            if (it.id == existingBg.id) {
+              it.copy(name = preset.label, backgroundPreset = preset, mediaPath = customPath ?: it.mediaPath)
+            } else it
+          },
+        )
+      } else {
+        val endMs = if (t == 0L) maxOf(dur, 8_000L) else (t + 8_000L).coerceAtMost(MAX_PROJECT_DURATION_MS)
+        val lane = pickLaneForNewElementInProject(proj, t, endMs)
+        val bg = StageElement(
+          name = preset.label,
+          type = StageElementType.BACKGROUND,
+          zOrder = -10,
+          timelineLane = lane,
+          startMs = t,
+          endMs = endMs,
+          backgroundPreset = preset,
+          mediaPath = customPath,
+          transformKeyframes = listOf(TransformKeyframe(timeMs = t, x = 0.5f, y = 0.5f, scale = 1.0f)),
+        )
+        targetBgId = bg.id
+        proj.copy(elements = listOf(bg) + proj.elements)
+      }
+    }
+    targetBgId?.let { selectElement(it) }
+  }
+
+  fun importLocalImage(uri: Uri, targetMode: String) {
+    viewModelScope.launch {
+      val localPath = copyUriToInternalFile(uri, "img_${UUID.randomUUID()}.png") ?: return@launch
+      val displayName = uri.lastPathSegment?.substringAfterLast('/')?.take(28)?.ifBlank { null } ?: when (targetMode) {
+        "SPRITE_SHEET" -> "Char Image"
+        "BACKGROUND" -> "BG Image"
+        "PNG_PROP" -> "Prop Image"
+        "PARTICLE_PNG" -> "Particle Image"
+        else -> "Saved Photo"
+      }
+      val saved = withContext(Dispatchers.IO) {
+        LocalProjectRepository.saveImageToLibrary(appContext, localPath, displayName)
+      }
+      val libraryPath = saved?.filePath ?: localPath
+      _uiState.update { it.copy(savedImages = LocalProjectRepository.listSavedImages(appContext)) }
+      applyLocalImageToProject(libraryPath, targetMode, saved?.label)
+    }
+  }
+
+  fun reuseSavedImage(asset: SavedImageAsset, targetMode: String) {
+    applyLocalImageToProject(asset.filePath, targetMode, asset.label)
+  }
+
+  fun deleteSavedImage(assetId: String) {
+    viewModelScope.launch(Dispatchers.IO) {
+      LocalProjectRepository.deleteSavedImage(appContext, assetId)
+      val refreshed = LocalProjectRepository.listSavedImages(appContext)
+      _uiState.update { it.copy(savedImages = refreshed) }
+    }
+  }
+
+  private fun applyLocalImageToProject(localPath: String, targetMode: String, labelOverride: String? = null) {
+    val t = _uiState.value.playheadMs
+    val dur = _uiState.value.project.durationMs
+    val newZ = (_uiState.value.project.elements.maxOfOrNull { it.zOrder } ?: 0) + 1
+
+    when (targetMode) {
+      "SPRITE_SHEET" -> {
+        val selectedId = _uiState.value.selectedElementId
+        val selected = _uiState.value.project.elements.firstOrNull { it.id == selectedId && it.type == StageElementType.CHARACTER }
+        CustomSpriteSheetCache.invalidate(localPath)
+        val isSingleCutout = CustomSpriteSheetCache.isLikelySingleFullBodyPng(localPath)
+        val defaultCrops = CustomSpriteSheetCache.defaultGrid4x4Crops()
+
+        if (selected != null) {
+          commitProject { proj ->
+            proj.copy(
+              elements = proj.elements.map {
+                if (it.id == selected.id) {
+                  it.copy(
+                    rigStyle = it.rigStyle.copy(
+                      customSpriteSheetPath = localPath,
+                      customPngAsSingleBody = isSingleCutout,
+                      customSpriteCrops = it.rigStyle.customSpriteCrops.ifEmpty { defaultCrops },
+                    ),
+                  )
+                } else it
+              },
+            )
+          }
+          if (!isSingleCutout) openSpriteSheetEditor(selected.id)
+        } else {
+          val endMs = if (t == 0L) maxOf(dur, 8_000L) else (t + 6_000L).coerceAtMost(MAX_PROJECT_DURATION_MS)
+          var createdId = ""
+          commitProject { proj ->
+            val lane = pickLaneForNewElementInProject(proj, t, endMs)
+            val el = StageElement(
+              name = labelOverride ?: if (isSingleCutout) "PNG Character" else "Sprite Rig",
+              type = StageElementType.CHARACTER,
+              zOrder = newZ,
+              timelineLane = lane,
+              startMs = t,
+              endMs = endMs,
+              rigStyle = CharacterPresetCatalog.presets.first().style.copy(
+                customSpriteSheetPath = localPath,
+                customPngAsSingleBody = isSingleCutout,
+                customSpriteCrops = defaultCrops,
+              ),
+              transformKeyframes = listOf(TransformKeyframe(timeMs = t, x = 0.5f, y = 0.78f)),
+            )
+            createdId = el.id
+            proj.copy(elements = proj.elements + el)
+          }
+          if (createdId.isNotEmpty()) {
+            selectElement(createdId)
+            if (!isSingleCutout) openSpriteSheetEditor(createdId)
+          }
+        }
+      }
+      "BACKGROUND" -> setBackgroundPreset(BackgroundPreset.CUSTOM_IMAGE, localPath, addNewClip = false)
+      "PNG_PROP" -> {
+        val endMs = if (t == 0L) maxOf(dur, 8_000L) else (t + 6_000L).coerceAtMost(MAX_PROJECT_DURATION_MS)
+        var createdId = ""
+        commitProject { proj ->
+          val lane = pickLaneForNewElementInProject(proj, t, endMs)
+          val el = StageElement(
+            name = labelOverride ?: "Custom PNG Prop",
+            type = StageElementType.PROP_VEHICLE,
+            zOrder = newZ,
+            timelineLane = lane,
+            startMs = t,
+            endMs = endMs,
+            propCategory = PropCategory.CUSTOM_PNG,
+            mediaPath = localPath,
+            transformKeyframes = listOf(TransformKeyframe(timeMs = t, x = 0.5f, y = 0.55f)),
+          )
+          createdId = el.id
+          proj.copy(elements = proj.elements + el)
+        }
+        if (createdId.isNotEmpty()) selectElement(createdId)
+      }
+      "PARTICLE_PNG" -> {
+        val endMs = (t + 5000L).coerceAtMost(MAX_PROJECT_DURATION_MS)
+        var createdId = ""
+        commitProject { proj ->
+          val lane = pickLaneForNewElementInProject(proj, t, endMs)
+          val el = StageElement(
+            name = labelOverride ?: "Custom Particle",
+            type = StageElementType.PARTICLE_FX,
+            zOrder = newZ,
+            timelineLane = lane,
+            startMs = t,
+            endMs = endMs,
+            particlePreset = ParticlePreset.SPARKLES,
+            particleIntensity = 0.85f,
+            mediaPath = localPath,
+            transformKeyframes = listOf(TransformKeyframe(timeMs = t, x = 0.5f, y = 0.5f)),
+          )
+          createdId = el.id
+          proj.copy(elements = proj.elements + el)
+        }
+        if (createdId.isNotEmpty()) selectElement(createdId)
+      }
+      else -> {
+        val endMs = (t + 5000L).coerceAtMost(MAX_PROJECT_DURATION_MS)
+        var createdId = ""
+        commitProject { proj ->
+          val lane = pickLaneForNewElementInProject(proj, t, endMs)
+          val el = StageElement(
+            name = labelOverride ?: "Photo Layer",
+            type = StageElementType.IMAGE_PNG,
+            zOrder = newZ,
+            timelineLane = lane,
+            startMs = t,
+            endMs = endMs,
+            mediaPath = localPath,
+            transformKeyframes = listOf(TransformKeyframe(timeMs = t, x = 0.5f, y = 0.5f)),
+          )
+          createdId = el.id
+          proj.copy(elements = proj.elements + el)
+        }
+        if (createdId.isNotEmpty()) selectElement(createdId)
+      }
+    }
+  }
+
+  fun importLocalVideo(uri: Uri) {
+    viewModelScope.launch {
+      val localPath = copyUriToInternalFile(uri, "vid_${UUID.randomUUID()}.mp4") ?: return@launch
+      val t = _uiState.value.playheadMs
+      val endMs = (t + 5000L).coerceAtMost(MAX_PROJECT_DURATION_MS)
+      val newZ = (_uiState.value.project.elements.maxOfOrNull { it.zOrder } ?: 0) + 1
+      var createdId = ""
+      commitProject { proj ->
+        val lane = pickLaneForNewElementInProject(proj, t, endMs)
+        val el = StageElement(
+          name = "Video Clip",
+          type = StageElementType.VIDEO_CLIP,
+          zOrder = newZ,
+          timelineLane = lane,
+          startMs = t,
+          endMs = endMs,
+          mediaPath = localPath,
+          transformKeyframes = listOf(TransformKeyframe(timeMs = t, x = 0.5f, y = 0.5f)),
+        )
+        createdId = el.id
+        proj.copy(elements = proj.elements + el)
+      }
+      if (createdId.isNotEmpty()) selectElement(createdId)
+    }
+  }
+
+  private suspend fun copyUriToInternalFile(uri: Uri, filename: String): String? = withContext(Dispatchers.IO) {
+    try {
+      val dir = LocalProjectRepository.getProjectMediaDir(appContext, _uiState.value.project.id)
+      val dest = File(dir, filename)
+      appContext.contentResolver.openInputStream(uri)?.use { inp ->
+        dest.outputStream().use { out -> inp.copyTo(out) }
+      }
+      if (dest.exists() && dest.length() > 0L) dest.absolutePath else null
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  // ---- Transform, Keyframes, Rigging, Dual Hand/Leg Actions & IK ----
+
+  fun moveSelectedElementByNormDelta(dxNorm: Float, dyNorm: Float, recordUndo: Boolean = false) {
+    val id = _uiState.value.selectedElementId ?: return
+    val t = _uiState.value.playheadMs
+    val autoKey = _uiState.value.autoKeyframe
+    commitProject(recordUndo = recordUndo) { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id || el.locked) el else {
+            val defaultY = if (el.type == StageElementType.BACKGROUND) 0.5f else 0.68f
+            val minY = if (el.type == StageElementType.BACKGROUND) -0.5f else -0.15f
+            val maxY = if (el.type == StageElementType.BACKGROUND) 1.5f else 1.25f
+            val existingNear = el.transformKeyframes.firstOrNull { abs(it.timeMs - t) < 40L }
+            val curr = TimelineAndCameraMath.evaluateTransform(el.transformKeyframes, t, defaultY = defaultY)
+            val newX = (curr.x + dxNorm).coerceIn(-0.65f, 1.65f)
+            val newY = (curr.y + dyNorm).coerceIn(minY, maxY)
+            if (autoKey || existingNear != null || el.transformKeyframes.isEmpty()) {
+              val kf = TransformKeyframe(
+                timeMs = existingNear?.timeMs ?: t,
+                x = newX,
+                y = newY,
+                scale = curr.scale,
+                rotationDeg = curr.rotationDeg,
+                opacity = curr.opacity,
+                curve = _uiState.value.selectedCurve,
+              )
+              val filtered = el.transformKeyframes.filterNot { abs(it.timeMs - kf.timeMs) < 40L }
+              el.copy(transformKeyframes = (filtered + kf).sortedBy { it.timeMs })
+            } else {
+              val nearest = el.transformKeyframes.minByOrNull { abs(it.timeMs - t) }!!
+              el.copy(
+                transformKeyframes = el.transformKeyframes.map {
+                  if (it.id == nearest.id) it.copy(x = (it.x + dxNorm).coerceIn(-0.65f, 1.65f), y = (it.y + dyNorm).coerceIn(minY, maxY)) else it
+                },
+              )
+            }
+          }
+        },
+      )
+    }
+  }
+
+  fun setSelectedStagePosition(xNorm: Float? = null, yNorm: Float? = null) {
+    val id = _uiState.value.selectedElementId ?: return
+    val t = _uiState.value.playheadMs
+    val autoKey = _uiState.value.autoKeyframe
+    commitProject(recordUndo = false) { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id || el.locked) el else {
+            val defaultY = if (el.type == StageElementType.BACKGROUND) 0.5f else 0.68f
+            val minY = if (el.type == StageElementType.BACKGROUND) -0.5f else -0.15f
+            val maxY = if (el.type == StageElementType.BACKGROUND) 1.5f else 1.25f
+            val existingNear = el.transformKeyframes.firstOrNull { abs(it.timeMs - t) < 40L }
+            val curr = TimelineAndCameraMath.evaluateTransform(el.transformKeyframes, t, defaultY = defaultY)
+            val newX = (xNorm ?: curr.x).coerceIn(-0.65f, 1.65f)
+            val newY = (yNorm ?: curr.y).coerceIn(minY, maxY)
+            if (autoKey || existingNear != null || el.transformKeyframes.isEmpty()) {
+              val kf = TransformKeyframe(
+                timeMs = existingNear?.timeMs ?: t,
+                x = newX,
+                y = newY,
+                scale = curr.scale,
+                rotationDeg = curr.rotationDeg,
+                opacity = curr.opacity,
+                curve = _uiState.value.selectedCurve,
+              )
+              val filtered = el.transformKeyframes.filterNot { abs(it.timeMs - kf.timeMs) < 40L }
+              el.copy(transformKeyframes = (filtered + kf).sortedBy { it.timeMs })
+            } else {
+              val nearest = el.transformKeyframes.minByOrNull { abs(it.timeMs - t) }!!
+              el.copy(
+                transformKeyframes = el.transformKeyframes.map {
+                  if (it.id == nearest.id) {
+                    it.copy(
+                      x = (xNorm ?: it.x).coerceIn(-0.65f, 1.65f),
+                      y = (yNorm ?: it.y).coerceIn(minY, maxY),
+                    )
+                  } else it
+                },
+              )
+            }
+          }
+        },
+      )
+    }
+  }
+
+  fun updateSelectedTransform(
+    scale: Float? = null,
+    rotationDeg: Float? = null,
+    opacity: Float? = null,
+  ) {
+    val id = _uiState.value.selectedElementId ?: return
+    val t = _uiState.value.playheadMs
+    val autoKey = _uiState.value.autoKeyframe
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id) el else {
+            val defaultY = if (el.type == StageElementType.BACKGROUND) 0.5f else 0.68f
+            val existingNear = el.transformKeyframes.firstOrNull { abs(it.timeMs - t) < 40L }
+            val curr = TimelineAndCameraMath.evaluateTransform(el.transformKeyframes, t, defaultY = defaultY)
+            val updatedTfEl = if (autoKey || existingNear != null || el.transformKeyframes.isEmpty()) {
+              val updatedKf = TransformKeyframe(
+                timeMs = existingNear?.timeMs ?: t,
+                x = curr.x,
+                y = curr.y,
+                scale = (scale ?: curr.scale).coerceIn(0.05f, 12.0f),
+                rotationDeg = rotationDeg ?: curr.rotationDeg,
+                opacity = (opacity ?: curr.opacity).coerceIn(0f, 1f),
+                curve = _uiState.value.selectedCurve,
+              )
+              val filtered = el.transformKeyframes.filterNot { abs(it.timeMs - updatedKf.timeMs) < 40L }
+              el.copy(transformKeyframes = (filtered + updatedKf).sortedBy { it.timeMs })
+            } else {
+              val nearest = el.transformKeyframes.minByOrNull { abs(it.timeMs - t) }!!
+              el.copy(
+                transformKeyframes = el.transformKeyframes.map {
+                  if (it.id == nearest.id) it.copy(
+                    scale = (scale ?: it.scale).coerceIn(0.05f, 12.0f),
+                    rotationDeg = rotationDeg ?: it.rotationDeg,
+                    opacity = (opacity ?: it.opacity).coerceIn(0f, 1f),
+                  ) else it
+                },
+              )
+            }
+            if (scale != null) {
+              val activeLink = TimelineAndCameraMath.evaluateLinkAtTime(el.linkKeyframes, t)
+              val parentEl = activeLink?.parentId?.let { pid -> proj.elements.firstOrNull { it.id == pid } }
+              if (activeLink != null && activeLink.parentId != null && parentEl != null) {
+                val pEval = TimelineAndCameraMath.evaluateTransform(parentEl.transformKeyframes, t)
+                val pHeight = if (parentEl.type == StageElementType.CHARACTER && activeLink.attachBone in setOf(AttachBone.HAND_L, AttachBone.HAND_R, AttachBone.HEAD, AttachBone.TORSO)) {
+                  parentEl.rigStyle.heightFactor.coerceIn(0.4f, 1.8f)
+                } else 1f
+                val effParentScale = (pEval.scale * pHeight).coerceAtLeast(0.05f)
+                val nextOffsetScale = (scale / effParentScale).coerceIn(0.08f, 4.0f)
+                val updatedLinks = updatedTfEl.linkKeyframes.map { lk ->
+                  if (lk.id == activeLink.id) lk.copy(offsetScale = nextOffsetScale) else lk
+                }
+                updatedTfEl.copy(linkKeyframes = updatedLinks)
+              } else updatedTfEl
+            } else updatedTfEl
+          }
+        },
+      )
+    }
+  }
+
+  fun rotateSelectedElementBy(deltaDeg: Float) {
+    val id = _uiState.value.selectedElementId ?: return
+    val el = _uiState.value.project.elements.firstOrNull { it.id == id } ?: return
+    val curr = TimelineAndCameraMath.evaluateTransform(el.transformKeyframes, _uiState.value.playheadMs)
+    updateSelectedTransform(rotationDeg = curr.rotationDeg + deltaDeg)
+  }
+
+  fun addTransformKeyframeAtPlayhead() {
+    val t = _uiState.value.playheadMs
+    val id = _uiState.value.selectedElementId
+    if (id == null) {
+      val audioId = _uiState.value.selectedAudioTrackId
+      if (audioId != null) {
+        val tr = _uiState.value.project.audioTracks.firstOrNull { it.id == audioId }
+        if (tr != null) {
+          addAudioVolumeKeyframe(tr.id, tr.volume)
+          return
+        }
+      }
+      val cam = TimelineAndCameraMath.evaluateCamera(_uiState.value.project.cameraKeyframes, t)
+      updateCameraKeyframeAtPlayhead(panX = cam.panX, panY = cam.panY, zoom = cam.zoom, shake = 0f)
+      return
+    }
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id) el else {
+            val defaultY = if (el.type == StageElementType.BACKGROUND) 0.5f else 0.68f
+            val curr = TimelineAndCameraMath.evaluateTransform(el.transformKeyframes, t, defaultY = defaultY)
+            val kf = TransformKeyframe(
+              timeMs = t,
+              x = curr.x,
+              y = curr.y,
+              scale = curr.scale,
+              rotationDeg = curr.rotationDeg,
+              opacity = curr.opacity,
+              curve = _uiState.value.selectedCurve,
+            )
+            val filtered = el.transformKeyframes.filterNot { abs(it.timeMs - t) < 35L }
+            el.copy(transformKeyframes = (filtered + kf).sortedBy { it.timeMs })
+          }
+        },
+      )
+    }
+  }
+
+  fun copyTransformKeyframeAtPlayhead() {
+    val id = _uiState.value.selectedElementId ?: return
+    val el = _uiState.value.project.elements.firstOrNull { it.id == id } ?: return
+    val t = _uiState.value.playheadMs
+    val eval = TimelineAndCameraMath.evaluateTransform(el.transformKeyframes, t)
+    _uiState.update {
+      it.copy(
+        copiedTransformKeyframe = TransformKeyframe(
+          timeMs = t,
+          x = eval.x,
+          y = eval.y,
+          scale = eval.scale,
+          rotationDeg = eval.rotationDeg,
+          opacity = eval.opacity,
+          curve = it.selectedCurve,
+        ),
+      )
+    }
+  }
+
+  fun pasteTransformKeyframeAtPlayhead() {
+    val copied = _uiState.value.copiedTransformKeyframe ?: return
+    val id = _uiState.value.selectedElementId ?: return
+    val t = _uiState.value.playheadMs
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id) el else {
+            val filtered = el.transformKeyframes.filterNot { abs(it.timeMs - t) < 35L }
+            val pasted = copied.copy(id = UUID.randomUUID().toString(), timeMs = t)
+            el.copy(transformKeyframes = (filtered + pasted).sortedBy { it.timeMs })
+          }
+        },
+      )
+    }
+  }
+
+  private fun keyframeDeleteToleranceMs(): Long {
+    val pxPerSec = _uiState.value.timelineZoomPxPerSec.coerceAtLeast(24f)
+    return ((22f / pxPerSec) * 1000f).toLong().coerceIn(140L, 480L)
+  }
+
+  private fun <T> removeClosestKeyframe(
+    list: List<T>,
+    targetMs: Long,
+    toleranceMs: Long,
+    keepAtLeastOne: Boolean,
+    timeOf: (T) -> Long,
+  ): Pair<List<T>, Boolean> {
+    if (list.isEmpty()) return list to false
+    if (keepAtLeastOne && list.size <= 1) return list to false
+    val closest = list.withIndex().minByOrNull { abs(timeOf(it.value) - targetMs) } ?: return list to false
+    if (abs(timeOf(closest.value) - targetMs) > toleranceMs) return list to false
+    return list.filterIndexed { idx, _ -> idx != closest.index } to true
+  }
+
+  fun hasDeletableKeyframeAtPlayhead(state: StudioUiState = _uiState.value): Boolean {
+    val targetMs = state.selectedKeyframeTimeMs ?: state.playheadMs
+    val tol = ((22f / state.timelineZoomPxPerSec.coerceAtLeast(24f)) * 1000f).toLong().coerceIn(140L, 480L)
+    val elId = state.selectedElementId
+    if (elId == null) {
+      val audioId = state.selectedAudioTrackId
+      if (audioId != null) {
+        val tr = state.project.audioTracks.firstOrNull { it.id == audioId } ?: return false
+        val rel = (targetMs - tr.startMs).coerceAtLeast(0L)
+        return tr.volumeEnvelope.any { abs(it.timeMs - rel) <= tol }
+      }
+      return state.project.cameraKeyframes.size > 1 && state.project.cameraKeyframes.any { abs(it.timeMs - targetMs) <= tol }
+    }
+    val el = state.project.elements.firstOrNull { it.id == elId } ?: return false
+    return (el.transformKeyframes.size > 1 && el.transformKeyframes.any { abs(it.timeMs - targetMs) <= tol }) ||
+      (el.actionKeyframes.size > 1 && el.actionKeyframes.any { abs(it.timeMs - targetMs) <= tol }) ||
+      el.upperActionKeyframes.any { abs(it.timeMs - targetMs) <= tol } ||
+      el.lowerActionKeyframes.any { abs(it.timeMs - targetMs) <= tol } ||
+      el.poseKeyframes.any { abs(it.timeMs - targetMs) <= tol } ||
+      el.linkKeyframes.any { abs(it.timeMs - targetMs) <= tol } ||
+      el.expressionKeyframes.any { abs(it.timeMs - targetMs) <= tol }
+  }
+
+  fun deleteSelectedKeyframeOrElement() {
+    if (hasDeletableKeyframeAtPlayhead()) {
+      deleteKeyframeNearPlayhead(fromClipDeleteButton = true)
+    } else {
+      deleteSelectedElement()
+    }
+  }
+
+  fun deleteKeyframeNearPlayhead(fromClipDeleteButton: Boolean = false) {
+    val t = _uiState.value.selectedKeyframeTimeMs ?: _uiState.value.playheadMs
+    val tol = keyframeDeleteToleranceMs()
+    val id = _uiState.value.selectedElementId
+    var deletedAny = false
+
+    if (id == null) {
+      val audioId = _uiState.value.selectedAudioTrackId
+      if (audioId != null) {
+        commitProject { proj ->
+          proj.copy(
+            audioTracks = proj.audioTracks.map { tr ->
+              if (tr.id != audioId) tr else {
+                val rel = (t - tr.startMs).coerceAtLeast(0L)
+                val (nextEnv, removed) = removeClosestKeyframe(tr.volumeEnvelope, rel, tol, false) { it.timeMs }
+                if (removed) deletedAny = true
+                tr.copy(volumeEnvelope = nextEnv)
+              }
+            },
+          )
+        }
+      } else {
+        commitProject { proj ->
+          val (nextCam, removed) = removeClosestKeyframe(proj.cameraKeyframes, t, tol, true) { it.timeMs }
+          if (removed) deletedAny = true
+          proj.copy(cameraKeyframes = nextCam)
+        }
+      }
+      _uiState.update {
+        it.copy(
+          selectedKeyframeTimeMs = null,
+          statusBannerMessage = if (deletedAny) "Keyframe deleted" else "No deletable keyframe at playhead",
+        )
+      }
+      return
+    }
+
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id) el else {
+            val (tfs, d1) = removeClosestKeyframe(el.transformKeyframes, t, tol, true) { it.timeMs }
+            val (acts, d2) = removeClosestKeyframe(el.actionKeyframes, t, tol, true) { it.timeMs }
+            val (uActs, d3) = removeClosestKeyframe(el.upperActionKeyframes, t, tol, false) { it.timeMs }
+            val (lActs, d4) = removeClosestKeyframe(el.lowerActionKeyframes, t, tol, false) { it.timeMs }
+            val (poses, d5) = removeClosestKeyframe(el.poseKeyframes, t, tol, false) { it.timeMs }
+            val (links, d6) = removeClosestKeyframe(el.linkKeyframes, t, tol, false) { it.timeMs }
+            val (exprs, d7) = removeClosestKeyframe(el.expressionKeyframes, t, tol, false) { it.timeMs }
+            if (d1 || d2 || d3 || d4 || d5 || d6 || d7) deletedAny = true
+            el.copy(
+              transformKeyframes = tfs,
+              actionKeyframes = acts,
+              upperActionKeyframes = uActs,
+              lowerActionKeyframes = lActs,
+              poseKeyframes = poses,
+              linkKeyframes = links,
+              expressionKeyframes = exprs,
+            )
+          }
+        },
+      )
+    }
+    _uiState.update {
+      it.copy(
+        selectedKeyframeTimeMs = null,
+        statusBannerMessage = when {
+          deletedAny && fromClipDeleteButton -> "Keyframe deleted (tap Del again to remove clip)"
+          deletedAny -> "Keyframe deleted"
+          else -> "No deletable keyframe at playhead (1 base key kept)"
+        },
+      )
+    }
+  }
+
+  fun jumpToPrevKeyframe() {
+    val t = _uiState.value.playheadMs
+    val times = collectSelectedKeyframeTimes()
+    val prev = times.lastOrNull { it < t - 25L } ?: 0L
+    seekTo(prev)
+  }
+
+  fun jumpToNextKeyframe() {
+    val t = _uiState.value.playheadMs
+    val times = collectSelectedKeyframeTimes()
+    val next = times.firstOrNull { it > t + 25L } ?: _uiState.value.project.durationMs
+    seekTo(next)
+  }
+
+  private fun collectSelectedKeyframeTimes(): List<Long> {
+    val proj = _uiState.value.project
+    val el = proj.elements.firstOrNull { it.id == _uiState.value.selectedElementId }
+    val raw = if (el != null) {
+      el.transformKeyframes.map { it.timeMs } +
+        el.actionKeyframes.map { it.timeMs } +
+        el.upperActionKeyframes.map { it.timeMs } +
+        el.lowerActionKeyframes.map { it.timeMs } +
+        el.poseKeyframes.map { it.timeMs } +
+        el.linkKeyframes.map { it.timeMs }
+    } else {
+      proj.cameraKeyframes.map { it.timeMs }
+    }
+    return raw.distinct().sorted()
+  }
+
+  fun dragCharacterBoneIK(
+    elementId: String,
+    boneId: BoneId,
+    dxPx: Float,
+    dyPx: Float,
+    charHeightPx: Float,
+    currentPose: SkeletonPose,
+    rigWorld: EvaluatedRigWorld,
+  ) {
+    val t = _uiState.value.playheadMs
+    val el = _uiState.value.project.elements.firstOrNull { it.id == elementId } ?: return
+    val newPose = ChromaToonsRigEngine.applyBoneDragIK(
+      currentPose = currentPose,
+      draggedBone = boneId,
+      targetStageDeltaX = dxPx,
+      targetStageDeltaY = dyPx,
+      charHeightPx = charHeightPx,
+      flipX = el.flipX,
+      rigWorld = rigWorld,
+      bodyForm = el.rigStyle.bodyForm,
+      creatureSpecies = el.rigStyle.creatureSpecies,
+      bodyBuild = el.rigStyle.bodyBuild,
+    )
+    // Only record the dragged limb chain so untouched actions on other limbs continue animating!
+    val affectedBones = ChromaToonsRigEngine.bonesForDraggedBone(boneId)
+    val existingNear = el.poseKeyframes.firstOrNull { abs(it.timeMs - t) < 40L }
+    val mergedAngles = (existingNear?.boneAngles ?: emptyMap()).toMutableMap()
+    affectedBones.forEach { b -> mergedAngles[b] = newPose.angleFor(b) }
+    val poseKf = PoseKeyframe(
+      timeMs = existingNear?.timeMs ?: t,
+      boneAngles = mergedAngles,
+      hipOffsetX = if (boneId == BoneId.TORSO) newPose.hipOffsetX else (existingNear?.hipOffsetX ?: 0f),
+      hipOffsetY = if (boneId == BoneId.TORSO) newPose.hipOffsetY else (existingNear?.hipOffsetY ?: 0f),
+      curve = _uiState.value.selectedCurve,
+    )
+    commitProject(recordUndo = false) { proj ->
+      proj.copy(
+        elements = proj.elements.map { item ->
+          if (item.id != elementId) item else {
+            val filtered = item.poseKeyframes.filterNot { abs(it.timeMs - poseKf.timeMs) < 40L }
+            item.copy(poseKeyframes = (filtered + poseKf).sortedBy { it.timeMs })
+          }
+        },
+      )
+    }
+  }
+
+  fun setSelectedBoneRotationDeg(angleDeg: Float) {
+    val id = _uiState.value.selectedElementId ?: return
+    val bone = _uiState.value.selectedBone ?: return
+    val t = _uiState.value.playheadMs
+    val clamped = angleDeg.coerceIn(-180f, 180f)
+    commitProject(recordUndo = false) { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id || el.type != StageElementType.CHARACTER) el else {
+            val existingNear = el.poseKeyframes.firstOrNull { abs(it.timeMs - t) < 40L }
+            val mergedAngles = (existingNear?.boneAngles ?: emptyMap()).toMutableMap()
+            mergedAngles[bone] = clamped
+            val poseKf = PoseKeyframe(
+              timeMs = existingNear?.timeMs ?: t,
+              boneAngles = mergedAngles,
+              hipOffsetX = existingNear?.hipOffsetX ?: 0f,
+              hipOffsetY = existingNear?.hipOffsetY ?: 0f,
+              curve = _uiState.value.selectedCurve,
+            )
+            val filtered = el.poseKeyframes.filterNot { abs(it.timeMs - poseKf.timeMs) < 40L }
+            el.copy(poseKeyframes = (filtered + poseKf).sortedBy { it.timeMs })
+          }
+        },
+      )
+    }
+  }
+
+  fun nudgeSelectedBonePositionX(moveRight: Boolean, stepRatio: Float = 0.015f) {
+    val id = _uiState.value.selectedElementId ?: return
+    val bone = _uiState.value.selectedBone ?: return
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { item ->
+          if (item.id != id || item.type != StageElementType.CHARACTER) item else {
+            val visualSign = if (item.flipX) -1f else 1f
+            val cur = item.boneXOffsets[bone] ?: 0f
+            val next = (cur + (if (moveRight) stepRatio else -stepRatio) * visualSign).coerceIn(-0.35f, 0.35f)
+            val updated = item.boneXOffsets.toMutableMap()
+            if (abs(next) < 0.002f) updated.remove(bone) else updated[bone] = next
+            item.copy(boneXOffsets = updated)
+          }
+        },
+      )
+    }
+  }
+
+  fun resetSelectedBonePositionX() {
+    val id = _uiState.value.selectedElementId ?: return
+    val bone = _uiState.value.selectedBone ?: return
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { item ->
+          if (item.id != id || item.type != StageElementType.CHARACTER || !item.boneXOffsets.containsKey(bone)) item else {
+            item.copy(boneXOffsets = item.boneXOffsets - bone)
+          }
+        },
+      )
+    }
+  }
+
+  fun clearCustomIkPoseAtPlayhead() {
+    val id = _uiState.value.selectedElementId ?: return
+    val t = _uiState.value.playheadMs
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id) el else {
+            el.copy(poseKeyframes = el.poseKeyframes.filterNot { abs(it.timeMs - t) < 80L })
+          }
+        },
+      )
+    }
+  }
+
+  /**
+   * Applies a full-body preset, clears conflicting Upper/Lower & manual IK overrides at this timestamp,
+   * and sets a non-zero phaseOffsetMs when paused so cyclic actions show an immediate dynamic pose.
+   */
+  fun applyCharacterAction(action: CharacterAction) {
+    val id = _uiState.value.selectedElementId ?: return
+    val t = _uiState.value.playheadMs
+    val phaseOffset = if (_uiState.value.isPlaying) 0L else (action.cycleMs / 4L)
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id || el.type != StageElementType.CHARACTER) el else {
+            val nearAction = el.actionKeyframes.filter { abs(it.timeMs - t) <= 180L }.minByOrNull { abs(it.timeMs - t) }
+            val targetTime = nearAction?.timeMs ?: t
+            val filteredFull = el.actionKeyframes.filterNot { abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L }
+            val filteredUpper = el.upperActionKeyframes.filterNot { abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L }
+            val filteredLower = el.lowerActionKeyframes.filterNot { abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L }
+            val cleanedPoses = el.poseKeyframes.mapNotNull { pk ->
+              if (abs(pk.timeMs - targetTime) <= 180L) null
+              else {
+                val rem = pk.boneAngles.filterKeys { b ->
+                  b !in ChromaToonsRigEngine.UPPER_BODY_BONES && b !in ChromaToonsRigEngine.LOWER_BODY_BONES
+                }
+                if (rem.isEmpty() && pk.hipOffsetX == 0f && pk.hipOffsetY == 0f) null
+                else pk.copy(boneAngles = rem)
+              }
+            }
+            el.copy(
+              actionKeyframes = (filteredFull + ActionKeyframe(timeMs = targetTime, action = action, phaseOffsetMs = phaseOffset)).sortedBy { it.timeMs },
+              upperActionKeyframes = (filteredUpper + UpperActionKeyframe(timeMs = targetTime, action = UpperBodyAction.INHERIT_FULL)).sortedBy { it.timeMs },
+              lowerActionKeyframes = (filteredLower + LowerActionKeyframe(timeMs = targetTime, action = LowerBodyAction.INHERIT_FULL)).sortedBy { it.timeMs },
+              poseKeyframes = cleanedPoses,
+            )
+          }
+        },
+      )
+    }
+  }
+
+  /**
+   * Sets ONLY Hands/Arms Upper-Body action at playhead while preserving current Legs/Lower-Body action & leg IK!
+   */
+  fun setUpperBodyAction(action: UpperBodyAction) {
+    val id = _uiState.value.selectedElementId ?: return
+    val t = _uiState.value.playheadMs
+    val phaseOffset = if (_uiState.value.isPlaying) 0L else (action.cycleMs / 4L)
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id || el.type != StageElementType.CHARACTER) el else {
+            val nearUpper = el.upperActionKeyframes.filter { abs(it.timeMs - t) <= 180L }.minByOrNull { abs(it.timeMs - t) }
+            val targetTime = nearUpper?.timeMs ?: t
+            val filtered = el.upperActionKeyframes.filterNot { abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L }
+            val cleanedPoses = el.poseKeyframes.mapNotNull { pk ->
+              if (abs(pk.timeMs - targetTime) > 180L) pk
+              else {
+                val rem = pk.boneAngles.filterKeys { it !in ChromaToonsRigEngine.UPPER_BODY_BONES }
+                if (rem.isEmpty() && pk.hipOffsetX == 0f && pk.hipOffsetY == 0f) null else pk.copy(boneAngles = rem)
+              }
+            }
+            el.copy(
+              upperActionKeyframes = (filtered + UpperActionKeyframe(timeMs = targetTime, action = action, phaseOffsetMs = phaseOffset)).sortedBy { it.timeMs },
+              poseKeyframes = cleanedPoses,
+            )
+          }
+        },
+      )
+    }
+  }
+
+  /**
+   * Sets ONLY Legs/Feet Lower-Body action at playhead while preserving current Hands/Arms action & arm IK!
+   */
+  fun setLowerBodyAction(action: LowerBodyAction) {
+    val id = _uiState.value.selectedElementId ?: return
+    val t = _uiState.value.playheadMs
+    val phaseOffset = if (_uiState.value.isPlaying) 0L else (action.cycleMs / 4L)
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id || el.type != StageElementType.CHARACTER) el else {
+            val nearLower = el.lowerActionKeyframes.filter { abs(it.timeMs - t) <= 180L }.minByOrNull { abs(it.timeMs - t) }
+            val targetTime = nearLower?.timeMs ?: t
+            val filtered = el.lowerActionKeyframes.filterNot { abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L }
+            val cleanedPoses = el.poseKeyframes.mapNotNull { pk ->
+              if (abs(pk.timeMs - targetTime) > 180L) pk
+              else {
+                val rem = pk.boneAngles.filterKeys { it !in ChromaToonsRigEngine.LOWER_BODY_BONES }
+                if (rem.isEmpty() && pk.hipOffsetX == 0f && pk.hipOffsetY == 0f) null else pk.copy(boneAngles = rem)
+              }
+            }
+            el.copy(
+              lowerActionKeyframes = (filtered + LowerActionKeyframe(timeMs = targetTime, action = action, phaseOffsetMs = phaseOffset)).sortedBy { it.timeMs },
+              poseKeyframes = cleanedPoses,
+            )
+          }
+        },
+      )
+    }
+  }
+
+  fun applyCharacterExpression(expression: FacialExpression) {
+    val id = _uiState.value.selectedElementId ?: return
+    val t = _uiState.value.playheadMs
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id || el.type != StageElementType.CHARACTER) el else {
+            val nearExp = el.expressionKeyframes.filter { abs(it.timeMs - t) <= 180L }.minByOrNull { abs(it.timeMs - t) }
+            val targetTime = nearExp?.timeMs ?: t
+            val filtered = el.expressionKeyframes.filterNot { abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L }
+            val kf = ExpressionKeyframe(timeMs = targetTime, expression = expression)
+            el.copy(expressionKeyframes = (filtered + kf).sortedBy { it.timeMs })
+          }
+        },
+      )
+    }
+  }
+
+  fun toggleFlipX() {
+    val id = _uiState.value.selectedElementId ?: return
+    commitProject { proj ->
+      proj.copy(elements = proj.elements.map { if (it.id == id) it.copy(flipX = !it.flipX) else it })
+    }
+  }
+
+  fun setSelectedFrontView(isFront: Boolean? = null) {
+    val id = _uiState.value.selectedElementId ?: return
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id) el else when (el.type) {
+            StageElementType.CHARACTER -> {
+              val next = isFront ?: !el.rigStyle.isFrontView
+              el.copy(rigStyle = el.rigStyle.copy(isFrontView = next))
+            }
+            StageElementType.PROP_VEHICLE -> {
+              val next = isFront ?: !el.isFrontView
+              el.copy(isFrontView = next)
+            }
+            else -> el
+          }
+        },
+      )
+    }
+  }
+
+  fun updateSelectedTintColor(tintHex: Long) {
+    val id = _uiState.value.selectedElementId ?: return
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id == id) el.copy(colorTintHex = tintHex) else el
+        },
+      )
+    }
+  }
+
+  fun toggleAutoBlink() {
+    val id = _uiState.value.selectedElementId ?: return
+    commitProject { proj ->
+      proj.copy(elements = proj.elements.map { if (it.id == id) it.copy(autoBlink = !it.autoBlink) else it })
+    }
+  }
+
+  fun triggerManualBlink() {
+    val id = _uiState.value.selectedElementId ?: return
+    val until = _uiState.value.playheadMs + 180L
+    _uiState.update { state ->
+      state.copy(
+        project = state.project.copy(
+          elements = state.project.elements.map {
+            if (it.id == id) it.copy(manualBlinkUntilMs = until) else it
+          },
+        ),
+      )
+    }
+  }
+
+  fun changeZOrder(delta: Int) {
+    val id = _uiState.value.selectedElementId ?: return
+    commitProject { proj ->
+      val ordered = proj.elements.sortedBy { it.zOrder }.toMutableList()
+      val idx = ordered.indexOfFirst { it.id == id }
+      if (idx < 0) return@commitProject proj
+      val newIdx = (idx + delta).coerceIn(0, ordered.lastIndex)
+      val item = ordered.removeAt(idx)
+      ordered.add(newIdx, item)
+      proj.copy(elements = ordered.mapIndexed { i, el -> el.copy(zOrder = i) })
+    }
+  }
+
+  fun changeSelectedBoneZOrder(delta: Int) {
+    val id = _uiState.value.selectedElementId ?: return
+    val bone = _uiState.value.selectedBone ?: return
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id || el.type != StageElementType.CHARACTER) el else {
+            val cur = el.boneZOffsets[bone] ?: 0
+            val next = (cur + delta).coerceIn(-10, 10)
+            val updated = el.boneZOffsets.toMutableMap()
+            if (next == 0) updated.remove(bone) else updated[bone] = next
+            el.copy(boneZOffsets = updated)
+          }
+        },
+      )
+    }
+  }
+
+  fun resetSelectedBoneZOrder() {
+    val id = _uiState.value.selectedElementId ?: return
+    val bone = _uiState.value.selectedBone ?: return
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id || el.type != StageElementType.CHARACTER || !el.boneZOffsets.containsKey(bone)) el else {
+            el.copy(boneZOffsets = el.boneZOffsets - bone)
+          }
+        },
+      )
+    }
+  }
+
+  fun updateTextContent(newText: String) {
+    updateTextStyle(text = newText)
+  }
+
+  fun updateTextStyle(
+    text: String? = null,
+    textColorHex: Long? = null,
+    textBgHex: Long? = null,
+    textOutlineHex: Long? = null,
+    textSizeSp: Float? = null,
+  ) {
+    val id = _uiState.value.selectedElementId ?: return
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map {
+          if (it.id == id && (it.type == StageElementType.TEXT_OVERLAY || it.type == StageElementType.STICKER)) {
+            val nextText = text ?: it.textContent
+            it.copy(
+              textContent = nextText,
+              name = nextText.take(16).ifBlank { it.name },
+              textColorHex = textColorHex ?: it.textColorHex,
+              textBgHex = textBgHex ?: it.textBgHex,
+              textOutlineHex = textOutlineHex ?: it.textOutlineHex,
+              textSizeSp = (textSizeSp ?: it.textSizeSp).coerceIn(12f, 54f),
+            )
+          } else it
+        },
+      )
+    }
+  }
+
+  // ---- Parent-Child Linking & Layer Visibility / Lock ----
+
+  fun toggleElementLock(elementId: String) {
+    commitProject { proj ->
+      proj.copy(elements = proj.elements.map { if (it.id == elementId) it.copy(locked = !it.locked) else it })
+    }
+  }
+
+  fun toggleElementVisibility(elementId: String) {
+    commitProject { proj ->
+      proj.copy(elements = proj.elements.map { if (it.id == elementId) it.copy(visible = !it.visible) else it })
+    }
+  }
+
+  fun moveLinkedElementOffsetByStageDelta(
+    dxPx: Float,
+    dyPx: Float,
+    parentState: EvaluatedElementState,
+    stageHeightPx: Float,
+  ) {
+    val id = _uiState.value.selectedElementId ?: return
+    val t = _uiState.value.playheadMs
+    commitProject(recordUndo = false) { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id || el.locked) el else {
+            val activeLink = TimelineAndCameraMath.evaluateLinkAtTime(el.linkKeyframes, t) ?: return@map el
+            val (dOx, dOy) = TimelineAndCameraMath.stageDeltaToLinkLocalOffsetDelta(
+              dxPx = dxPx,
+              dyPx = dyPx,
+              parentState = parentState,
+              attachBone = activeLink.attachBone,
+              stageHeightPx = stageHeightPx,
+            )
+            val updated = activeLink.copy(
+              offsetX = (activeLink.offsetX + dOx).coerceIn(-2.0f, 2.0f),
+              offsetY = (activeLink.offsetY + dOy).coerceIn(-2.0f, 2.0f),
+            )
+            el.copy(
+              linkKeyframes = el.linkKeyframes.map { kf -> if (kf.id == activeLink.id) updated else kf },
+            )
+          }
+        },
+      )
+    }
+  }
+
+  fun setSelectedLinkedOffset(offsetX: Float? = null, offsetY: Float? = null) {
+    val id = _uiState.value.selectedElementId ?: return
+    val t = _uiState.value.playheadMs
+    commitProject(recordUndo = false) { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id || el.locked) el else {
+            val activeLink = TimelineAndCameraMath.evaluateLinkAtTime(el.linkKeyframes, t) ?: return@map el
+            if (activeLink.parentId == null) return@map el
+            val updated = activeLink.copy(
+              offsetX = (offsetX ?: activeLink.offsetX).coerceIn(-1.5f, 1.5f),
+              offsetY = (offsetY ?: activeLink.offsetY).coerceIn(-1.5f, 1.5f),
+            )
+            el.copy(
+              linkKeyframes = el.linkKeyframes.map { kf -> if (kf.id == activeLink.id) updated else kf },
+            )
+          }
+        },
+      )
+    }
+  }
+
+  fun setLinkAtPlayhead(
+    parentId: String?,
+    attachBone: AttachBone,
+    offsetX: Float = 0f,
+    offsetY: Float = 0f,
+    offsetRotDeg: Float = 0f,
+    offsetScale: Float = 1f,
+    wholeClip: Boolean = true,
+    bakeWorldXNorm: Float? = null,
+    bakeWorldYNorm: Float? = null,
+    bakeWorldScale: Float? = null,
+  ) {
+    val id = _uiState.value.selectedElementId ?: return
+    if (parentId == id) return
+    val t = _uiState.value.playheadMs
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id) el else {
+            if (parentId == null) {
+              val bakedTfs = if (bakeWorldXNorm != null && bakeWorldYNorm != null) {
+                val curr = TimelineAndCameraMath.evaluateTransform(el.transformKeyframes, t)
+                val kf = TransformKeyframe(
+                  timeMs = if (wholeClip && el.transformKeyframes.size <= 1) el.startMs else t,
+                  x = bakeWorldXNorm.coerceIn(-0.2f, 1.2f),
+                  y = bakeWorldYNorm.coerceIn(0.05f, 1.15f),
+                  scale = (bakeWorldScale ?: curr.scale).coerceIn(0.05f, 12.0f),
+                  rotationDeg = curr.rotationDeg,
+                  opacity = curr.opacity,
+                  curve = _uiState.value.selectedCurve,
+                )
+                if (wholeClip && el.transformKeyframes.size <= 1) listOf(kf)
+                else (el.transformKeyframes.filterNot { abs(it.timeMs - t) < 40L } + kf).sortedBy { it.timeMs }
+              } else el.transformKeyframes
+
+              val nextLinks = if (wholeClip) emptyList() else {
+                val filtered = el.linkKeyframes.filterNot { abs(it.timeMs - t) < 50L }
+                (filtered + LinkKeyframe(timeMs = t, parentId = null, attachBone = AttachBone.NONE)).sortedBy { it.timeMs }
+              }
+              el.copy(linkKeyframes = nextLinks, transformKeyframes = bakedTfs)
+            } else {
+              val useWholeClip = wholeClip || el.linkKeyframes.isEmpty()
+              val linkTime = if (useWholeClip) el.startMs else t
+              val kf = LinkKeyframe(
+                timeMs = linkTime,
+                parentId = parentId,
+                attachBone = attachBone,
+                offsetX = offsetX,
+                offsetY = offsetY,
+                offsetRotationDeg = offsetRotDeg,
+                offsetScale = offsetScale,
+              )
+              val nextLinks = if (useWholeClip) {
+                listOf(kf)
+              } else {
+                val filtered = el.linkKeyframes.filterNot { abs(it.timeMs - t) < 50L }
+                (filtered + kf).sortedBy { it.timeMs }
+              }
+              el.copy(linkKeyframes = nextLinks)
+            }
+          }
+        },
+      )
+    }
+  }
+
+  // ---- Camera Track Controls ----
+
+  fun updateCameraKeyframeAtPlayhead(
+    panX: Float? = null,
+    panY: Float? = null,
+    zoom: Float? = null,
+    shake: Float? = null,
+  ) {
+    val t = _uiState.value.playheadMs
+    commitProject { proj ->
+      val curr = TimelineAndCameraMath.evaluateCamera(proj.cameraKeyframes, t)
+      val filtered = proj.cameraKeyframes.filterNot { abs(it.timeMs - t) < 50L }
+      val kf = CameraKeyframe(
+        timeMs = t,
+        panX = (panX ?: curr.panX).coerceIn(-0.6f, 0.6f),
+        panY = (panY ?: curr.panY).coerceIn(-0.6f, 0.6f),
+        zoom = (zoom ?: curr.zoom).coerceIn(0.5f, 3.0f),
+        rotationDeg = curr.rotationDeg,
+        shakeIntensity = (shake ?: 0f).coerceIn(0f, 1f),
+        curve = _uiState.value.selectedCurve,
+      )
+      proj.copy(cameraKeyframes = (filtered + kf).sortedBy { it.timeMs })
+    }
+  }
+
+  // ---- NLE Timeline Tools ----
+
+  fun splitSelectedAtPlayhead() {
+    val t = _uiState.value.playheadMs
+    val elId = _uiState.value.selectedElementId
+    val audioId = _uiState.value.selectedAudioTrackId
+
+    if (audioId != null && (elId == null || _uiState.value.activeCategory == BottomMenuCategory.VOICE)) {
+      splitAudioTrackAtPlayhead(audioId)
+      return
+    }
+
+    val el = _uiState.value.project.elements.firstOrNull { it.id == elId } ?: return
+    if (t <= el.startMs + 150L || t >= el.endMs - 150L) return
+    val lane = TimelineLanePlanner.resolveElementLanes(_uiState.value.project.elements)[el.id] ?: 0
+    val first = el.copy(endMs = t, timelineLane = lane)
+    val second = el.copy(
+      id = UUID.randomUUID().toString(),
+      name = "${el.name} (2)",
+      timelineLane = lane,
+      startMs = t,
+      sourceStartMs = el.sourceStartMs + ((t - el.startMs) * el.speed).toLong(),
+    )
+    commitProject { proj ->
+      proj.copy(elements = proj.elements.flatMap { if (it.id == el.id) listOf(first, second) else listOf(it) })
+    }
+    selectElement(second.id)
+  }
+
+  fun splitAudioTrackAtPlayhead(trackId: String) {
+    val t = _uiState.value.playheadMs
+    val track = _uiState.value.project.audioTracks.firstOrNull { it.id == trackId } ?: return
+    if (t <= track.startMs + 120L || t >= track.endMs - 120L) return
+    val lane = TimelineLanePlanner.resolveAudioLanes(_uiState.value.project.audioTracks)[track.id] ?: 0
+    val splitSrcOffset = ((t - track.startMs) * track.speed).toLong()
+    val splitSrcMs = (track.trimStartMs + splitSrcOffset).coerceIn(track.trimStartMs + 50L, track.trimEndMs - 50L)
+    val firstHalf = track.copy(trimEndMs = splitSrcMs, timelineLane = lane)
+    val secondHalf = track.copy(
+      id = UUID.randomUUID().toString(),
+      name = "${track.name} (2)",
+      timelineLane = lane,
+      startMs = t,
+      trimStartMs = splitSrcMs,
+    )
+    commitProject { proj ->
+      proj.copy(audioTracks = proj.audioTracks.flatMap { if (it.id == trackId) listOf(firstHalf, secondHalf) else listOf(it) })
+    }
+    selectAudioTrack(secondHalf.id)
+  }
+
+  fun extendSelectedElement(deltaMs: Long = 2000L) {
+    val elId = _uiState.value.selectedElementId
+    if (elId != null) {
+      val el = _uiState.value.project.elements.firstOrNull { it.id == elId } ?: return
+      if (el.locked) return
+      val newEnd = (el.endMs + deltaMs).coerceIn(el.startMs + 200L, MAX_PROJECT_DURATION_MS)
+      commitProject(recordUndo = true) { proj ->
+        proj.copy(elements = proj.elements.map { if (it.id == elId) it.copy(endMs = newEnd) else it })
+      }
+      return
+    }
+    val audioId = _uiState.value.selectedAudioTrackId ?: return
+    val tr = _uiState.value.project.audioTracks.firstOrNull { it.id == audioId } ?: return
+    val newTrimEnd = (tr.trimEndMs + (deltaMs * tr.speed).toLong()).coerceIn(tr.trimStartMs + 200L, tr.durationMs)
+    trimAudioTrack(audioId, tr.startMs, tr.trimStartMs, newTrimEnd)
+  }
+
+  fun duplicateSelected() {
+    extendSelectedElement(2000L)
+  }
+
+  fun moveElementToLane(elementId: String, targetLane: Int) {
+    val clamped = targetLane.coerceAtLeast(0)
+    commitProject(recordUndo = false) { proj ->
+      val resolved = TimelineLanePlanner.resolveElementLanes(proj.elements)
+      proj.copy(
+        elements = proj.elements.map { el ->
+          val baseLane = if (el.timelineLane >= 0) el.timelineLane else (resolved[el.id] ?: 0)
+          if (el.id == elementId) el.copy(timelineLane = clamped) else el.copy(timelineLane = baseLane)
+        },
+      )
+    }
+    _uiState.update { it.copy(selectedTimelineLane = clamped) }
+  }
+
+  fun moveAudioTrackToLane(trackId: String, targetLane: Int) {
+    val clamped = targetLane.coerceAtLeast(0)
+    commitProject(recordUndo = false) { proj ->
+      val resolved = TimelineLanePlanner.resolveAudioLanes(proj.audioTracks)
+      proj.copy(
+        audioTracks = proj.audioTracks.map { tr ->
+          val baseLane = if (tr.timelineLane >= 0) tr.timelineLane else (resolved[tr.id] ?: 0)
+          if (tr.id == trackId) tr.copy(timelineLane = clamped) else tr.copy(timelineLane = baseLane)
+        },
+      )
+    }
+    _uiState.update { it.copy(selectedAudioLane = clamped) }
+  }
+
+  fun deleteSelectedElement() {
+    val id = _uiState.value.selectedElementId ?: return
+    commitProject { proj ->
+      proj.copy(elements = proj.elements.filterNot { it.id == id })
+    }
+    selectElement(_uiState.value.project.elements.firstOrNull()?.id)
+  }
+
+  fun deleteTimelineVisualLane(laneIdx: Int) {
+    val current = _uiState.value.project
+    val currentLaneMap = TimelineLanePlanner.resolveElementLanes(current.elements)
+    val removedIds = currentLaneMap.filterValues { it == laneIdx }.keys
+    val hasEmptyTrailing = laneIdx >= 0 && currentLaneMap.values.any { it > laneIdx }
+    if (removedIds.isEmpty() && !hasEmptyTrailing) return
+
+    commitProject { proj ->
+      val resolved = TimelineLanePlanner.resolveElementLanes(proj.elements)
+      val remaining = proj.elements.mapNotNull { el ->
+        val oldLane = resolved[el.id] ?: 0
+        when {
+          oldLane == laneIdx -> null
+          oldLane > laneIdx -> el.copy(timelineLane = oldLane - 1)
+          el.timelineLane < 0 -> el.copy(timelineLane = oldLane)
+          else -> el
+        }
+      }
+      proj.copy(elements = remaining)
+    }
+
+    _uiState.update { state ->
+      val nextSel = if (state.selectedElementId in removedIds) {
+        state.project.elements.firstOrNull { it.type == StageElementType.CHARACTER }?.id
+          ?: state.project.elements.firstOrNull()?.id
+      } else state.selectedElementId
+      val nextLane = when {
+        state.selectedTimelineLane == null -> null
+        state.selectedTimelineLane == laneIdx -> nextSel?.let { id ->
+          TimelineLanePlanner.resolveElementLanes(state.project.elements)[id]
+        }
+        state.selectedTimelineLane > laneIdx -> state.selectedTimelineLane - 1
+        else -> state.selectedTimelineLane
+      }
+      state.copy(
+        selectedElementId = nextSel,
+        selectedTimelineLane = nextLane,
+        selectedBone = if (state.selectedElementId in removedIds) null else state.selectedBone,
+        proximityLinkCandidate = null,
+      )
+    }
+  }
+
+  fun updateElementTiming(
+    elementId: String,
+    startMs: Long,
+    endMs: Long,
+    recordUndo: Boolean = false,
+  ) {
+    val projCurr = _uiState.value.project
+    val current = projCurr.elements.firstOrNull { it.id == elementId } ?: return
+    val span = (endMs - startMs).coerceAtLeast(200L)
+    val isMovingWhole = abs((current.endMs - current.startMs) - span) <= 2L
+
+    var s = startMs.coerceIn(0L, MAX_PROJECT_DURATION_MS - 200L)
+    var e = endMs.coerceIn(s + 200L, MAX_PROJECT_DURATION_MS)
+
+    // Magnetic edge-snap within ±100ms to adjacent clips or playhead for clean NLE cuts
+    val anchors = projCurr.elements
+      .filter { it.id != elementId }
+      .flatMap { listOf(it.startMs, it.endMs) } + listOf(0L, _uiState.value.playheadMs)
+    val snapStart = anchors.minByOrNull { abs(it - s) }?.takeIf { abs(it - s) <= 100L }
+    val snapEnd = anchors.minByOrNull { abs(it - e) }?.takeIf { abs(it - e) <= 100L }
+
+    if (isMovingWhole) {
+      if (snapStart != null) {
+        s = snapStart.coerceIn(0L, MAX_PROJECT_DURATION_MS - span)
+        e = (s + span).coerceAtMost(MAX_PROJECT_DURATION_MS)
+      } else if (snapEnd != null) {
+        e = snapEnd.coerceIn(span, MAX_PROJECT_DURATION_MS)
+        s = (e - span).coerceAtLeast(0L)
+      }
+    } else {
+      if (startMs != current.startMs && snapStart != null) {
+        s = snapStart.coerceIn(0L, e - 200L)
+      }
+      if (endMs != current.endMs && snapEnd != null) {
+        e = snapEnd.coerceIn(s + 200L, MAX_PROJECT_DURATION_MS)
+      }
+    }
+
+    val deltaShift = if (isMovingWhole) (s - current.startMs) else 0L
+    commitProject(recordUndo = recordUndo) { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != elementId) el
+          else if (deltaShift != 0L) shiftElementKeyframes(el.copy(startMs = s, endMs = e), deltaShift)
+          else el.copy(startMs = s, endMs = e)
+        },
+      )
+    }
+  }
+
+  private fun shiftElementKeyframes(el: StageElement, deltaMs: Long): StageElement {
+    return el.copy(
+      transformKeyframes = el.transformKeyframes.map { it.copy(timeMs = (it.timeMs + deltaMs).coerceAtLeast(0L)) },
+      actionKeyframes = el.actionKeyframes.map { it.copy(timeMs = (it.timeMs + deltaMs).coerceAtLeast(0L)) },
+      upperActionKeyframes = el.upperActionKeyframes.map { it.copy(timeMs = (it.timeMs + deltaMs).coerceAtLeast(0L)) },
+      lowerActionKeyframes = el.lowerActionKeyframes.map { it.copy(timeMs = (it.timeMs + deltaMs).coerceAtLeast(0L)) },
+      expressionKeyframes = el.expressionKeyframes.map { it.copy(timeMs = (it.timeMs + deltaMs).coerceAtLeast(0L)) },
+      poseKeyframes = el.poseKeyframes.map { it.copy(timeMs = (it.timeMs + deltaMs).coerceAtLeast(0L)) },
+      linkKeyframes = el.linkKeyframes.map { it.copy(timeMs = (it.timeMs + deltaMs).coerceAtLeast(0L)) },
+    )
+  }
+
+  fun moveSelectedClipBy(deltaMs: Long) {
+    val elId = _uiState.value.selectedElementId
+    if (elId != null) {
+      val el = _uiState.value.project.elements.firstOrNull { it.id == elId } ?: return
+      if (el.locked) return
+      val span = (el.endMs - el.startMs).coerceAtLeast(200L)
+      val newStart = (el.startMs + deltaMs).coerceIn(0L, MAX_PROJECT_DURATION_MS - span)
+      updateElementTiming(elId, newStart, newStart + span, recordUndo = true)
+      return
+    }
+    val audioId = _uiState.value.selectedAudioTrackId ?: return
+    val tr = _uiState.value.project.audioTracks.firstOrNull { it.id == audioId } ?: return
+    val newStart = (tr.startMs + deltaMs).coerceIn(0L, MAX_PROJECT_DURATION_MS - 200L)
+    updateAudioTrackControls(audioId, startMs = newStart)
+  }
+
+  fun adjustSelectedClipDurationBy(deltaMs: Long) {
+    val elId = _uiState.value.selectedElementId
+    if (elId != null) {
+      val el = _uiState.value.project.elements.firstOrNull { it.id == elId } ?: return
+      if (el.locked) return
+      val newEnd = (el.endMs + deltaMs).coerceIn(el.startMs + 200L, MAX_PROJECT_DURATION_MS)
+      updateElementTiming(elId, el.startMs, newEnd, recordUndo = true)
+      return
+    }
+    val audioId = _uiState.value.selectedAudioTrackId ?: return
+    val tr = _uiState.value.project.audioTracks.firstOrNull { it.id == audioId } ?: return
+    val newTrimEnd = (tr.trimEndMs + (deltaMs * tr.speed).toLong()).coerceIn(tr.trimStartMs + 200L, tr.durationMs)
+    trimAudioTrack(audioId, tr.startMs, tr.trimStartMs, newTrimEnd)
+  }
+
+  fun snapSelectedClipStartToPlayhead() {
+    val t = _uiState.value.playheadMs
+    val elId = _uiState.value.selectedElementId
+    if (elId != null) {
+      val el = _uiState.value.project.elements.firstOrNull { it.id == elId } ?: return
+      if (el.locked) return
+      val span = (el.endMs - el.startMs).coerceAtLeast(200L)
+      updateElementTiming(elId, t, (t + span).coerceAtMost(MAX_PROJECT_DURATION_MS), recordUndo = true)
+      return
+    }
+    val audioId = _uiState.value.selectedAudioTrackId ?: return
+    updateAudioTrackControls(audioId, startMs = t)
+  }
+
+  fun snapSelectedClipEndToPlayhead() {
+    val t = _uiState.value.playheadMs
+    val elId = _uiState.value.selectedElementId ?: return
+    val el = _uiState.value.project.elements.firstOrNull { it.id == elId } ?: return
+    if (el.locked || t < el.startMs + 200L) return
+    updateElementTiming(elId, el.startMs, t, recordUndo = true)
+  }
+
+  fun trimAudioTrack(
+    trackId: String,
+    newStartMs: Long,
+    newTrimStartMs: Long,
+    newTrimEndMs: Long,
+  ) {
+    commitProject(recordUndo = false) { proj ->
+      proj.copy(
+        audioTracks = proj.audioTracks.map { tr ->
+          if (tr.id != trackId) tr else {
+            val s = newStartMs.coerceIn(0L, MAX_PROJECT_DURATION_MS - 200L)
+            val ts = newTrimStartMs.coerceIn(0L, (tr.durationMs - 200L).coerceAtLeast(0L))
+            val te = newTrimEndMs.coerceIn((ts + 200L).coerceAtMost(tr.durationMs), tr.durationMs)
+            tr.copy(startMs = s, trimStartMs = ts, trimEndMs = te)
+          }
+        },
+      )
+    }
+  }
+
+  fun setBetweenClipsTransition(
+    leftClipId: String,
+    rightClipId: String,
+    transition: TransitionType,
+    durationMs: Long = 500L,
+  ) {
+    val clampedDur = durationMs.coerceIn(150L, 2000L)
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { el ->
+          when (el.id) {
+            leftClipId -> el.copy(
+              outTransition = if (transition == TransitionType.CROSSFADE) TransitionType.CROSSFADE else TransitionType.NONE,
+              transitionDurationMs = clampedDur,
+            )
+            rightClipId -> el.copy(
+              inTransition = transition,
+              transitionDurationMs = clampedDur,
+            )
+            else -> el
+          }
+        },
+      )
+    }
+    selectElement(rightClipId)
+  }
+
+  fun updateSelectedSpeed(speed: Float) {
+    val id = _uiState.value.selectedElementId ?: return
+    commitProject { proj ->
+      proj.copy(elements = proj.elements.map { if (it.id == id) it.copy(speed = speed.coerceIn(0.25f, 4.0f)) else it })
+    }
+  }
+
+  // ---- Audio, Mic Voice Changer & Local Audio Import ----
+
+  fun toggleMicRecording(voiceEffect: VoiceEffect) {
+    if (_uiState.value.isRecordingMic) {
+      val pcm = micRecorder.stopAndGetPcm()
+      _uiState.update { it.copy(isRecordingMic = false, isProcessingAudio = true, voiceStatusMessage = "Applying ${voiceEffect.label} 44.1kHz DSP…") }
+      val targetChar = _uiState.value.project.elements
+        .firstOrNull { it.id == _uiState.value.selectedElementId && it.type == StageElementType.CHARACTER }?.id
+      viewModelScope.launch {
+        val res = audioEngine.saveRecordedMicToTrack(
+          rawSamples = pcm,
+          voiceEffect = voiceEffect,
+          boundCharacterId = targetChar,
+          startMs = _uiState.value.playheadMs,
+        )
+        res.onSuccess { track ->
+          addAudioTrack(track)
+          _uiState.update { it.copy(isProcessingAudio = false, voiceStatusMessage = "Recorded & lip-synced (${track.durationMs}ms)") }
+        }.onFailure { err ->
+          _uiState.update { it.copy(isProcessingAudio = false, voiceStatusMessage = err.message ?: "Recording failed") }
+        }
+      }
+    } else {
+      val started = micRecorder.start()
+      _uiState.update {
+        it.copy(
+          isRecordingMic = started,
+          voiceStatusMessage = if (started) "Recording 44.1kHz mic… Tap again to stop" else "Microphone busy or unavailable",
+        )
+      }
+    }
+  }
+
+  fun importLocalAudio(uri: Uri, voiceEffect: VoiceEffect = VoiceEffect.NORMAL) {
+    val targetChar = _uiState.value.project.elements
+      .firstOrNull { it.id == _uiState.value.selectedElementId && it.type == StageElementType.CHARACTER }?.id
+    _uiState.update { it.copy(isProcessingAudio = true, voiceStatusMessage = "Decoding audio & analyzing lip-sync…") }
+    viewModelScope.launch {
+      val copied = copyUriToInternalFile(uri, "raw_audio_${UUID.randomUUID()}")
+      if (copied == null) {
+        _uiState.update { it.copy(isProcessingAudio = false, voiceStatusMessage = "Failed to read audio file") }
+        return@launch
+      }
+      val res = audioEngine.importLocalAudioToTrack(
+        sourcePath = copied,
+        displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "Dialogue Clip",
+        boundCharacterId = targetChar,
+        startMs = _uiState.value.playheadMs,
+        voiceEffect = voiceEffect,
+      )
+      res.onSuccess { track ->
+        addAudioTrack(track)
+        _uiState.update { it.copy(isProcessingAudio = false, voiceStatusMessage = "Audio bound (${voiceEffect.label}) & lip-sync ready") }
+      }.onFailure { err ->
+        _uiState.update { it.copy(isProcessingAudio = false, voiceStatusMessage = err.message ?: "Unsupported audio format") }
+      }
+    }
+  }
+
+  fun applyVoiceEffectToTrack(trackId: String, effect: VoiceEffect) {
+    val track = _uiState.value.project.audioTracks.firstOrNull { it.id == trackId } ?: return
+    if (track.voiceEffect == effect && track.rawFilePath.isNotBlank()) return
+    pausePlayback()
+    _uiState.update { it.copy(isProcessingAudio = true, voiceStatusMessage = "Converting voice to ${effect.label}…") }
+    audioProcessJob?.cancel()
+    audioProcessJob = viewModelScope.launch {
+      val res = audioEngine.reprocessTrackWithEffect(track, effect, track.pitchSemitones, track.speed)
+      res.onSuccess { updated ->
+        commitProject { proj ->
+          val newDur = maxOf(proj.durationMs, updated.endMs + 400L)
+          proj.copy(
+            durationMs = newDur,
+            audioTracks = proj.audioTracks.map { if (it.id == trackId) updated else it },
+          )
+        }
+        _uiState.update { it.copy(isProcessingAudio = false, voiceStatusMessage = "Applied ${effect.label} voice & lip-sync updated") }
+      }.onFailure { err ->
+        _uiState.update { it.copy(isProcessingAudio = false, voiceStatusMessage = err.message ?: "Voice FX failed") }
+      }
+    }
+  }
+
+  fun updateAudioTrackPitchAndSpeed(
+    trackId: String,
+    pitchSemitones: Float? = null,
+    speed: Float? = null,
+  ) {
+    val currentTrack = _uiState.value.project.audioTracks.firstOrNull { it.id == trackId } ?: return
+    val nextPitch = (pitchSemitones ?: currentTrack.pitchSemitones).coerceIn(-12f, 12f)
+    val nextSpeed = (speed ?: currentTrack.speed).coerceIn(0.25f, 4.0f)
+
+    // Optimistic state update so UI sliders stay responsive
+    commitProject(recordUndo = false) { proj ->
+      proj.copy(
+        audioTracks = proj.audioTracks.map { t ->
+          if (t.id != trackId) t else t.copy(pitchSemitones = nextPitch, speed = nextSpeed)
+        },
+      )
+    }
+
+    audioProcessJob?.cancel()
+    audioProcessJob = viewModelScope.launch {
+      delay(160L)
+      val latestTrack = _uiState.value.project.audioTracks.firstOrNull { it.id == trackId } ?: return@launch
+      _uiState.update {
+        it.copy(
+          isProcessingAudio = true,
+          voiceStatusMessage = "Updating Pitch (${"%+.1f".format(nextPitch)} st) & Speed (${"%.2f".format(nextSpeed)}x)…",
+        )
+      }
+      val res = audioEngine.reprocessTrackWithEffect(
+        track = latestTrack,
+        newEffect = latestTrack.voiceEffect,
+        newPitchSemitones = nextPitch,
+        newSpeed = nextSpeed,
+      )
+      res.onSuccess { updated ->
+        commitProject(recordUndo = false) { proj ->
+          val newDur = maxOf(proj.durationMs, updated.endMs + 400L)
+          proj.copy(
+            durationMs = newDur,
+            audioTracks = proj.audioTracks.map { if (it.id == trackId) updated else it },
+          )
+        }
+        _uiState.update {
+          it.copy(
+            isProcessingAudio = false,
+            voiceStatusMessage = "Voice ready • Pitch ${"%+.1f".format(nextPitch)} st, Speed ${"%.2f".format(nextSpeed)}x",
+          )
+        }
+      }.onFailure { err ->
+        _uiState.update { it.copy(isProcessingAudio = false, voiceStatusMessage = err.message ?: "Pitch/Speed DSP failed") }
+      }
+    }
+  }
+
+  private fun addAudioTrack(track: AudioClipTrack) {
+    var assignedId = track.id
+    commitProject { proj ->
+      val preferred = _uiState.value.selectedAudioLane
+        ?: _uiState.value.selectedAudioTrackId?.let { TimelineLanePlanner.resolveAudioLanes(proj.audioTracks)[it] }
+      val lane = TimelineLanePlanner.pickLaneForNewAudio(proj.audioTracks, preferred, track.startMs, track.endMs)
+      val placed = track.copy(timelineLane = lane)
+      assignedId = placed.id
+      val newDur = maxOf(proj.durationMs, placed.endMs + 400L)
+      proj.copy(durationMs = newDur, audioTracks = proj.audioTracks + placed)
+    }
+    selectAudioTrack(assignedId)
+  }
+
+  fun updateAudioTrackControls(
+    trackId: String,
+    volume: Float? = null,
+    speed: Float? = null,
+    muted: Boolean? = null,
+    boundCharacterId: String? = null,
+    updateBinding: Boolean = false,
+    startMs: Long? = null,
+  ) {
+    if (speed != null) {
+      updateAudioTrackPitchAndSpeed(trackId, speed = speed)
+    }
+    commitProject(recordUndo = startMs == null && speed == null) { proj ->
+      proj.copy(
+        audioTracks = proj.audioTracks.map { t ->
+          if (t.id != trackId) t else t.copy(
+            volume = (volume ?: t.volume).coerceIn(0f, 2.0f),
+            speed = (speed ?: t.speed).coerceIn(0.25f, 4.0f),
+            muted = muted ?: t.muted,
+            boundCharacterId = if (updateBinding) boundCharacterId else t.boundCharacterId,
+            startMs = (startMs ?: t.startMs).coerceIn(0L, MAX_PROJECT_DURATION_MS - 100L),
+          )
+        },
+      )
+    }
+  }
+
+  fun addAudioVolumeKeyframe(trackId: String, volume: Float) {
+    val t = _uiState.value.playheadMs
+    commitProject { proj ->
+      proj.copy(
+        audioTracks = proj.audioTracks.map { tr ->
+          if (tr.id != trackId) tr else {
+            val rel = (t - tr.startMs).coerceAtLeast(0L)
+            val filtered = tr.volumeEnvelope.filterNot { abs(it.timeMs - rel) < 60L }
+            tr.copy(volumeEnvelope = (filtered + VolumeKeyframe(timeMs = rel, volume = volume)).sortedBy { it.timeMs })
+          }
+        },
+      )
+    }
+  }
+
+  fun deleteAudioTrack(trackId: String) {
+    commitProject { proj ->
+      proj.copy(audioTracks = proj.audioTracks.filterNot { it.id == trackId })
+    }
+    selectAudioTrack(_uiState.value.project.audioTracks.firstOrNull()?.id)
+  }
+
+  fun deleteTimelineAudioLane(audioLaneIdx: Int) {
+    val current = _uiState.value.project
+    val currentLaneMap = TimelineLanePlanner.resolveAudioLanes(current.audioTracks)
+    val removedIds = currentLaneMap.filterValues { it == audioLaneIdx }.keys
+    val hasEmptyTrailing = audioLaneIdx >= 0 && currentLaneMap.values.any { it > audioLaneIdx }
+    if (removedIds.isEmpty() && !hasEmptyTrailing) return
+
+    commitProject { proj ->
+      val resolved = TimelineLanePlanner.resolveAudioLanes(proj.audioTracks)
+      val remaining = proj.audioTracks.mapNotNull { tr ->
+        val oldLane = resolved[tr.id] ?: 0
+        when {
+          oldLane == audioLaneIdx -> null
+          oldLane > audioLaneIdx -> tr.copy(timelineLane = oldLane - 1)
+          tr.timelineLane < 0 -> tr.copy(timelineLane = oldLane)
+          else -> tr
+        }
+      }
+      proj.copy(audioTracks = remaining)
+    }
+
+    _uiState.update { state ->
+      val nextAud = if (state.selectedAudioTrackId in removedIds) {
+        state.project.audioTracks.firstOrNull()?.id
+      } else state.selectedAudioTrackId
+      val nextLane = when {
+        state.selectedAudioLane == null -> null
+        state.selectedAudioLane == audioLaneIdx -> nextAud?.let { id ->
+          TimelineLanePlanner.resolveAudioLanes(state.project.audioTracks)[id]
+        }
+        state.selectedAudioLane > audioLaneIdx -> state.selectedAudioLane - 1
+        else -> state.selectedAudioLane
+      }
+      state.copy(
+        selectedAudioTrackId = nextAud,
+        selectedAudioLane = nextLane,
+      )
+    }
+  }
+
+  // ---- Offline MP4 Video Export ----
+
+  fun setExportResolution(res: ExportResolution) {
+    _uiState.update { it.copy(exportResolution = res) }
+  }
+
+  fun setExportFrameRate(fps: ExportFrameRate) {
+    _uiState.update { it.copy(exportFrameRate = fps) }
+  }
+
+  fun startMp4Export() {
+    pausePlayback()
+    exportJob?.cancel()
+    val state = _uiState.value
+    _uiState.update { it.copy(exportState = ExportUiState.Exporting(0f, "Preparing offline encoder…")) }
+    exportJob = viewModelScope.launch {
+      val res = VideoExporter.exportProjectToMp4(
+        context = appContext,
+        project = state.project,
+        config = ExportConfig(state.exportResolution, state.exportFrameRate),
+        audioEngine = audioEngine,
+        onProgress = { pct, msg ->
+          _uiState.update { it.copy(exportState = ExportUiState.Exporting(pct, msg)) }
+        },
+      )
+      res.onSuccess { exp ->
+        _uiState.update { it.copy(exportState = ExportUiState.Success(exp)) }
+      }.onFailure { err ->
+        if (err is CancellationException) {
+          _uiState.update { it.copy(exportState = ExportUiState.Idle) }
+        } else {
+          _uiState.update { it.copy(exportState = ExportUiState.Error(err.message ?: "MP4 export failed")) }
+        }
+      }
+    }
+  }
+
+  fun cancelMp4Export() {
+    exportJob?.cancel()
+    exportJob = null
+    _uiState.update { it.copy(exportState = ExportUiState.Idle) }
+  }
+
+  fun resetExportState() {
+    _uiState.update { it.copy(exportState = ExportUiState.Idle) }
+  }
+
+  override fun onCleared() {
+    super.onCleared()
+    pausePlayback()
+    exportJob?.cancel()
+    audioEngine.release()
+  }
+}
