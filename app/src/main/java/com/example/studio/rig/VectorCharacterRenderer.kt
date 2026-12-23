@@ -150,6 +150,7 @@ object VectorCharacterRenderer {
     SpriteSlot.UPPER_ARM_L -> if (isFrontView) 42 else -10
     SpriteSlot.LOWER_ARM_L -> if (isFrontView) 43 else -9
     SpriteSlot.HAND_L -> if (isFrontView) 44 else -8
+    SpriteSlot.NECK -> 26
     SpriteSlot.TORSO -> 30
     SpriteSlot.HEAD -> 50
     SpriteSlot.EYES -> 52
@@ -198,6 +199,7 @@ object VectorCharacterRenderer {
     val baseSize = when (slot) {
       SpriteSlot.HEAD -> len * 1.18f
       SpriteSlot.HAIR -> len * 1.48f
+      SpriteSlot.NECK -> len * 1.25f
       SpriteSlot.TORSO -> len * 1.24f
       SpriteSlot.EYES -> len * 0.62f
       SpriteSlot.MOUTH -> len * 0.44f
@@ -723,7 +725,7 @@ object VectorCharacterRenderer {
 
     // 4. Seamless Neck (baseZ = 26 behind Torso 30 so neck connects cleanly without piercing chest!)
     val neck = rig.bones[BoneId.NECK]
-    if (neck != null) {
+    if (neck != null && !isSuppressed(SpriteSlot.NECK)) {
       renderLayers += boneZ(26, BoneId.NECK) to {
         if (isStickman || isTribeStick) {
           val stickNeckCol = if (isTribeStick) {

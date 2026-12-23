@@ -90,6 +90,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RotateLeft
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.ViewTimeline
 import androidx.compose.material3.AlertDialog
@@ -109,6 +110,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -116,6 +118,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -138,6 +143,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.studio.audio.VoiceToAnimationEngine
+import com.example.studio.license.ActivationScreen
+import com.example.studio.license.LicenseInfoDialog
+import com.example.studio.license.LicenseStatus
+import com.example.studio.license.OfflineLicenseStore
 import com.example.studio.model.AspectRatioPreset
 import com.example.studio.model.BottomMenuCategory
 import com.example.studio.model.BottomSubTool
@@ -182,14 +191,89 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     setContent {
       VectorAnimTheme {
-        VectorAnimStudioApp()
+        OfflineLicenseGate()
       }
     }
   }
 }
 
 @Composable
-fun VectorAnimStudioApp(vm: StudioViewModel = viewModel()) {
+private fun OfflineLicenseGate() {
+  val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
+  val store = remember(context) { OfflineLicenseStore(context.applicationContext) }
+  var licenseStatus by remember { mutableStateOf(store.checkStatus()) }
+  var activationError by remember { mutableStateOf<String?>(null) }
+  var showLicenseDialog by remember { mutableStateOf(false) }
+
+  // Re-verify clock & expiry every time the app returns to foreground.
+  DisposableEffect(lifecycleOwner, store) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        licenseStatus = store.checkStatus()
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  // Live anti-rollback & expiry guard while the app stays open.
+  LaunchedEffect(licenseStatus is LicenseStatus.Activated, store) {
+    while (licenseStatus is LicenseStatus.Activated) {
+      delay(30_000L)
+      licenseStatus = store.checkStatus()
+    }
+  }
+
+  val currentStatus = licenseStatus
+  if (currentStatus is LicenseStatus.Activated) {
+    VectorAnimStudioApp(
+      licenseStatus = currentStatus,
+      onOpenLicenseInfo = { showLicenseDialog = true },
+    )
+    if (showLicenseDialog) {
+      LicenseInfoDialog(
+        status = currentStatus,
+        onRenewKey = { newKey ->
+          val (updatedStatus, err) = store.activate(newKey)
+          if (err == null && updatedStatus is LicenseStatus.Activated) {
+            licenseStatus = updatedStatus
+            activationError = null
+            true to null
+          } else {
+            false to (err ?: "Key apply nahi ho saki.")
+          }
+        },
+        onDismiss = { showLicenseDialog = false },
+      )
+    }
+  } else {
+    ActivationScreen(
+      status = currentStatus,
+      errorMessage = activationError,
+      onActivate = { rawKey ->
+        val (updatedStatus, err) = store.activate(rawKey)
+        licenseStatus = updatedStatus
+        activationError = err
+        if (err == null && updatedStatus is LicenseStatus.Activated) {
+          Toast.makeText(context, "App Activated!", Toast.LENGTH_SHORT).show()
+        }
+      },
+      onRecheckClock = {
+        val checked = store.checkStatus()
+        licenseStatus = checked
+        activationError = null
+      },
+    )
+  }
+}
+
+@Composable
+fun VectorAnimStudioApp(
+  licenseStatus: LicenseStatus.Activated,
+  onOpenLicenseInfo: () -> Unit,
+  vm: StudioViewModel = viewModel(),
+) {
   val uiState by vm.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
 
@@ -382,6 +466,8 @@ fun VectorAnimStudioApp(vm: StudioViewModel = viewModel()) {
         StudioHomeScreen(
           uiState = uiState,
           vm = vm,
+          licenseLabel = if (licenseStatus.isLifetime) "PRO" else "${licenseStatus.remainingDays ?: 0}d",
+          onOpenLicenseInfo = onOpenLicenseInfo,
           modifier = Modifier
             .fillMaxSize()
             .padding(innerPadding),
@@ -513,11 +599,13 @@ fun VectorAnimStudioApp(vm: StudioViewModel = viewModel()) {
       if (!uiState.isFullscreenPreview) {
         StudioBottomNavBar(
           uiState = uiState,
+          licenseLabel = licenseStatus.planLabel,
           onCategoryClick = vm::selectMenuCategory,
           onOpenCreate = vm::openCreateKindDialog,
           onImportPack = ::launchImportCustomPack,
           onOpenEditMode = vm::openEditMode,
           onOpenHome = vm::openHomeScreen,
+          onOpenLicenseInfo = onOpenLicenseInfo,
           onSelectAspectRatio = vm::updateAspectRatio,
           onUndo = vm::undo,
           onRedo = vm::redo,
@@ -1618,11 +1706,13 @@ private fun CreateKindDialog(
 @Composable
 private fun StudioBottomNavBar(
   uiState: StudioUiState,
+  licenseLabel: String,
   onCategoryClick: (BottomMenuCategory) -> Unit,
   onOpenCreate: () -> Unit,
   onImportPack: () -> Unit,
   onOpenEditMode: () -> Unit,
   onOpenHome: () -> Unit,
+  onOpenLicenseInfo: () -> Unit,
   onSelectAspectRatio: (AspectRatioPreset) -> Unit,
   onUndo: () -> Unit,
   onRedo: () -> Unit,
@@ -1710,6 +1800,13 @@ private fun StudioBottomNavBar(
             leadingIcon = { Icon(Icons.Default.Fullscreen, contentDescription = null, tint = CyanElectric, modifier = Modifier.size(16.dp)) },
             onClick = { showStudioMenu = false; onToggleFullscreen() },
             modifier = Modifier.testTag("btn_fullscreen_toggle"),
+          )
+          HorizontalDivider(color = StudioBorder)
+          DropdownMenuItem(
+            text = { Text("License ($licenseLabel)", fontSize = 12.sp, color = EmeraldAudio, fontWeight = FontWeight.SemiBold) },
+            leadingIcon = { Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = EmeraldAudio, modifier = Modifier.size(16.dp)) },
+            onClick = { showStudioMenu = false; onOpenLicenseInfo() },
+            modifier = Modifier.testTag("menu_license_info"),
           )
         }
       }
@@ -1861,6 +1958,8 @@ private fun StudioBottomNavBar(
 private fun StudioHomeScreen(
   uiState: StudioUiState,
   vm: StudioViewModel,
+  licenseLabel: String,
+  onOpenLicenseInfo: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var projectTitle by remember(uiState.projectSummaries.size) {
@@ -1875,18 +1974,52 @@ private fun StudioHomeScreen(
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
     // 1. Clean Studio Header (No Continue Button)
-    Column(modifier = Modifier.fillMaxWidth()) {
-      Text(
-        text = stringResource(R.string.app_name),
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.ExtraBold,
-        color = TextPrimary,
-      )
-      Text(
-        text = "Offline 2D Cartoon & Voice Studio",
-        style = MaterialTheme.typography.bodySmall,
-        color = TextSecondary,
-      )
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = stringResource(R.string.app_name),
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.ExtraBold,
+          color = TextPrimary,
+        )
+        Text(
+          text = "Offline 2D Cartoon & Voice Studio",
+          style = MaterialTheme.typography.bodySmall,
+          color = TextSecondary,
+        )
+      }
+      Surface(
+        shape = RoundedCornerShape(99.dp),
+        color = EmeraldAudio.copy(alpha = 0.14f),
+        modifier = Modifier
+          .border(1.dp, EmeraldAudio.copy(alpha = 0.55f), RoundedCornerShape(99.dp))
+          .clip(RoundedCornerShape(99.dp))
+          .testTag("home_license_badge")
+          .clickable { onOpenLicenseInfo() },
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Default.VerifiedUser,
+            contentDescription = "License info",
+            tint = EmeraldAudio,
+            modifier = Modifier.size(14.dp),
+          )
+          Text(
+            text = licenseLabel,
+            color = EmeraldAudio,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.ExtraBold,
+          )
+        }
+      }
     }
 
     // 2. Create New Project — Left-Right Scrollable Aspect Ratio Cards

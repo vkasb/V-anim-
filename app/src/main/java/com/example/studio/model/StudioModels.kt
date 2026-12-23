@@ -202,6 +202,7 @@ enum class SpriteSlot(val label: String, val boneId: BoneId?, val groupLabel: St
   HAIR("Hair / Baal", BoneId.HEAD, "Head & Face"),
   EYES("Eyes", null, "Head & Face"),
   MOUTH("Mouth", null, "Head & Face"),
+  NECK("Neck / Gardan", BoneId.NECK, "Body"),
   TORSO("Torso / Dhad", BoneId.TORSO, "Body"),
   UPPER_ARM_L("L Upper Arm", BoneId.UPPER_ARM_L, "Arms"),
   LOWER_ARM_L("L Forearm", BoneId.LOWER_ARM_L, "Arms"),
@@ -233,12 +234,13 @@ enum class SpriteSlot(val label: String, val boneId: BoneId?, val groupLabel: St
     else -> null
   }
 
-  fun isUpwardBone(): Boolean = this == HEAD || this == HAIR || this == TORSO
+  fun isUpwardBone(): Boolean = this == HEAD || this == HAIR || this == NECK || this == TORSO
 
   fun defaultPivot(): Pair<Float, Float> = when (this) {
     HEAD -> 0.50f to 0.85f
     HAIR -> 0.50f to 0.45f
     EYES, MOUTH -> 0.50f to 0.50f
+    NECK -> 0.50f to 0.88f
     TORSO -> 0.50f to 0.88f
     FOOT_L, FOOT_R -> 0.35f to 0.45f
     HAND_L, HAND_R -> 0.50f to 0.20f
