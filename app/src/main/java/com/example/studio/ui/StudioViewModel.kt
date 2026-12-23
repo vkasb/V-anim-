@@ -101,7 +101,6 @@ data class StudioUiState(
   val selectedAudioTrackId: String? = null,
   val selectedTimelineLane: Int? = null,
   val selectedKeyframeTimeMs: Long? = null,
-  val selectedKeyframeTimeMs: Long? = null,
   val selectedAudioLane: Int? = null,
   val selectedBone: BoneId? = null,
   val ikEditMode: Boolean = false,
