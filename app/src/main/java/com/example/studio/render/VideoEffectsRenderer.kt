@@ -253,7 +253,7 @@ object VideoEffectsRenderer {
     canvas.save()
     canvas.translate(state.worldX, state.worldY)
     canvas.rotate(state.worldRotationDeg)
-    canvas.scale(if (el.flipX) -1f else 1f, if (el.flipY) -1f else 1f)
+    canvas.scale(if (state.flipX) -1f else 1f, if (el.flipY) -1f else 1f)
 
     when (el.liveNatureFx) {
       LiveNatureFx.FIRE_FLAME -> {
@@ -407,7 +407,7 @@ object VideoEffectsRenderer {
     canvas.save()
     canvas.translate(state.worldX, state.worldY)
     canvas.rotate(state.worldRotationDeg)
-    canvas.scale(bounce * (if (el.flipX) -1f else 1f), bounce * (if (el.flipY) -1f else 1f))
+    canvas.scale(bounce * (if (state.flipX) -1f else 1f), bounce * (if (el.flipY) -1f else 1f))
     strokePaint.color = Color.argb(alpha, 15, 23, 42)
     strokePaint.strokeWidth = (s * 0.06f).coerceIn(2f, 5f)
 

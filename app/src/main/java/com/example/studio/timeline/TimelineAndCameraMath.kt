@@ -35,6 +35,7 @@ data class EvaluatedTransform(
   val scale: Float,
   val rotationDeg: Float,
   val opacity: Float,
+  val flipX: Boolean? = null,
 )
 
 data class EvaluatedCamera(
@@ -74,6 +75,7 @@ data class EvaluatedElementState(
   val transitionWipeRightFrac: Float = 1f,
   val transitionFlashAlpha: Float = 0f,
   val transitionDipAlpha: Float = 0f,
+  val flipX: Boolean = false,
 )
 
 object TimelineAndCameraMath {
@@ -91,22 +93,33 @@ object TimelineAndCameraMath {
 
   fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
+  fun evaluateFlipX(
+    keyframes: List<TransformKeyframe>,
+    timeMs: Long,
+    defaultFlipX: Boolean,
+  ): Boolean {
+    if (keyframes.isEmpty()) return defaultFlipX
+    val sorted = keyframes.sortedBy { it.timeMs }
+    return sorted.lastOrNull { it.timeMs <= timeMs && it.flipX != null }?.flipX ?: defaultFlipX
+  }
+
   fun evaluateTransform(
     keyframes: List<TransformKeyframe>,
     timeMs: Long,
     defaultY: Float = 0.68f,
   ): EvaluatedTransform {
     if (keyframes.isEmpty()) {
-      return EvaluatedTransform(0.5f, defaultY, 1f, 0f, 1f)
+      return EvaluatedTransform(0.5f, defaultY, 1f, 0f, 1f, null)
     }
     val sorted = keyframes.sortedBy { it.timeMs }
+    val stepFlipX = sorted.lastOrNull { it.timeMs <= timeMs && it.flipX != null }?.flipX
     if (timeMs <= sorted.first().timeMs) {
       val k = sorted.first()
-      return EvaluatedTransform(k.x, k.y, k.scale, k.rotationDeg, k.opacity)
+      return EvaluatedTransform(k.x, k.y, k.scale, k.rotationDeg, k.opacity, k.flipX)
     }
     if (timeMs >= sorted.last().timeMs) {
       val k = sorted.last()
-      return EvaluatedTransform(k.x, k.y, k.scale, k.rotationDeg, k.opacity)
+      return EvaluatedTransform(k.x, k.y, k.scale, k.rotationDeg, k.opacity, stepFlipX)
     }
     val idx = sorted.indexOfLast { it.timeMs <= timeMs }.coerceIn(0, sorted.lastIndex - 1)
     val a = sorted[idx]
@@ -120,6 +133,7 @@ object TimelineAndCameraMath {
       scale = lerp(a.scale, b.scale, t),
       rotationDeg = lerp(a.rotationDeg, b.rotationDeg, t),
       opacity = lerp(a.opacity, b.opacity, t).coerceIn(0f, 1f),
+      flipX = stepFlipX,
     )
   }
 
@@ -363,6 +377,9 @@ object TimelineAndCameraMath {
     val linkMap = activeElements.associate { el ->
       el.id to evaluateLinkAtTime(el.linkKeyframes, timeMs)
     }
+    val flipMap = activeElements.associate { el ->
+      el.id to evaluateFlipX(el.transformKeyframes, timeMs, el.flipX)
+    }
 
     val resolvedMap = mutableMapOf<String, EvaluatedElementState>()
     val visiting = mutableSetOf<String>()
@@ -481,6 +498,7 @@ object TimelineAndCameraMath {
         0f,
         1f,
       )
+      val elFlipX = flipMap[el.id] ?: el.flipX
       val link = linkMap[el.id]
       val charBaseHeight = stageHeightPx * 0.46f * el.rigStyle.heightFactor
 
@@ -524,7 +542,7 @@ object TimelineAndCameraMath {
               }
             }
             AttachBone.VEHICLE_SEAT -> {
-              val seatOffsetX = (link.offsetX * stageHeightPx * parentState.worldScale) * (if (parentEl.flipX) -1f else 1f)
+              val seatOffsetX = (link.offsetX * stageHeightPx * parentState.worldScale) * (if (parentState.flipX) -1f else 1f)
               val seatOffsetY = (-0.06f + link.offsetY) * stageHeightPx * parentState.worldScale
               val rad = parentState.worldRotationDeg * (PI.toFloat() / 180f)
               worldX = parentState.worldX + (seatOffsetX * cos(rad) - seatOffsetY * sin(rad))
@@ -533,7 +551,7 @@ object TimelineAndCameraMath {
               worldRot = parentState.worldRotationDeg + link.offsetRotationDeg
             }
             AttachBone.VEHICLE_PUSH_HANDS -> {
-              val pushDir = if (parentEl.flipX) 1f else -1f
+              val pushDir = if (parentState.flipX) 1f else -1f
               val pushX = (0.19f * pushDir + link.offsetX) * stageHeightPx * parentState.worldScale
               val pushY = link.offsetY * stageHeightPx * parentState.worldScale
               worldX = parentState.worldX + pushX
@@ -542,7 +560,7 @@ object TimelineAndCameraMath {
               worldRot = parentState.worldRotationDeg + link.offsetRotationDeg
             }
             AttachBone.VEHICLE_HITCH -> {
-              val hitchDir = if (parentEl.flipX) 1f else -1f
+              val hitchDir = if (parentState.flipX) 1f else -1f
               val hitchX = (0.34f * hitchDir + link.offsetX) * stageHeightPx * parentState.worldScale
               val hitchY = link.offsetY * stageHeightPx * parentState.worldScale
               val rad = parentState.worldRotationDeg * (PI.toFloat() / 180f)
@@ -564,7 +582,7 @@ object TimelineAndCameraMath {
 
       val wheelSpinDeg = if (el.type == StageElementType.PROP_VEHICLE && el.propCategory.isVehicle) {
         val initialX = el.transformKeyframes.minByOrNull { it.timeMs }?.x ?: tf.x
-        val dxPx = (worldX - (initialX * stageWidthPx)) * (if (el.flipX) -1f else 1f)
+        val dxPx = (worldX - (initialX * stageWidthPx)) * (if (elFlipX) -1f else 1f)
         val radiusPx = (el.propCategory.defaultWheelRadius * stageHeightPx * worldScale).coerceAtLeast(12f)
         val dispSpin = (dxPx / radiusPx) * (180f / PI.toFloat())
         val autoSpin = timeMs * el.autoWheelSpinSpeed * 0.36f
@@ -614,7 +632,7 @@ object TimelineAndCameraMath {
           anchorY = worldY,
           charHeightPx = charBaseHeight * worldScale,
           rootRotationDeg = worldRot,
-          flipX = el.flipX,
+          flipX = elFlipX,
           flipY = el.flipY,
           expression = effectiveExpr,
           mouthShape = mouthShape,
@@ -647,6 +665,7 @@ object TimelineAndCameraMath {
         transitionWipeRightFrac = trans.wipeRightFrac,
         transitionFlashAlpha = trans.flashAlpha,
         transitionDipAlpha = trans.dipAlpha,
+        flipX = elFlipX,
       )
       resolvedMap[el.id] = state
       return state
@@ -743,7 +762,7 @@ object TimelineAndCameraMath {
         val rad = -parentState.worldRotationDeg * (PI.toFloat() / 180f)
         val rx = (dxPx * cos(rad) - dyPx * sin(rad)) / denom
         val ry = (dxPx * sin(rad) + dyPx * cos(rad)) / denom
-        val fx = if (attachBone == AttachBone.VEHICLE_SEAT && parentState.element.flipX) -rx else rx
+        val fx = if (attachBone == AttachBone.VEHICLE_SEAT && parentState.flipX) -rx else rx
         fx to ry
       }
       AttachBone.VEHICLE_PUSH_HANDS -> (dxPx / denom) to (dyPx / denom)

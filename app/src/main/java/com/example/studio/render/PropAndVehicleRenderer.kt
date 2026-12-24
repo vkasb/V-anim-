@@ -52,7 +52,7 @@ object PropAndVehicleRenderer {
     canvas.save()
     canvas.translate(state.worldX, state.worldY)
     canvas.rotate(state.worldRotationDeg)
-    canvas.scale(if (el.flipX) -1f else 1f, if (el.flipY) -1f else 1f)
+    canvas.scale(if (state.flipX) -1f else 1f, if (el.flipY) -1f else 1f)
 
     fillPaint.shader = null
     fillPaint.colorFilter = null

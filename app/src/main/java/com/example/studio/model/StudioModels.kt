@@ -1062,6 +1062,7 @@ data class TransformKeyframe(
   val rotationDeg: Float = 0f,
   val opacity: Float = 1.0f,
   val curve: InterpolationCurve = InterpolationCurve.LINEAR,
+  val flipX: Boolean? = null,
 )
 
 @Immutable

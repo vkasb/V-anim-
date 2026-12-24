@@ -2031,4 +2031,60 @@ class StudioEngineUnitTest {
     assertEquals(4, CharacterPresetCatalog.presets.count { it.category == CharacterCategory.PRIMITIVE_TRIBE })
     assertEquals(8, CharacterPresetCatalog.presets.count { it.category == CharacterCategory.CHIBI_PARK })
   }
+
+  @Test
+  fun testPerKeyframeFlipXAndSerializationRoundTrip() {
+    val walker = StageElement(
+      id = "walker_flip",
+      name = "Walker",
+      type = StageElementType.CHARACTER,
+      startMs = 0L,
+      endMs = 6000L,
+      flipX = false,
+      actionKeyframes = listOf(ActionKeyframe(timeMs = 0L, action = CharacterAction.WALK, phaseOffsetMs = 150L)),
+      transformKeyframes = listOf(
+        TransformKeyframe(timeMs = 0L, x = 0.2f, y = 0.78f, flipX = false),
+        TransformKeyframe(timeMs = 2000L, x = 0.8f, y = 0.78f, flipX = true),
+        TransformKeyframe(timeMs = 4000L, x = 0.3f, y = 0.78f, flipX = null),
+        TransformKeyframe(timeMs = 5000L, x = 0.6f, y = 0.78f, flipX = false),
+      ),
+    )
+    val proj = StudioProject(durationMs = 6000L, elements = listOf(walker))
+
+    val s0 = TimelineAndCameraMath.resolveStageAtTime(proj, 500L, 1280f, 720f) { _, _ -> MouthShape.CLOSED to 0f }.first()
+    val s1 = TimelineAndCameraMath.resolveStageAtTime(proj, 2500L, 1280f, 720f) { _, _ -> MouthShape.CLOSED to 0f }.first()
+    val s2 = TimelineAndCameraMath.resolveStageAtTime(proj, 4200L, 1280f, 720f) { _, _ -> MouthShape.CLOSED to 0f }.first()
+    val s3 = TimelineAndCameraMath.resolveStageAtTime(proj, 5200L, 1280f, 720f) { _, _ -> MouthShape.CLOSED to 0f }.first()
+
+    assertFalse("0..1999ms should face right (flipX=false)", s0.flipX)
+    assertFalse("rig.flipX should match s0", s0.evaluatedRig!!.flipX)
+    assertTrue("2000..3999ms should flip left (flipX=true)", s1.flipX)
+    assertTrue("rig.flipX should match s1", s1.evaluatedRig!!.flipX)
+    assertTrue("null flipX at 4000ms should hold previous true", s2.flipX)
+    assertFalse("5000ms should flip back right (flipX=false)", s3.flipX)
+
+    // Confirm walk cycle actually moves legs on early keyframes (no stiff sliding)
+    val earlyA = TimelineAndCameraMath.resolveStageAtTime(proj, 200L, 1280f, 720f) { _, _ -> MouthShape.CLOSED to 0f }.first()
+    val earlyB = TimelineAndCameraMath.resolveStageAtTime(proj, 600L, 1280f, 720f) { _, _ -> MouthShape.CLOSED to 0f }.first()
+    assertNotEquals("Legs must swing on early keyframes when WALK starts at startMs", earlyA.basePose!!.upperLegLDeg, earlyB.basePose!!.upperLegLDeg, 5f)
+
+    // Confirm JSON serialization preserves explicit true/false/null per keyframe
+    val json = LocalProjectRepository.serializeProjectToString(proj)
+    val restored = LocalProjectRepository.deserializeProjectFromString(json)
+    val rTfs = restored.elements.first().transformKeyframes.sortedBy { it.timeMs }
+    assertEquals(false, rTfs[0].flipX)
+    assertEquals(true, rTfs[1].flipX)
+    assertNull(rTfs[2].flipX)
+    assertEquals(false, rTfs[3].flipX)
+
+    // Backward compatibility: legacy element with all-null flipX falls back to el.flipX
+    val legacy = walker.copy(
+      flipX = true,
+      transformKeyframes = listOf(
+        TransformKeyframe(timeMs = 0L, x = 0.2f, y = 0.78f, flipX = null),
+        TransformKeyframe(timeMs = 2000L, x = 0.8f, y = 0.78f, flipX = null),
+      ),
+    )
+    assertTrue(TimelineAndCameraMath.evaluateFlipX(legacy.transformKeyframes, 1000L, legacy.flipX))
+  }
 }

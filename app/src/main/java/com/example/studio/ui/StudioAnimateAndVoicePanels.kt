@@ -252,7 +252,8 @@ fun IkAndTransformToolPanel(uiState: StudioUiState, vm: StudioViewModel) {
         OutlinedButton(onClick = vm::toggleFlipX, modifier = Modifier.weight(1f).testTag("btn_flip_x")) {
           Icon(Icons.Default.Flip, contentDescription = null, modifier = Modifier.size(14.dp))
           Spacer(Modifier.width(3.dp))
-          Text(if (selected.flipX) "Flipped" else "Flip", fontSize = 10.sp)
+          val evalFlipX = TimelineAndCameraMath.evaluateFlipX(selected.transformKeyframes, uiState.playheadMs, selected.flipX)
+          Text(if (evalFlipX) "Flipped" else "Flip", fontSize = 10.sp)
         }
         OutlinedButton(onClick = { vm.changeZOrder(1) }, modifier = Modifier.weight(1f).testTag("btn_z_front")) {
           Icon(Icons.Default.ArrowUpward, contentDescription = null, modifier = Modifier.size(14.dp))

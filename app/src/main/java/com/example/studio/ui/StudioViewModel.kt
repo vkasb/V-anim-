@@ -1606,6 +1606,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 rotationDeg = curr.rotationDeg,
                 opacity = curr.opacity,
                 curve = _uiState.value.selectedCurve,
+                flipX = existingNear?.flipX,
               )
               val filtered = el.transformKeyframes.filterNot { abs(it.timeMs - kf.timeMs) < 40L }
               el.copy(transformKeyframes = (filtered + kf).sortedBy { it.timeMs })
@@ -1647,6 +1648,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 rotationDeg = curr.rotationDeg,
                 opacity = curr.opacity,
                 curve = _uiState.value.selectedCurve,
+                flipX = existingNear?.flipX,
               )
               val filtered = el.transformKeyframes.filterNot { abs(it.timeMs - kf.timeMs) < 40L }
               el.copy(transformKeyframes = (filtered + kf).sortedBy { it.timeMs })
@@ -1693,6 +1695,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 rotationDeg = rotationDeg ?: curr.rotationDeg,
                 opacity = (opacity ?: curr.opacity).coerceIn(0f, 1f),
                 curve = _uiState.value.selectedCurve,
+                flipX = existingNear?.flipX,
               )
               val filtered = el.transformKeyframes.filterNot { abs(it.timeMs - updatedKf.timeMs) < 40L }
               el.copy(transformKeyframes = (filtered + updatedKf).sortedBy { it.timeMs })
@@ -1759,6 +1762,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
           if (el.id != id) el else {
             val defaultY = if (el.type == StageElementType.BACKGROUND) 0.5f else 0.68f
             val curr = TimelineAndCameraMath.evaluateTransform(el.transformKeyframes, t, defaultY = defaultY)
+            val existingNear = el.transformKeyframes.firstOrNull { abs(it.timeMs - t) < 35L }
             val kf = TransformKeyframe(
               timeMs = t,
               x = curr.x,
@@ -1767,6 +1771,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
               rotationDeg = curr.rotationDeg,
               opacity = curr.opacity,
               curve = _uiState.value.selectedCurve,
+              flipX = existingNear?.flipX ?: curr.flipX,
             )
             val filtered = el.transformKeyframes.filterNot { abs(it.timeMs - t) < 35L }
             el.copy(transformKeyframes = (filtered + kf).sortedBy { it.timeMs })
@@ -1781,6 +1786,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val el = _uiState.value.project.elements.firstOrNull { it.id == id } ?: return
     val t = _uiState.value.playheadMs
     val eval = TimelineAndCameraMath.evaluateTransform(el.transformKeyframes, t)
+    val evalFlip = el.transformKeyframes.firstOrNull { abs(it.timeMs - t) < 35L }?.flipX
+      ?: TimelineAndCameraMath.evaluateFlipX(el.transformKeyframes, t, el.flipX)
     _uiState.update {
       it.copy(
         copiedTransformKeyframe = TransformKeyframe(
@@ -1791,6 +1798,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
           rotationDeg = eval.rotationDeg,
           opacity = eval.opacity,
           curve = it.selectedCurve,
+          flipX = evalFlip,
         ),
       )
     }
@@ -2100,11 +2108,21 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       proj.copy(
         elements = proj.elements.map { el ->
           if (el.id != id || el.type != StageElementType.CHARACTER) el else {
-            val nearAction = el.actionKeyframes.filter { abs(it.timeMs - t) <= 180L }.minByOrNull { abs(it.timeMs - t) }
-            val targetTime = nearAction?.timeMs ?: t
-            val filteredFull = el.actionKeyframes.filterNot { abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L }
-            val filteredUpper = el.upperActionKeyframes.filterNot { abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L }
-            val filteredLower = el.lowerActionKeyframes.filterNot { abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L }
+            val isSingleDefaultIdle = action != CharacterAction.IDLE &&
+              el.actionKeyframes.size == 1 &&
+              el.actionKeyframes.first().action == CharacterAction.IDLE &&
+              el.actionKeyframes.first().phaseOffsetMs == 0L
+            val nearAction = if (isSingleDefaultIdle) null
+              else el.actionKeyframes.filter { abs(it.timeMs - t) <= 180L }.minByOrNull { abs(it.timeMs - t) }
+            val targetTime = if (isSingleDefaultIdle) el.startMs else (nearAction?.timeMs ?: t)
+            val filteredFull = if (isSingleDefaultIdle) emptyList()
+              else el.actionKeyframes.filterNot { abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L }
+            val filteredUpper = el.upperActionKeyframes.filterNot {
+              abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L
+            }
+            val filteredLower = el.lowerActionKeyframes.filterNot {
+              abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L
+            }
             val cleanedPoses = el.poseKeyframes.mapNotNull { pk ->
               if (abs(pk.timeMs - targetTime) <= 180L) null
               else {
@@ -2209,8 +2227,51 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   fun toggleFlipX() {
     val id = _uiState.value.selectedElementId ?: return
+    val t = _uiState.value.playheadMs
     commitProject { proj ->
-      proj.copy(elements = proj.elements.map { if (it.id == id) it.copy(flipX = !it.flipX) else it })
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id != id) el else {
+            val currentFlip = TimelineAndCameraMath.evaluateFlipX(el.transformKeyframes, t, el.flipX)
+            val nextFlip = !currentFlip
+            val isSingleAtStart = el.transformKeyframes.size <= 1 && t <= el.startMs + 40L
+            if (isSingleAtStart) {
+              val updatedTfs = if (el.transformKeyframes.isEmpty()) {
+                listOf(TransformKeyframe(timeMs = el.startMs, y = if (el.type == StageElementType.BACKGROUND) 0.5f else 0.68f, flipX = nextFlip))
+              } else {
+                el.transformKeyframes.map { it.copy(flipX = nextFlip) }
+              }
+              el.copy(flipX = nextFlip, transformKeyframes = updatedTfs)
+            } else {
+              val defaultY = if (el.type == StageElementType.BACKGROUND) 0.5f else 0.68f
+              val curr = TimelineAndCameraMath.evaluateTransform(el.transformKeyframes, t, defaultY = defaultY)
+              val sorted = el.transformKeyframes.sortedBy { it.timeMs }
+              val existingNear = sorted.firstOrNull { abs(it.timeMs - t) < 40L }
+              // Anchor earliest keyframe before t so flipping at t never flips earlier keyframes backwards
+              val seeded = sorted.mapIndexed { idx, kf ->
+                if (idx == 0 && kf.timeMs < t - 40L && kf.flipX == null) kf.copy(flipX = el.flipX) else kf
+              }
+              val kfTime = existingNear?.timeMs ?: t
+              val updatedKf = if (existingNear != null) {
+                existingNear.copy(flipX = nextFlip)
+              } else {
+                TransformKeyframe(
+                  timeMs = kfTime,
+                  x = curr.x,
+                  y = curr.y,
+                  scale = curr.scale,
+                  rotationDeg = curr.rotationDeg,
+                  opacity = curr.opacity,
+                  curve = _uiState.value.selectedCurve,
+                  flipX = nextFlip,
+                )
+              }
+              val filtered = seeded.filterNot { abs(it.timeMs - kfTime) < 40L }
+              el.copy(transformKeyframes = (filtered + updatedKf).sortedBy { it.timeMs })
+            }
+          }
+        },
+      )
     }
   }
 
@@ -2459,6 +2520,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             if (parentId == null) {
               val bakedTfs = if (bakeWorldXNorm != null && bakeWorldYNorm != null) {
                 val curr = TimelineAndCameraMath.evaluateTransform(el.transformKeyframes, t)
+                val existingNear = el.transformKeyframes.firstOrNull { abs(it.timeMs - t) < 40L }
                 val kf = TransformKeyframe(
                   timeMs = if (wholeClip && el.transformKeyframes.size <= 1) el.startMs else t,
                   x = bakeWorldXNorm.coerceIn(-0.2f, 1.2f),
@@ -2467,6 +2529,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                   rotationDeg = curr.rotationDeg,
                   opacity = curr.opacity,
                   curve = _uiState.value.selectedCurve,
+                  flipX = existingNear?.flipX ?: curr.flipX,
                 )
                 if (wholeClip && el.transformKeyframes.size <= 1) listOf(kf)
                 else (el.transformKeyframes.filterNot { abs(it.timeMs - t) < 40L } + kf).sortedBy { it.timeMs }

@@ -213,7 +213,7 @@ object StudioStageRenderer {
         canvas.translate(bg.worldX, bg.worldY)
         canvas.rotate(bg.worldRotationDeg)
         canvas.scale(
-          bg.worldScale * (if (bg.element.flipX) -1f else 1f),
+          bg.worldScale * (if (bg.flipX) -1f else 1f),
           bg.worldScale * (if (bg.element.flipY) -1f else 1f),
         )
         canvas.translate(-widthPx * 0.5f, -heightPx * 0.5f)
@@ -1187,7 +1187,7 @@ object StudioStageRenderer {
     canvas.translate(state.worldX, state.worldY)
     canvas.rotate(state.worldRotationDeg)
     canvas.scale(
-      state.worldScale * (if (state.element.flipX) -1f else 1f),
+      state.worldScale * (if (state.flipX) -1f else 1f),
       state.worldScale * (if (state.element.flipY) -1f else 1f),
     )
 

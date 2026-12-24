@@ -677,6 +677,7 @@ object LocalProjectRepository {
         "id" to it.id, "timeMs" to it.timeMs, "x" to it.x, "y" to it.y,
         "scale" to it.scale, "rotationDeg" to it.rotationDeg, "opacity" to it.opacity,
         "curve" to it.curve.name,
+        "flipX" to it.flipX,
       )
     },
     "actionKeyframes" to e.actionKeyframes.map {
@@ -805,6 +806,7 @@ object LocalProjectRepository {
         rotationDeg = it.flt("rotationDeg", 0f),
         opacity = it.flt("opacity", 1.0f),
         curve = enumOrDefault(it.str("curve"), InterpolationCurve.LINEAR),
+        flipX = it["flipX"] as? Boolean,
       )
     }
     val acts = o.listOfMaps("actionKeyframes").map {

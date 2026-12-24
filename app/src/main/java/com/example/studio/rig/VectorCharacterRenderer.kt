@@ -217,13 +217,14 @@ object VectorCharacterRenderer {
     val shiftY = part.offsetYNorm * charHeightPx * 0.45f
 
     canvas.save()
-    canvas.translate(bone.startX + shiftX, bone.startY + shiftY)
+    canvas.translate(bone.startX, bone.startY)
     if (upward) {
       canvas.rotate(angle + 90f)
     } else {
       canvas.rotate(angle - 90f)
     }
     if (rig.flipX) canvas.scale(-1f, 1f)
+    canvas.translate(shiftX, shiftY)
     if (part.flipH) canvas.scale(-1f, 1f)
     canvas.rotate(part.rotationDeg)
 
@@ -303,12 +304,18 @@ object VectorCharacterRenderer {
       if (b != null) {
         val sx = (selectedPart?.offsetXNorm ?: 0f) * charHeightPx * 0.45f
         val sy = (selectedPart?.offsetYNorm ?: 0f) * charHeightPx * 0.45f
-        val px = b.startX + sx
-        val py = b.startY + sy
+        val angle = atan2(b.endY - b.startY, b.endX - b.startX) * (180f / PI.toFloat())
+        val upward = selectedSlot?.let { it.isUpwardBone() || it == SpriteSlot.EYES || it == SpriteSlot.MOUTH } ?: true
         val r = (charHeightPx * 0.036f).coerceIn(10f, 22f)
-        canvas.drawCircle(px, py, r, activeDot)
-        canvas.drawLine(px - r * 1.4f, py, px + r * 1.4f, py, activeDot)
-        canvas.drawLine(px, py - r * 1.4f, px, py + r * 1.4f, activeDot)
+        canvas.save()
+        canvas.translate(b.startX, b.startY)
+        canvas.rotate(if (upward) angle + 90f else angle - 90f)
+        if (rig.flipX) canvas.scale(-1f, 1f)
+        canvas.translate(sx, sy)
+        canvas.drawCircle(0f, 0f, r, activeDot)
+        canvas.drawLine(-r * 1.4f, 0f, r * 1.4f, 0f, activeDot)
+        canvas.drawLine(0f, -r * 1.4f, 0f, r * 1.4f, activeDot)
+        canvas.restore()
       }
     }
   }
