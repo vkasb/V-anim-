@@ -2269,14 +2269,39 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   fun changeZOrder(delta: Int) {
     val id = _uiState.value.selectedElementId ?: return
+    if (delta == 0) return
+    var nextLaneResult: Int? = null
     commitProject { proj ->
-      val ordered = proj.elements.sortedBy { it.zOrder }.toMutableList()
-      val idx = ordered.indexOfFirst { it.id == id }
-      if (idx < 0) return@commitProject proj
-      val newIdx = (idx + delta).coerceIn(0, ordered.lastIndex)
-      val item = ordered.removeAt(idx)
-      ordered.add(newIdx, item)
-      proj.copy(elements = ordered.mapIndexed { i, el -> el.copy(zOrder = i) })
+      val laneMap = TimelineLanePlanner.resolveElementLanes(proj.elements)
+      val maxLane = laneMap.values.maxOrNull() ?: 0
+      val currentLane = laneMap[id] ?: return@commitProject proj
+      // delta > 0 = bring forward (UP toward lane 0); delta < 0 = send backward (DOWN toward maxLane)
+      val targetLane = (currentLane - delta).coerceIn(0, maxLane)
+      if (targetLane == currentLane) return@commitProject proj
+
+      val movingEl = proj.elements.firstOrNull { it.id == id } ?: return@commitProject proj
+      val others = proj.elements.filter { it.id != id }
+      val targetOverlaps = others.any {
+        (laneMap[it.id] ?: 0) == targetLane &&
+          TimelineLanePlanner.overlaps(it.startMs, it.endMs, movingEl.startMs, movingEl.endMs)
+      }
+
+      val reassigned = proj.elements.map { el ->
+        val oldLane = laneMap[el.id] ?: 0
+        when {
+          el.id == id -> el.copy(timelineLane = targetLane)
+          !targetOverlaps -> el.copy(timelineLane = oldLane)
+          delta > 0 && oldLane in targetLane until currentLane -> el.copy(timelineLane = oldLane + 1)
+          delta < 0 && oldLane in (currentLane + 1)..targetLane -> el.copy(timelineLane = oldLane - 1)
+          else -> el.copy(timelineLane = oldLane)
+        }
+      }
+      val synced = TimelineLanePlanner.syncZOrdersFromLanes(reassigned)
+      nextLaneResult = synced.firstOrNull { it.id == id }?.timelineLane
+      proj.copy(elements = synced)
+    }
+    nextLaneResult?.let { lane ->
+      _uiState.update { it.copy(selectedTimelineLane = lane) }
     }
   }
 
@@ -2576,26 +2601,50 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   fun moveElementToLane(elementId: String, targetLane: Int) {
     val clamped = targetLane.coerceAtLeast(0)
+    var finalLane = clamped
     commitProject(recordUndo = false) { proj ->
       val resolved = TimelineLanePlanner.resolveElementLanes(proj.elements)
-      proj.copy(
-        elements = proj.elements.map { el ->
-          val baseLane = if (el.timelineLane >= 0) el.timelineLane else (resolved[el.id] ?: 0)
-          if (el.id == elementId) el.copy(timelineLane = clamped) else el.copy(timelineLane = baseLane)
-        },
-      )
+      val moving = proj.elements.firstOrNull { it.id == elementId } ?: return@commitProject proj
+      val hasOverlapOnTarget = proj.elements.any { other ->
+        other.id != elementId &&
+          (resolved[other.id] ?: 0) == clamped &&
+          TimelineLanePlanner.overlaps(other.startMs, other.endMs, moving.startMs, moving.endMs)
+      }
+      // If target lane overlaps another clip, push that row (and rows below it) down cleanly by +1
+      // so two objects NEVER sit on top of each other inside the same lane.
+      val updated = proj.elements.map { el ->
+        val oldLane = resolved[el.id] ?: 0
+        when {
+          el.id == elementId -> el.copy(timelineLane = clamped)
+          hasOverlapOnTarget && oldLane >= clamped -> el.copy(timelineLane = oldLane + 1)
+          else -> el.copy(timelineLane = oldLane)
+        }
+      }
+      val synced = TimelineLanePlanner.syncZOrdersFromLanes(updated)
+      finalLane = synced.firstOrNull { it.id == elementId }?.timelineLane ?: clamped
+      proj.copy(elements = synced)
     }
-    _uiState.update { it.copy(selectedTimelineLane = clamped) }
+    _uiState.update { it.copy(selectedTimelineLane = finalLane) }
   }
 
   fun moveAudioTrackToLane(trackId: String, targetLane: Int) {
     val clamped = targetLane.coerceAtLeast(0)
     commitProject(recordUndo = false) { proj ->
       val resolved = TimelineLanePlanner.resolveAudioLanes(proj.audioTracks)
+      val moving = proj.audioTracks.firstOrNull { it.id == trackId } ?: return@commitProject proj
+      val hasOverlap = proj.audioTracks.any { other ->
+        other.id != trackId &&
+          (resolved[other.id] ?: 0) == clamped &&
+          TimelineLanePlanner.overlaps(other.startMs, other.endMs, moving.startMs, moving.endMs)
+      }
       proj.copy(
         audioTracks = proj.audioTracks.map { tr ->
-          val baseLane = if (tr.timelineLane >= 0) tr.timelineLane else (resolved[tr.id] ?: 0)
-          if (tr.id == trackId) tr.copy(timelineLane = clamped) else tr.copy(timelineLane = baseLane)
+          val oldLane = resolved[tr.id] ?: 0
+          when {
+            tr.id == trackId -> tr.copy(timelineLane = clamped)
+            hasOverlap && oldLane >= clamped -> tr.copy(timelineLane = oldLane + 1)
+            else -> tr.copy(timelineLane = oldLane)
+          }
         },
       )
     }
@@ -2691,6 +2740,29 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       }
     }
 
+    // Strictly prevent overlapping another element on the SAME timeline lane.
+    val laneMap = TimelineLanePlanner.resolveElementLanes(projCurr.elements)
+    val myLane = laneMap[elementId] ?: current.timelineLane.coerceAtLeast(0)
+    val sameLaneSiblings = projCurr.elements.filter {
+      it.id != elementId && (laneMap[it.id] ?: 0) == myLane
+    }
+    val wouldOverlap = sameLaneSiblings.any { sib ->
+      TimelineLanePlanner.overlaps(sib.startMs, sib.endMs, s, e)
+    }
+    if (wouldOverlap) {
+      if (isMovingWhole) {
+        // Revert to original spot if dragged onto another object on the same lane
+        return
+      } else {
+        // Clamp trim edge cleanly against adjacent clip
+        val blockingRight = sameLaneSiblings.filter { it.startMs >= current.endMs }.minByOrNull { it.startMs }
+        val blockingLeft = sameLaneSiblings.filter { it.endMs <= current.startMs }.maxByOrNull { it.endMs }
+        if (blockingLeft != null && s < blockingLeft.endMs) s = blockingLeft.endMs
+        if (blockingRight != null && e > blockingRight.startMs) e = blockingRight.startMs
+        if (e < s + 200L) return
+      }
+    }
+
     val deltaShift = if (isMovingWhole) (s - current.startMs) else 0L
     commitProject(recordUndo = recordUndo) { proj ->
       proj.copy(
@@ -2701,6 +2773,37 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         },
       )
     }
+  }
+
+  fun setSelectedClipStartMs(newStartMs: Long) {
+    val safeStart = newStartMs.coerceIn(0L, MAX_PROJECT_DURATION_MS - 200L)
+    val elId = _uiState.value.selectedElementId
+    if (elId != null) {
+      val el = _uiState.value.project.elements.firstOrNull { it.id == elId } ?: return
+      if (el.locked) return
+      val span = (el.endMs - el.startMs).coerceAtLeast(200L)
+      val nextEnd = if (safeStart < el.endMs - 200L) el.endMs else (safeStart + span).coerceAtMost(MAX_PROJECT_DURATION_MS)
+      updateElementTiming(elId, safeStart, nextEnd, recordUndo = true)
+      return
+    }
+    val audioId = _uiState.value.selectedAudioTrackId ?: return
+    updateAudioTrackControls(audioId, startMs = safeStart)
+  }
+
+  fun setSelectedClipEndMs(newEndMs: Long) {
+    val elId = _uiState.value.selectedElementId
+    if (elId != null) {
+      val el = _uiState.value.project.elements.firstOrNull { it.id == elId } ?: return
+      if (el.locked) return
+      val safeEnd = newEndMs.coerceIn(el.startMs + 200L, MAX_PROJECT_DURATION_MS)
+      updateElementTiming(elId, el.startMs, safeEnd, recordUndo = true)
+      return
+    }
+    val audioId = _uiState.value.selectedAudioTrackId ?: return
+    val tr = _uiState.value.project.audioTracks.firstOrNull { it.id == audioId } ?: return
+    val desiredDurationMs = (newEndMs - tr.startMs).coerceAtLeast(200L)
+    val newTrimEnd = (tr.trimStartMs + (desiredDurationMs * tr.speed).toLong()).coerceIn(tr.trimStartMs + 200L, tr.durationMs)
+    trimAudioTrack(audioId, tr.startMs, tr.trimStartMs, newTrimEnd)
   }
 
   private fun shiftElementKeyframes(el: StageElement, deltaMs: Long): StageElement {

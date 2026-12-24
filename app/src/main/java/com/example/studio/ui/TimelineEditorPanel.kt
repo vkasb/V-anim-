@@ -29,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -44,6 +45,8 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.FirstPage
+import androidx.compose.material.icons.filled.LastPage
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreTime
@@ -60,13 +63,17 @@ import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -170,6 +177,9 @@ fun TimelineEditorPanel(
   val hScroll = rememberScrollState()
   val vScroll = rememberScrollState()
   var showAddMenu by remember { mutableStateOf(false) }
+  var timeDialogMode by remember { mutableStateOf<String?>(null) } // "START" or "END"
+  var manualTimeSecInput by remember { mutableStateOf("") }
+  var manualTimeError by remember { mutableStateOf<String?>(null) }
 
   val selectedEl = project.elements.firstOrNull { it.id == uiState.selectedElementId }
   val selectedAudio = project.audioTracks.firstOrNull { it.id == uiState.selectedAudioTrackId }
@@ -205,49 +215,12 @@ fun TimelineEditorPanel(
         .padding(horizontal = 4.dp, vertical = 3.dp),
       verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-      // ROW 1: Compact Non-Scrolling Transport, Timecode, Zoom & Close
+      // ROW 1: Compact Non-Scrolling Transport, Timecode, Zoom & Close (Add button moved below layers)
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp),
       ) {
-        Box {
-          Surface(
-            shape = RoundedCornerShape(7.dp),
-            color = CyanElectric,
-            modifier = Modifier
-              .height(26.dp)
-              .clip(RoundedCornerShape(7.dp))
-              .testTag("timeline_add_button")
-              .clickable { showAddMenu = true },
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 7.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Icon(Icons.Default.Add, contentDescription = "Add layer", tint = StudioVoid, modifier = Modifier.size(13.dp))
-              Spacer(Modifier.width(2.dp))
-              Text("Add", fontSize = 10.sp, color = StudioVoid, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-            }
-          }
-          DropdownMenu(
-            expanded = showAddMenu,
-            onDismissRequest = { showAddMenu = false },
-            containerColor = StudioSurfaceElevated,
-          ) {
-            DropdownMenuItem(text = { Text("Add Scene / Background (60)", fontSize = 12.sp, color = VioletRig) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.SCENES) })
-            DropdownMenuItem(text = { Text("Add Character / Animal (216+)", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.CHARACTERS) })
-            DropdownMenuItem(text = { Text("Add Vehicle (62)", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.VEHICLES) })
-            DropdownMenuItem(text = { Text("Add Daily Prop (76+)", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.DAILY_PROPS) })
-            DropdownMenuItem(text = { Text("Import Video / Photo", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.MEDIA_IMPORT) })
-            DropdownMenuItem(text = { Text("Add Live Props (${com.example.studio.model.LiveNatureFx.entries.size} Live)", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.NATURE_FX) })
-            DropdownMenuItem(text = { Text("Add Particle FX (10)", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.PARTICLES) })
-            DropdownMenuItem(text = { Text("Add Sticker & PNG (${com.example.studio.model.StickerPreset.entries.size})", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.STICKERS) })
-            DropdownMenuItem(text = { Text("Add Text / Title", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.TEXT_TITLES) })
-            DropdownMenuItem(text = { Text("Add Voice / Audio", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.MIC_VOICE) })
-          }
-        }
-
         Surface(
           shape = CircleShape,
           color = StudioSurfaceHighest,
@@ -475,154 +448,115 @@ fun TimelineEditorPanel(
         }
       }
 
-      // ROW 3: Compact Non-Scrolling 2-Row Clip Edit Controls (all buttons visible without scrolling)
+      // ROW 3: Exact 5-Column × 2-Row Toolbar per user sketch:
+      // Col1: ←1s / 1s→ | Col2: Pose / Split | Col3: Extend / Delete | Col4: Start / End | Col5: Undo / Redo
       if (selectedEl != null || selectedAudio != null) {
-        Column(
+        val isAudioOnly = selectedAudio != null && selectedEl == null
+        val curStartMs = if (isAudioOnly) selectedAudio!!.startMs else selectedEl!!.startMs
+        val curEndMs = if (isAudioOnly) selectedAudio!!.endMs else selectedEl!!.endMs
+        val hasKfAtHead = !isAudioOnly && vm.hasDeletableKeyframeAtPlayhead(uiState)
+        val canPose = selectedEl != null && selectedEl.type != StageElementType.BACKGROUND
+
+        Row(
           modifier = Modifier
             .fillMaxWidth()
-            .background(StudioSurfaceHighest.copy(alpha = 0.78f), RoundedCornerShape(7.dp))
-            .padding(horizontal = 3.dp, vertical = 2.dp),
-          verticalArrangement = Arrangement.spacedBy(2.dp),
+            .background(StudioSurfaceHighest.copy(alpha = 0.78f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 3.dp, vertical = 3.dp),
+          horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-          if (selectedAudio != null && selectedEl == null) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(3.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              ClipPillAction("◀1s", Icons.AutoMirrored.Filled.KeyboardArrowLeft, CyanElectric, "clip_move_left", Modifier.weight(1f)) {
-                vm.moveSelectedClipBy(-1000L)
-              }
-              ClipPillAction("1s▶", Icons.AutoMirrored.Filled.KeyboardArrowRight, CyanElectric, "clip_move_right", Modifier.weight(1f)) {
-                vm.moveSelectedClipBy(1000L)
-              }
-              ClipPillAction(
-                label = "Undo",
-                icon = Icons.AutoMirrored.Filled.Undo,
-                tint = if (uiState.canUndo) CyanElectric else TextMuted,
-                testTag = "timeline_undo",
-                modifier = Modifier.weight(1f),
-                enabled = uiState.canUndo,
-                onClick = vm::undo,
-              )
-              ClipPillAction(
-                label = "Redo",
-                icon = Icons.AutoMirrored.Filled.Redo,
-                tint = if (uiState.canRedo) AmberKeyframe else TextMuted,
-                testTag = "timeline_redo",
-                modifier = Modifier.weight(1f),
-                enabled = uiState.canRedo,
-                onClick = vm::redo,
-              )
-              ClipPillAction("-0.5", Icons.Default.Remove, CoralAccent, "clip_len_minus", Modifier.weight(1f)) {
-                vm.adjustSelectedClipDurationBy(-500L)
-              }
-              ClipPillAction("+0.5", Icons.Default.Add, EmeraldAudio, "clip_len_plus", Modifier.weight(1f)) {
-                vm.adjustSelectedClipDurationBy(500L)
-              }
-              ClipPillAction("Split", Icons.Default.ContentCut, CyanElectric, modifier = Modifier.weight(1f)) {
-                vm.splitAudioTrackAtPlayhead(selectedAudio.id)
-              }
+          // Col 1: Move Layer ←1s / 1s→
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            ClipPillAction("←1s", Icons.AutoMirrored.Filled.KeyboardArrowLeft, CyanElectric, "clip_move_left", Modifier.fillMaxWidth()) {
+              vm.moveSelectedClipBy(-1000L)
             }
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(3.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              ClipPillAction(if (selectedAudio.muted) "Unmt" else "Mute", if (selectedAudio.muted) Icons.Default.VolumeUp else Icons.Default.VolumeOff, AmberKeyframe, modifier = Modifier.weight(1f)) {
-                vm.updateAudioTrackControls(selectedAudio.id, muted = !selectedAudio.muted)
-              }
-              listOf(0.5f, 1.0f, 1.5f, 2.0f).forEach { spd ->
-                ClipPillAction("${spd}x", Icons.Default.Speed, if (selectedAudio.speed == spd) CyanElectric else TextSecondary, modifier = Modifier.weight(1f)) {
-                  vm.updateAudioTrackControls(selectedAudio.id, speed = spd)
-                }
-              }
-              ClipPillAction("Del", Icons.Default.DeleteOutline, RoseAlert, modifier = Modifier.weight(1f)) {
-                vm.deleteAudioTrack(selectedAudio.id)
-              }
+            ClipPillAction("1s→", Icons.AutoMirrored.Filled.KeyboardArrowRight, CyanElectric, "clip_move_right", Modifier.fillMaxWidth()) {
+              vm.moveSelectedClipBy(1000L)
             }
-          } else if (selectedEl != null) {
-            Row(
+          }
+          // Col 2: Pose / Split
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            ClipPillAction(
+              label = "Pose",
+              icon = Icons.Default.Tune,
+              tint = if (canPose) VioletRig else TextMuted,
+              testTag = "clip_pose",
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(3.dp),
-              verticalAlignment = Alignment.CenterVertically,
+              enabled = canPose,
             ) {
-              ClipPillAction("◀1s", Icons.AutoMirrored.Filled.KeyboardArrowLeft, CyanElectric, "clip_move_left", Modifier.weight(1f)) {
-                vm.moveSelectedClipBy(-1000L)
-              }
-              ClipPillAction("1s▶", Icons.AutoMirrored.Filled.KeyboardArrowRight, CyanElectric, "clip_move_right", Modifier.weight(1f)) {
-                vm.moveSelectedClipBy(1000L)
-              }
-              ClipPillAction(
-                label = "Undo",
-                icon = Icons.AutoMirrored.Filled.Undo,
-                tint = if (uiState.canUndo) CyanElectric else TextMuted,
-                testTag = "timeline_undo",
-                modifier = Modifier.weight(1f),
-                enabled = uiState.canUndo,
-                onClick = vm::undo,
-              )
-              ClipPillAction(
-                label = "Redo",
-                icon = Icons.AutoMirrored.Filled.Redo,
-                tint = if (uiState.canRedo) AmberKeyframe else TextMuted,
-                testTag = "timeline_redo",
-                modifier = Modifier.weight(1f),
-                enabled = uiState.canRedo,
-                onClick = vm::redo,
-              )
-              ClipPillAction("-1s", Icons.Default.Remove, CoralAccent, "clip_len_minus", Modifier.weight(1f)) {
-                vm.adjustSelectedClipDurationBy(-1000L)
-              }
-              ClipPillAction("+1s", Icons.Default.Add, EmeraldAudio, "clip_len_plus", Modifier.weight(1f)) {
-                vm.adjustSelectedClipDurationBy(1000L)
-              }
+              vm.selectSubTool(BottomSubTool.IK_POSE)
             }
-            Row(
+            ClipPillAction("Split", Icons.Default.ContentCut, CyanElectric, "clip_split", Modifier.fillMaxWidth()) {
+              if (isAudioOnly) vm.splitAudioTrackAtPlayhead(selectedAudio!!.id)
+              else vm.splitSelectedAtPlayhead()
+            }
+          }
+          // Col 3: Extend / Delete
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            ClipPillAction(
+              label = "Extend",
+              icon = Icons.Default.MoreTime,
+              tint = EmeraldAudio,
+              testTag = "clip_extend",
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(3.dp),
-              verticalAlignment = Alignment.CenterVertically,
             ) {
-              ClipPillAction("+5s", Icons.Default.Add, EmeraldAudio, "clip_len_plus5", Modifier.weight(1f)) {
-                vm.adjustSelectedClipDurationBy(5000L)
-              }
-              ClipPillAction("Split", Icons.Default.ContentCut, CyanElectric, "clip_split", Modifier.weight(1f), onClick = vm::splitSelectedAtPlayhead)
-              ClipPillAction(
-                label = "Ext+",
-                icon = Icons.Default.MoreTime,
-                tint = EmeraldAudio,
-                testTag = "clip_extend",
-                modifier = Modifier.weight(1f),
-                onClick = { vm.extendSelectedElement(2000L) },
-              )
-              if (selectedEl.type != StageElementType.BACKGROUND) {
-                ClipPillAction("Pose", Icons.Default.Tune, VioletRig, modifier = Modifier.weight(1f)) {
-                  vm.selectSubTool(BottomSubTool.IK_POSE)
-                }
-              }
-              ClipPillAction("Trans", Icons.Default.AutoFixHigh, AmberKeyframe, modifier = Modifier.weight(1f)) {
-                vm.selectSubTool(BottomSubTool.TRANSITIONS)
-              }
-              val nextCurve = InterpolationCurve.entries[(uiState.selectedCurve.ordinal + 1) % InterpolationCurve.entries.size]
-              val shortCurve = when (uiState.selectedCurve) {
-                InterpolationCurve.LINEAR -> "Lin"
-                InterpolationCurve.EASE_IN_OUT -> "Ease"
-                InterpolationCurve.EASE_IN -> "In"
-                InterpolationCurve.EASE_OUT -> "Out"
-              }
-              ClipPillAction(shortCurve, Icons.Default.Diamond, AmberKeyframe, modifier = Modifier.weight(1f)) {
-                vm.updateSelectedCurve(nextCurve)
-              }
-              val hasKfAtHead = vm.hasDeletableKeyframeAtPlayhead(uiState)
-              ClipPillAction(
-                label = if (hasKfAtHead) "Del K" else "Del",
-                icon = Icons.Default.DeleteOutline,
-                tint = RoseAlert,
-                testTag = "clip_delete",
-                modifier = Modifier.weight(1f),
-                onClick = vm::deleteSelectedKeyframeOrElement,
-              )
+              vm.extendSelectedElement(2000L)
             }
+            ClipPillAction(
+              label = if (hasKfAtHead) "Del K" else "Delete",
+              icon = Icons.Default.DeleteOutline,
+              tint = RoseAlert,
+              testTag = "clip_delete",
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              if (isAudioOnly) vm.deleteAudioTrack(selectedAudio!!.id)
+              else vm.deleteSelectedKeyframeOrElement()
+            }
+          }
+          // Col 4: Manual Start / End time
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            ClipPillAction(
+              label = "Start",
+              icon = Icons.Default.FirstPage,
+              tint = AmberKeyframe,
+              testTag = "clip_manual_start",
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              manualTimeSecInput = "%.2f".format(curStartMs / 1000.0)
+              manualTimeError = null
+              timeDialogMode = "START"
+            }
+            ClipPillAction(
+              label = "End",
+              icon = Icons.Default.LastPage,
+              tint = AmberKeyframe,
+              testTag = "clip_manual_end",
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              manualTimeSecInput = "%.2f".format(curEndMs / 1000.0)
+              manualTimeError = null
+              timeDialogMode = "END"
+            }
+          }
+          // Col 5: Undo / Redo
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            ClipPillAction(
+              label = "Undo",
+              icon = Icons.AutoMirrored.Filled.Undo,
+              tint = if (uiState.canUndo) CyanElectric else TextMuted,
+              testTag = "timeline_undo",
+              modifier = Modifier.fillMaxWidth(),
+              enabled = uiState.canUndo,
+              onClick = vm::undo,
+            )
+            ClipPillAction(
+              label = "Redo",
+              icon = Icons.AutoMirrored.Filled.Redo,
+              tint = if (uiState.canRedo) AmberKeyframe else TextMuted,
+              testTag = "timeline_redo",
+              modifier = Modifier.fillMaxWidth(),
+              enabled = uiState.canRedo,
+              onClick = vm::redo,
+            )
           }
         }
       }
@@ -1011,6 +945,118 @@ fun TimelineEditorPanel(
         }
       }
     }
+
+    // Add Button docked BELOW timeline layers (as requested)
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .background(StudioSurfaceElevated)
+        .border(0.5.dp, StudioBorder)
+        .padding(horizontal = 8.dp, vertical = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.Start,
+    ) {
+      Box {
+        Surface(
+          shape = RoundedCornerShape(8.dp),
+          color = CyanElectric,
+          modifier = Modifier
+            .height(34.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .testTag("timeline_add_button")
+            .clickable { showAddMenu = true },
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(Icons.Default.Add, contentDescription = "Add layer", tint = StudioVoid, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Add Layer", fontSize = 11.sp, color = StudioVoid, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+          }
+        }
+        DropdownMenu(
+          expanded = showAddMenu,
+          onDismissRequest = { showAddMenu = false },
+          containerColor = StudioSurfaceElevated,
+        ) {
+          DropdownMenuItem(text = { Text("Add Scene / Background (60)", fontSize = 12.sp, color = VioletRig) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.SCENES) })
+          DropdownMenuItem(text = { Text("Add Character / Animal (216+)", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.CHARACTERS) })
+          DropdownMenuItem(text = { Text("Add Vehicle (62)", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.VEHICLES) })
+          DropdownMenuItem(text = { Text("Add Daily Prop (76+)", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.DAILY_PROPS) })
+          DropdownMenuItem(text = { Text("Import Video / Photo / Audio", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.MEDIA_IMPORT) })
+          DropdownMenuItem(text = { Text("Add Live Props (${com.example.studio.model.LiveNatureFx.entries.size} Live)", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.NATURE_FX) })
+          DropdownMenuItem(text = { Text("Add Particle FX (10)", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.PARTICLES) })
+          DropdownMenuItem(text = { Text("Add Sticker & PNG (${com.example.studio.model.StickerPreset.entries.size})", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.STICKERS) })
+          DropdownMenuItem(text = { Text("Add Text / Title", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.TEXT_TITLES) })
+          DropdownMenuItem(text = { Text("Add Voice / Audio", fontSize = 12.sp, color = TextPrimary) }, onClick = { showAddMenu = false; vm.selectSubTool(BottomSubTool.MIC_VOICE) })
+        }
+      }
+    }
+  }
+
+  // Manual Start / End Time Dialog
+  val activeTimeMode = timeDialogMode
+  if (activeTimeMode != null) {
+    val isStart = activeTimeMode == "START"
+    AlertDialog(
+      onDismissRequest = { timeDialogMode = null },
+      containerColor = StudioSurfaceElevated,
+      title = {
+        Text(
+          text = if (isStart) "Set Layer Start Time" else "Set Layer End Time",
+          color = TextPrimary,
+          fontWeight = FontWeight.Bold,
+        )
+      },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "Time seconds mein dalein (jaise 2.5 ya 12):",
+            fontSize = 12.sp,
+            color = TextSecondary,
+          )
+          OutlinedTextField(
+            value = manualTimeSecInput,
+            onValueChange = {
+              manualTimeSecInput = it
+              manualTimeError = null
+            },
+            label = { Text(if (isStart) "Start (seconds)" else "End (seconds)") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("manual_time_input"),
+          )
+          manualTimeError?.let { err ->
+            Text(err, color = RoseAlert, fontSize = 11.sp)
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            val sec = manualTimeSecInput.trim().replace(',', '.').toDoubleOrNull()
+            if (sec == null || sec < 0.0) {
+              manualTimeError = "Sahi number dalein (0 ya usse bada)."
+            } else {
+              val ms = (sec * 1000.0).roundToLong()
+              if (isStart) vm.setSelectedClipStartMs(ms) else vm.setSelectedClipEndMs(ms)
+              timeDialogMode = null
+            }
+          },
+          modifier = Modifier.testTag("manual_time_apply"),
+        ) {
+          Text("Set", color = CyanElectric, fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { timeDialogMode = null }) {
+          Text("Cancel", color = TextSecondary)
+        }
+      },
+    )
   }
 }
 

@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -89,6 +90,7 @@ import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RotateLeft
 import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.VideoFile
@@ -143,10 +145,13 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.studio.audio.VoiceToAnimationEngine
+import com.example.studio.data.AppPreferences
+import com.example.studio.data.AppSettings
 import com.example.studio.license.ActivationScreen
 import com.example.studio.license.LicenseInfoDialog
 import com.example.studio.license.LicenseStatus
 import com.example.studio.license.OfflineLicenseStore
+import com.example.studio.ui.StudioSettingsDialog
 import com.example.studio.model.AspectRatioPreset
 import com.example.studio.model.BottomMenuCategory
 import com.example.studio.model.BottomSubTool
@@ -189,22 +194,38 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    val initialSettings = AppPreferences.load(this)
+    requestedOrientation = initialSettings.orientationMode.activityInfo
     setContent {
-      VectorAnimTheme {
-        OfflineLicenseGate()
+      var appSettings by remember { mutableStateOf(initialSettings) }
+      LaunchedEffect(appSettings.orientationMode) {
+        requestedOrientation = appSettings.orientationMode.activityInfo
+      }
+      VectorAnimTheme(isLightMode = appSettings.isLightMode) {
+        OfflineLicenseGate(
+          appSettings = appSettings,
+          onUpdateSettings = { updated ->
+            appSettings = updated
+            AppPreferences.save(this@MainActivity, updated)
+          },
+        )
       }
     }
   }
 }
 
 @Composable
-private fun OfflineLicenseGate() {
+private fun OfflineLicenseGate(
+  appSettings: AppSettings,
+  onUpdateSettings: (AppSettings) -> Unit,
+) {
   val context = LocalContext.current
   val lifecycleOwner = LocalLifecycleOwner.current
   val store = remember(context) { OfflineLicenseStore(context.applicationContext) }
   var licenseStatus by remember { mutableStateOf(store.checkStatus()) }
   var activationError by remember { mutableStateOf<String?>(null) }
   var showLicenseDialog by remember { mutableStateOf(false) }
+  var showSettingsDialog by remember { mutableStateOf(false) }
 
   // Re-verify clock & expiry every time the app returns to foreground.
   DisposableEffect(lifecycleOwner, store) {
@@ -230,7 +251,17 @@ private fun OfflineLicenseGate() {
     VectorAnimStudioApp(
       licenseStatus = currentStatus,
       onOpenLicenseInfo = { showLicenseDialog = true },
+      onOpenSettings = { showSettingsDialog = true },
     )
+    if (showSettingsDialog) {
+      StudioSettingsDialog(
+        settings = appSettings,
+        licenseLabel = currentStatus.planLabel,
+        onUpdateSettings = onUpdateSettings,
+        onOpenLicenseInfo = { showLicenseDialog = true },
+        onDismiss = { showSettingsDialog = false },
+      )
+    }
     if (showLicenseDialog) {
       LicenseInfoDialog(
         status = currentStatus,
@@ -272,6 +303,7 @@ private fun OfflineLicenseGate() {
 fun VectorAnimStudioApp(
   licenseStatus: LicenseStatus.Activated,
   onOpenLicenseInfo: () -> Unit,
+  onOpenSettings: () -> Unit,
   vm: StudioViewModel = viewModel(),
 ) {
   val uiState by vm.uiState.collectAsStateWithLifecycle()
@@ -466,8 +498,7 @@ fun VectorAnimStudioApp(
         StudioHomeScreen(
           uiState = uiState,
           vm = vm,
-          licenseLabel = if (licenseStatus.isLifetime) "PRO" else "${licenseStatus.remainingDays ?: 0}d",
-          onOpenLicenseInfo = onOpenLicenseInfo,
+          onOpenSettings = onOpenSettings,
           modifier = Modifier
             .fillMaxSize()
             .padding(innerPadding),
@@ -1958,8 +1989,7 @@ private fun StudioBottomNavBar(
 private fun StudioHomeScreen(
   uiState: StudioUiState,
   vm: StudioViewModel,
-  licenseLabel: String,
-  onOpenLicenseInfo: () -> Unit,
+  onOpenSettings: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var projectTitle by remember(uiState.projectSummaries.size) {
@@ -1973,7 +2003,7 @@ private fun StudioHomeScreen(
       .padding(horizontal = 14.dp, vertical = 14.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
-    // 1. Clean Studio Header (No Continue Button)
+    // 1. Clean Studio Header with Settings button
     Row(
       modifier = Modifier.fillMaxWidth(),
       verticalAlignment = Alignment.CenterVertically,
@@ -1994,12 +2024,12 @@ private fun StudioHomeScreen(
       }
       Surface(
         shape = RoundedCornerShape(99.dp),
-        color = EmeraldAudio.copy(alpha = 0.14f),
+        color = StudioSurfaceElevated,
         modifier = Modifier
-          .border(1.dp, EmeraldAudio.copy(alpha = 0.55f), RoundedCornerShape(99.dp))
+          .border(1.dp, StudioBorder, RoundedCornerShape(99.dp))
           .clip(RoundedCornerShape(99.dp))
-          .testTag("home_license_badge")
-          .clickable { onOpenLicenseInfo() },
+          .testTag("home_settings_button")
+          .clickable { onOpenSettings() },
       ) {
         Row(
           modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -2007,16 +2037,16 @@ private fun StudioHomeScreen(
           horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
           Icon(
-            imageVector = Icons.Default.VerifiedUser,
-            contentDescription = "License info",
-            tint = EmeraldAudio,
-            modifier = Modifier.size(14.dp),
+            imageVector = Icons.Default.Settings,
+            contentDescription = "Settings",
+            tint = CyanElectric,
+            modifier = Modifier.size(16.dp),
           )
           Text(
-            text = licenseLabel,
-            color = EmeraldAudio,
+            text = "Settings",
+            color = TextPrimary,
             fontSize = 11.sp,
-            fontWeight = FontWeight.ExtraBold,
+            fontWeight = FontWeight.Bold,
           )
         }
       }

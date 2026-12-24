@@ -531,45 +531,36 @@ fun CompleteImportHubPanel(
   val eval = selected?.let { TimelineAndCameraMath.evaluateTransform(it.transformKeyframes, uiState.playheadMs) }
 
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    SectionCard("Import From Gallery or Device Files") {
-      FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        CompactGraphicTile("Char Gallery", Icons.Default.AccessibilityNew, VioletRig, testTag = "imp_char_gal") {
-          onPickImage("SPRITE_SHEET", false)
-        }
-        CompactGraphicTile("Char Files", Icons.Default.FolderOpen, VioletRig, testTag = "imp_char_file") {
-          onPickImage("SPRITE_SHEET", true)
-        }
-        CompactGraphicTile("Prop Gallery", Icons.Default.Handyman, CoralAccent, testTag = "imp_prop_gal") {
-          onPickImage("PNG_PROP", false)
-        }
-        CompactGraphicTile("Prop Files", Icons.Default.FolderOpen, CoralAccent, testTag = "imp_prop_file") {
-          onPickImage("PNG_PROP", true)
-        }
-        CompactGraphicTile("Scene Gallery", Icons.Default.Landscape, CyanElectric, testTag = "imp_bg_gal") {
-          onPickImage("BACKGROUND", false)
-        }
-        CompactGraphicTile("Scene Files", Icons.Default.FolderOpen, CyanElectric, testTag = "imp_bg_file") {
-          onPickImage("BACKGROUND", true)
-        }
-        CompactGraphicTile("Particle PNG", Icons.Default.AutoAwesome, AmberKeyframe, testTag = "imp_particle_gal") {
-          onPickImage("PARTICLE_PNG", false)
-        }
-        CompactGraphicTile("Particle File", Icons.Default.FolderOpen, AmberKeyframe, testTag = "imp_particle_file") {
-          onPickImage("PARTICLE_PNG", true)
-        }
-        CompactGraphicTile("Photo Gallery", Icons.Default.Image, EmeraldAudio, testTag = "btn_import_photo_gallery") {
-          onPickImage("PNG_LAYER", false)
-        }
-        CompactGraphicTile("Photo Files", Icons.Default.PhotoLibrary, EmeraldAudio, testTag = "btn_import_photo_file") {
+    SectionCard("Import From Device Files") {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        CompactGraphicTile(
+          label = "Photo",
+          icon = Icons.Default.Image,
+          accent = EmeraldAudio,
+          modifier = Modifier.weight(1f),
+          testTag = "btn_import_photo_file",
+        ) {
           onPickImage("PNG_LAYER", true)
         }
-        CompactGraphicTile("Video Gallery", Icons.Default.VideoFile, CyanElectric, testTag = "btn_import_video_gallery") {
-          onPickVideo(false)
-        }
-        CompactGraphicTile("Video Files", Icons.Default.FolderOpen, CyanElectric, testTag = "btn_import_video_file") {
+        CompactGraphicTile(
+          label = "Video",
+          icon = Icons.Default.VideoFile,
+          accent = CyanElectric,
+          modifier = Modifier.weight(1f),
+          testTag = "btn_import_video_file",
+        ) {
           onPickVideo(true)
         }
-        CompactGraphicTile("Audio File", Icons.Default.AudioFile, EmeraldAudio, testTag = "imp_audio_file") {
+        CompactGraphicTile(
+          label = "Audio",
+          icon = Icons.Default.AudioFile,
+          accent = VioletRig,
+          modifier = Modifier.weight(1f),
+          testTag = "imp_audio_file",
+        ) {
           onPickLocalAudio()
         }
       }

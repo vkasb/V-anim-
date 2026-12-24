@@ -796,15 +796,23 @@ object TimelineLanePlanner {
     val result = mutableMapOf<String, Int>()
     val occupied = mutableMapOf<Int, MutableList<Pair<Long, Long>>>()
 
-    elements.forEach { el ->
-      if (el.timelineLane >= 0) {
-        result[el.id] = el.timelineLane
-        occupied.getOrPut(el.timelineLane) { mutableListOf() }.add(el.startMs to el.endMs)
+    // Respect explicit non-negative lanes first, bumping to next non-overlapping lane if two overlap.
+    elements.sortedWith(compareBy<StageElement>({ if (it.timelineLane >= 0) it.timelineLane else Int.MAX_VALUE }, { -it.zOrder }))
+      .forEach { el ->
+        if (el.timelineLane >= 0) {
+          var lane = el.timelineLane
+          while (occupied[lane]?.let { hasOverlapOnLane(it, el.startMs, el.endMs) } == true) {
+            lane++
+          }
+          result[el.id] = lane
+          occupied.getOrPut(lane) { mutableListOf() }.add(el.startMs to el.endMs)
+        }
       }
-    }
 
-    elements.asReversed().forEach { el ->
-      if (el.timelineLane < 0) {
+    // Place unassigned elements ordered top-to-bottom by descending zOrder so higher zOrder sits higher.
+    elements.filter { it.timelineLane < 0 }
+      .sortedByDescending { it.zOrder }
+      .forEach { el ->
         var lane = 0
         while (occupied[lane]?.let { hasOverlapOnLane(it, el.startMs, el.endMs) } == true) {
           lane++
@@ -812,30 +820,51 @@ object TimelineLanePlanner {
         result[el.id] = lane
         occupied.getOrPut(lane) { mutableListOf() }.add(el.startMs to el.endMs)
       }
-    }
     return result
+  }
+
+  /**
+   * Synchronizes visual Z-order directly from timeline lane order:
+   * lane 0 (top row in timeline) gets the highest zOrder (drawn on top),
+   * higher lane numbers (lower rows) get lower zOrder (drawn behind).
+   */
+  fun syncZOrdersFromLanes(elements: List<StageElement>): List<StageElement> {
+    if (elements.isEmpty()) return elements
+    val laneMap = resolveElementLanes(elements)
+    val ordered = elements.sortedWith(
+      compareByDescending<StageElement> { laneMap[it.id] ?: 0 }
+        .thenBy { it.zOrder }
+        .thenBy { it.startMs },
+    )
+    return ordered.mapIndexed { idx, el ->
+      val lane = laneMap[el.id] ?: el.timelineLane.coerceAtLeast(0)
+      el.copy(timelineLane = lane, zOrder = idx)
+    }
   }
 
   fun resolveAudioLanes(tracks: List<AudioClipTrack>): Map<String, Int> {
     val result = mutableMapOf<String, Int>()
     val occupied = mutableMapOf<Int, MutableList<Pair<Long, Long>>>()
 
-    tracks.forEach { tr ->
-      if (tr.timelineLane >= 0) {
-        result[tr.id] = tr.timelineLane
-        occupied.getOrPut(tr.timelineLane) { mutableListOf() }.add(tr.startMs to tr.endMs)
-      }
-    }
-
-    tracks.forEach { tr ->
-      if (tr.timelineLane < 0) {
-        var lane = 0
-        while (occupied[lane]?.let { hasOverlapOnLane(it, tr.startMs, tr.endMs) } == true) {
-          lane++
+    tracks.sortedBy { if (it.timelineLane >= 0) it.timelineLane else Int.MAX_VALUE }
+      .forEach { tr ->
+        if (tr.timelineLane >= 0) {
+          var lane = tr.timelineLane
+          while (occupied[lane]?.let { hasOverlapOnLane(it, tr.startMs, tr.endMs) } == true) {
+            lane++
+          }
+          result[tr.id] = lane
+          occupied.getOrPut(lane) { mutableListOf() }.add(tr.startMs to tr.endMs)
         }
-        result[tr.id] = lane
-        occupied.getOrPut(lane) { mutableListOf() }.add(tr.startMs to tr.endMs)
       }
+
+    tracks.filter { it.timelineLane < 0 }.forEach { tr ->
+      var lane = 0
+      while (occupied[lane]?.let { hasOverlapOnLane(it, tr.startMs, tr.endMs) } == true) {
+        lane++
+      }
+      result[tr.id] = lane
+      occupied.getOrPut(lane) { mutableListOf() }.add(tr.startMs to tr.endMs)
     }
     return result
   }
