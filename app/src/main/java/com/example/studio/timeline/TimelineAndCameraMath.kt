@@ -626,6 +626,16 @@ object TimelineAndCameraMath {
           (activeLower == LowerBodyAction.INHERIT_FULL || activeLower == LowerBodyAction.STAND_STEADY) &&
           !isTalkingActive &&
           energy <= 0.05f
+        val mergedBoneX = if (el.rigStyle.customBoneXOffsets.isEmpty()) el.boneXOffsets else {
+          (el.rigStyle.customBoneXOffsets.keys + el.boneXOffsets.keys).associateWith {
+            (el.rigStyle.customBoneXOffsets[it] ?: 0f) + (el.boneXOffsets[it] ?: 0f)
+          }
+        }
+        val mergedBoneY = if (el.rigStyle.customBoneYOffsets.isEmpty()) el.boneYOffsets else {
+          (el.rigStyle.customBoneYOffsets.keys + el.boneYOffsets.keys).associateWith {
+            (el.rigStyle.customBoneYOffsets[it] ?: 0f) + (el.boneYOffsets[it] ?: 0f)
+          }
+        }
         ChromaToonsRigEngine.computeWorldSkeleton(
           pose = pose,
           anchorX = worldX,
@@ -642,7 +652,8 @@ object TimelineAndCameraMath {
           bodyBuild = el.rigStyle.bodyBuild,
           isElder = isElder,
           timeMs = timeMs,
-          boneXOffsets = el.boneXOffsets,
+          boneXOffsets = mergedBoneX,
+          boneYOffsets = mergedBoneY,
           isFrontView = el.rigStyle.isFrontView,
           widthFactor = el.rigStyle.widthFactor,
           enableSecondarySway = !isCompletelyIdle,

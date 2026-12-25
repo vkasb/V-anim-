@@ -33,6 +33,7 @@ import com.example.studio.model.PoseKeyframe
 import com.example.studio.model.PropCategory
 import com.example.studio.model.RigBodyForm
 import com.example.studio.model.SavedImageAsset
+import com.example.studio.model.CustomBoneAttachment
 import com.example.studio.model.CustomPartAttachment
 import com.example.studio.model.SpritePartCrop
 import com.example.studio.model.SpriteSlot
@@ -577,6 +578,7 @@ object LocalProjectRepository {
     "timelineLane" to e.timelineLane,
     "boneZOffsets" to e.boneZOffsets.entries.associate { it.key.name to it.value },
     "boneXOffsets" to e.boneXOffsets.entries.associate { it.key.name to it.value },
+    "boneYOffsets" to e.boneYOffsets.entries.associate { it.key.name to it.value },
     "startMs" to e.startMs,
     "endMs" to e.endMs,
     "sourceStartMs" to e.sourceStartMs,
@@ -650,6 +652,26 @@ object LocalProjectRepository {
           "pivotY" to p.pivotY,
           "flipH" to p.flipH,
           "layerOffset" to p.layerOffset,
+        )
+      },
+      "customBoneXOffsets" to e.rigStyle.customBoneXOffsets.entries.associate { it.key.name to it.value },
+      "customBoneYOffsets" to e.rigStyle.customBoneYOffsets.entries.associate { it.key.name to it.value },
+      "customBones" to e.rigStyle.customBones.map { b ->
+        mapOf(
+          "id" to b.id,
+          "name" to b.name,
+          "parentBone" to b.parentBone.name,
+          "offsetXNorm" to b.offsetXNorm,
+          "offsetYNorm" to b.offsetYNorm,
+          "lengthNorm" to b.lengthNorm,
+          "angleDeg" to b.angleDeg,
+          "imagePath" to (b.imagePath ?: ""),
+          "scale" to b.scale,
+          "pivotX" to b.pivotX,
+          "pivotY" to b.pivotY,
+          "flipH" to b.flipH,
+          "layerOffset" to b.layerOffset,
+          "visible" to b.visible,
         )
       },
     ),
@@ -786,6 +808,35 @@ object LocalProjectRepository {
             layerOffset = p.lng("layerOffset", 0L).toInt(),
           )
         },
+        customBoneXOffsets = ((rs["customBoneXOffsets"] as? Map<*, *>) ?: emptyMap<Any?, Any?>())
+          .entries.mapNotNull { (k, v) ->
+            val bone = runCatching { BoneId.valueOf(k.toString()) }.getOrNull() ?: return@mapNotNull null
+            bone to ((v as? Number)?.toFloat() ?: 0f)
+          }.toMap(),
+        customBoneYOffsets = ((rs["customBoneYOffsets"] as? Map<*, *>) ?: emptyMap<Any?, Any?>())
+          .entries.mapNotNull { (k, v) ->
+            val bone = runCatching { BoneId.valueOf(k.toString()) }.getOrNull() ?: return@mapNotNull null
+            bone to ((v as? Number)?.toFloat() ?: 0f)
+          }.toMap(),
+        customBones = rs.listOfMaps("customBones").mapNotNull { b ->
+          val parent = enumOrDefault(b.str("parentBone"), BoneId.TORSO)
+          CustomBoneAttachment(
+            id = b.str("id").ifBlank { java.util.UUID.randomUUID().toString() },
+            name = b.str("name", "Custom Bone"),
+            parentBone = parent,
+            offsetXNorm = b.flt("offsetXNorm", 0f),
+            offsetYNorm = b.flt("offsetYNorm", 0f),
+            lengthNorm = b.flt("lengthNorm", 0.14f),
+            angleDeg = b.flt("angleDeg", 0f),
+            imagePath = b.str("imagePath").takeIf { it.isNotBlank() },
+            scale = b.flt("scale", 1.0f),
+            pivotX = b.flt("pivotX", 0.5f),
+            pivotY = b.flt("pivotY", 0.1f),
+            flipH = b.bool("flipH", false),
+            layerOffset = b.lng("layerOffset", 1L).toInt(),
+            visible = b.bool("visible", true),
+          )
+        },
         handProp = enumOrDefault(
           rs.str("handProp"),
           if (rs.bool("hasWalkingStick", false)) HandHeldProp.WALKING_STICK else HandHeldProp.NONE,
@@ -877,6 +928,11 @@ object LocalProjectRepository {
     val boneXMap = bxObj.entries.mapNotNull { (key, valAny) ->
       runCatching { BoneId.valueOf(key) }.getOrNull()?.let { it to ((valAny as? Number)?.toFloat() ?: 0f) }
     }.toMap()
+    @Suppress("UNCHECKED_CAST")
+    val byObj = (o["boneYOffsets"] as? Map<String, Any?>) ?: emptyMap()
+    val boneYMap = byObj.entries.mapNotNull { (key, valAny) ->
+      runCatching { BoneId.valueOf(key) }.getOrNull()?.let { it to ((valAny as? Number)?.toFloat() ?: 0f) }
+    }.toMap()
 
     val elType = enumOrDefault(o.str("type"), StageElementType.CHARACTER)
     return StageElement(
@@ -887,6 +943,7 @@ object LocalProjectRepository {
       timelineLane = o.lng("timelineLane", -1L).toInt(),
       boneZOffsets = boneZMap,
       boneXOffsets = boneXMap,
+      boneYOffsets = boneYMap,
       startMs = o.lng("startMs", 0L),
       endMs = o.lng("endMs", 8000L),
       sourceStartMs = o.lng("sourceStartMs", 0L),

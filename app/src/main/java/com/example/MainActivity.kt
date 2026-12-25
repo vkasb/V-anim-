@@ -57,6 +57,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccessibilityNew
@@ -852,6 +854,7 @@ private fun StageViewport(
             var dragStarted = false
             var activeDragTarget: StageHitTarget? = null
             var lastPos = downPos
+            var activePinchScale: Float? = null
 
             while (true) {
               val event = awaitPointerEvent()
@@ -862,11 +865,39 @@ private fun StageViewport(
                 wasMultiTouch = true
                 val zoomChange = event.calculateZoom()
                 val panChange = event.calculatePan()
-                previewZoom = (previewZoom * zoomChange).coerceIn(0.6f, 3.0f)
-                previewPan = Offset(
-                  x = (previewPan.x + panChange.x).coerceIn(-650f, 650f),
-                  y = (previewPan.y + panChange.y).coerceIn(-500f, 500f),
-                )
+                val selectedId = latestUiState.selectedElementId
+                val selectedState = if (selectedId != null) {
+                  latestStates.firstOrNull { it.element.id == selectedId }
+                } else null
+                if (selectedId != null && selectedState != null) {
+                  val w = stageSizePx.first.coerceAtLeast(1f)
+                  val h = stageSizePx.second.coerceAtLeast(1f)
+                  val totalZoom = (previewZoom * latestCamera.zoom).coerceAtLeast(0.4f)
+                  if (zoomChange != 1f) {
+                    val baseScale = activePinchScale ?: selectedState.worldScale
+                    val nextScale = (baseScale * zoomChange).coerceIn(0.05f, 12.0f)
+                    activePinchScale = nextScale
+                    vm.updateSelectedTransform(scale = nextScale, recordUndo = false)
+                  }
+                  if (panChange != Offset.Zero) {
+                    val dxStage = panChange.x / totalZoom
+                    val dyStage = panChange.y / totalZoom
+                    val parentId = selectedState.activeLink?.parentId
+                    val parentState = if (parentId != null) latestStates.firstOrNull { it.element.id == parentId } else null
+                    if (parentState != null) {
+                      vm.moveLinkedElementOffsetByStageDelta(dxStage, dyStage, parentState, h)
+                    } else {
+                      vm.moveSelectedElementByNormDelta(dxStage / w, dyStage / h, recordUndo = false)
+                      vm.updateProximityLinkCandidate(latestStates, h)
+                    }
+                  }
+                } else {
+                  previewZoom = (previewZoom * zoomChange).coerceIn(0.6f, 3.0f)
+                  previewPan = Offset(
+                    x = (previewPan.x + panChange.x).coerceIn(-650f, 650f),
+                    y = (previewPan.y + panChange.y).coerceIn(-500f, 500f),
+                  )
+                }
                 event.changes.forEach { it.consume() }
               } else if (!wasMultiTouch) {
                 val change = pressed.first()
@@ -938,8 +969,20 @@ private fun StageViewport(
                       }
                     }
                     null -> {
-                      // Only pan zoomed viewport; never accidentally drag selected element when touching empty background
-                      if (previewZoom > 1.04f) {
+                      val selectedId = latestUiState.selectedElementId
+                      val selectedState = if (selectedId != null) {
+                        latestStates.firstOrNull { it.element.id == selectedId }
+                      } else null
+                      if (selectedId != null && selectedState != null) {
+                        val parentId = selectedState.activeLink?.parentId
+                        val parentState = if (parentId != null) latestStates.firstOrNull { it.element.id == parentId } else null
+                        if (parentState != null) {
+                          vm.moveLinkedElementOffsetByStageDelta(dxStage, dyStage, parentState, h)
+                        } else {
+                          vm.moveSelectedElementByNormDelta(dxStage / w, dyStage / h, recordUndo = false)
+                          vm.updateProximityLinkCandidate(latestStates, h)
+                        }
+                      } else if (previewZoom > 1.04f) {
                         previewPan = Offset(
                           x = (previewPan.x + delta.x).coerceIn(-650f, 650f),
                           y = (previewPan.y + delta.y).coerceIn(-500f, 500f),
@@ -1240,6 +1283,8 @@ private fun StudioStageQuickDock(
       val boneZ = selectedEl.boneZOffsets[selectedBone] ?: 0
       val boneX = selectedEl.boneXOffsets[selectedBone] ?: 0f
       val boneXPct = kotlin.math.round(boneX * 100f).toInt()
+      val boneY = selectedEl.boneYOffsets[selectedBone] ?: 0f
+      val boneYPct = kotlin.math.round(boneY * 100f).toInt()
       Column(
         modifier = Modifier
           .fillMaxWidth()
@@ -1300,7 +1345,7 @@ private fun StudioStageQuickDock(
               .clickable { vm.nudgeSelectedBonePositionX(moveRight = false) },
           ) {
             Row(
-              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+              modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(1.dp),
             ) {
@@ -1310,7 +1355,7 @@ private fun StudioStageQuickDock(
                 tint = VioletRig,
                 modifier = Modifier.size(13.dp),
               )
-              Text("Left", fontSize = 9.sp, color = VioletRig, fontWeight = FontWeight.Bold)
+              Text("L", fontSize = 9.sp, color = VioletRig, fontWeight = FontWeight.Bold)
             }
           }
           Surface(
@@ -1340,14 +1385,77 @@ private fun StudioStageQuickDock(
               .clickable { vm.nudgeSelectedBonePositionX(moveRight = true) },
           ) {
             Row(
-              modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+              modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(1.dp),
             ) {
-              Text("Right", fontSize = 9.sp, color = VioletRig, fontWeight = FontWeight.Bold)
+              Text("R", fontSize = 9.sp, color = VioletRig, fontWeight = FontWeight.Bold)
               Icon(
                 Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = "Shift bone right",
+                tint = VioletRig,
+                modifier = Modifier.size(13.dp),
+              )
+            }
+          }
+          Surface(
+            shape = RoundedCornerShape(99.dp),
+            color = StudioSurfaceElevated,
+            modifier = Modifier
+              .border(0.8.dp, VioletRig.copy(alpha = 0.6f), RoundedCornerShape(99.dp))
+              .clip(RoundedCornerShape(99.dp))
+              .testTag("btn_bone_up")
+              .clickable { vm.nudgeSelectedBonePositionY(moveDown = false) },
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+              Icon(
+                Icons.Default.KeyboardArrowUp,
+                contentDescription = "Shift bone up",
+                tint = VioletRig,
+                modifier = Modifier.size(13.dp),
+              )
+              Text("U", fontSize = 9.sp, color = VioletRig, fontWeight = FontWeight.Bold)
+            }
+          }
+          Surface(
+            shape = RoundedCornerShape(99.dp),
+            color = if (boneYPct != 0) VioletRig.copy(alpha = 0.18f) else StudioSurfaceElevated,
+            modifier = Modifier
+              .border(0.8.dp, VioletRig.copy(alpha = 0.5f), RoundedCornerShape(99.dp))
+              .clip(RoundedCornerShape(99.dp))
+              .testTag("btn_bone_y_reset")
+              .clickable { vm.resetSelectedBonePositionY() },
+          ) {
+            Text(
+              text = "Y:${if (boneYPct > 0) "+$boneYPct" else "$boneYPct"}",
+              fontSize = 9.sp,
+              color = VioletRig,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+            )
+          }
+          Surface(
+            shape = RoundedCornerShape(99.dp),
+            color = StudioSurfaceElevated,
+            modifier = Modifier
+              .border(0.8.dp, VioletRig.copy(alpha = 0.6f), RoundedCornerShape(99.dp))
+              .clip(RoundedCornerShape(99.dp))
+              .testTag("btn_bone_down")
+              .clickable { vm.nudgeSelectedBonePositionY(moveDown = true) },
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+              Text("D", fontSize = 9.sp, color = VioletRig, fontWeight = FontWeight.Bold)
+              Icon(
+                Icons.Default.KeyboardArrowDown,
+                contentDescription = "Shift bone down",
                 tint = VioletRig,
                 modifier = Modifier.size(13.dp),
               )

@@ -1675,11 +1675,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     scale: Float? = null,
     rotationDeg: Float? = null,
     opacity: Float? = null,
+    recordUndo: Boolean = true,
   ) {
     val id = _uiState.value.selectedElementId ?: return
     val t = _uiState.value.playheadMs
     val autoKey = _uiState.value.autoKeyframe
-    commitProject { proj ->
+    commitProject(recordUndo = recordUndo) { proj ->
       proj.copy(
         elements = proj.elements.map { el ->
           if (el.id != id) el else {
@@ -2076,6 +2077,39 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         elements = proj.elements.map { item ->
           if (item.id != id || item.type != StageElementType.CHARACTER || !item.boneXOffsets.containsKey(bone)) item else {
             item.copy(boneXOffsets = item.boneXOffsets - bone)
+          }
+        },
+      )
+    }
+  }
+
+  fun nudgeSelectedBonePositionY(moveDown: Boolean, stepRatio: Float = 0.015f) {
+    val id = _uiState.value.selectedElementId ?: return
+    val bone = _uiState.value.selectedBone ?: return
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { item ->
+          if (item.id != id || item.type != StageElementType.CHARACTER) item else {
+            val visualSign = if (item.flipY) -1f else 1f
+            val cur = item.boneYOffsets[bone] ?: 0f
+            val next = (cur + (if (moveDown) stepRatio else -stepRatio) * visualSign).coerceIn(-0.45f, 0.45f)
+            val updated = item.boneYOffsets.toMutableMap()
+            if (abs(next) < 0.002f) updated.remove(bone) else updated[bone] = next
+            item.copy(boneYOffsets = updated)
+          }
+        },
+      )
+    }
+  }
+
+  fun resetSelectedBonePositionY() {
+    val id = _uiState.value.selectedElementId ?: return
+    val bone = _uiState.value.selectedBone ?: return
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { item ->
+          if (item.id != id || item.type != StageElementType.CHARACTER || !item.boneYOffsets.containsKey(bone)) item else {
+            item.copy(boneYOffsets = item.boneYOffsets - bone)
           }
         },
       )

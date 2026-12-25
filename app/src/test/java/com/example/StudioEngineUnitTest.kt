@@ -2087,4 +2087,113 @@ class StudioEngineUnitTest {
     )
     assertTrue(TimelineAndCameraMath.evaluateFlipX(legacy.transformKeyframes, 1000L, legacy.flipX))
   }
+
+  @Test
+  fun testBoneYOffsetsAndCustomBonesPersistenceAndHighZoom() {
+    val pose = ChromaToonsRigEngine.evaluateProceduralPose(CharacterAction.IDLE, 0L)
+    val baseRig = ChromaToonsRigEngine.computeWorldSkeleton(
+      pose = pose,
+      anchorX = 500f,
+      anchorY = 600f,
+      charHeightPx = 400f,
+      rootRotationDeg = 0f,
+      flipX = false,
+      flipY = false,
+      expression = FacialExpression.IDLE,
+      mouthShape = MouthShape.CLOSED,
+      isBlinking = false,
+    )
+    val shiftedRig = ChromaToonsRigEngine.computeWorldSkeleton(
+      pose = pose,
+      anchorX = 500f,
+      anchorY = 600f,
+      charHeightPx = 400f,
+      rootRotationDeg = 0f,
+      flipX = false,
+      flipY = false,
+      expression = FacialExpression.IDLE,
+      mouthShape = MouthShape.CLOSED,
+      isBlinking = false,
+      boneXOffsets = mapOf(BoneId.HEAD to 0.05f),
+      boneYOffsets = mapOf(BoneId.HEAD to -0.10f),
+    )
+    assertEquals(baseRig.bones[BoneId.HEAD]!!.startX + 20f, shiftedRig.bones[BoneId.HEAD]!!.startX, 0.5f)
+    assertEquals(baseRig.bones[BoneId.HEAD]!!.startY - 40f, shiftedRig.bones[BoneId.HEAD]!!.startY, 0.5f)
+
+    // CustomCharacterTemplate propagates customBones, bone X/Y offsets, and >3.5x zoomed part scale
+    val tail = com.example.studio.model.CustomBoneAttachment(
+      id = "bone_tail_1",
+      name = "Tail",
+      parentBone = BoneId.TORSO,
+      offsetXNorm = -0.18f,
+      offsetYNorm = 0.06f,
+      lengthNorm = 0.28f,
+      angleDeg = -35f,
+      scale = 4.5f,
+      layerOffset = -1,
+    )
+    val tpl = CustomCharacterTemplate(
+      name = "Dragon Hero",
+      parts = listOf(CustomPartAttachment(slot = SpriteSlot.HEAD, scale = 10.0f)),
+      boneXOffsets = mapOf(BoneId.NECK to 0.03f),
+      boneYOffsets = mapOf(BoneId.HEAD to -0.04f),
+      customBones = listOf(tail),
+    )
+    val style = tpl.toRigStyle()
+    assertEquals(10.0f, style.customParts.first().scale, 0.001f)
+    assertEquals(0.03f, style.customBoneXOffsets[BoneId.NECK]!!, 0.001f)
+    assertEquals(-0.04f, style.customBoneYOffsets[BoneId.HEAD]!!, 0.001f)
+    assertEquals(1, style.customBones.size)
+    assertEquals("Tail", style.customBones.first().name)
+
+    // StageElement + LocalProjectRepository JSON round-trip
+    val el = StageElement(
+      id = "custom_1",
+      name = "Dragon Hero",
+      type = StageElementType.CHARACTER,
+      boneXOffsets = mapOf(BoneId.HAND_R to 0.06f),
+      boneYOffsets = mapOf(BoneId.HAND_R to -0.08f),
+      rigStyle = style,
+    )
+    val proj = StudioProject(durationMs = 6000L, elements = listOf(el))
+    val json = LocalProjectRepository.serializeProjectToString(proj)
+    val restored = LocalProjectRepository.deserializeProjectFromString(json).elements.first()
+    assertEquals(0.06f, restored.boneXOffsets[BoneId.HAND_R]!!, 0.001f)
+    assertEquals(-0.08f, restored.boneYOffsets[BoneId.HAND_R]!!, 0.001f)
+    assertEquals(0.03f, restored.rigStyle.customBoneXOffsets[BoneId.NECK]!!, 0.001f)
+    assertEquals(-0.04f, restored.rigStyle.customBoneYOffsets[BoneId.HEAD]!!, 0.001f)
+    assertEquals("Tail", restored.rigStyle.customBones.first().name)
+    assertEquals(4.5f, restored.rigStyle.customBones.first().scale, 0.001f)
+
+    // Verify TimelineAndCameraMath merges template offsets + stage nudges
+    val resolved = TimelineAndCameraMath.resolveStageAtTime(
+      project = proj.copy(elements = listOf(el.copy(boneYOffsets = mapOf(BoneId.HEAD to -0.02f)))),
+      timeMs = 0L,
+      stageWidthPx = 1280f,
+      stageHeightPx = 720f,
+    ) { _, _ -> MouthShape.CLOSED to 0f }.first()
+    val noOffsetRig = ChromaToonsRigEngine.computeWorldSkeleton(
+      pose = resolved.basePose!!,
+      anchorX = resolved.worldX,
+      anchorY = resolved.worldY,
+      charHeightPx = 720f * 0.46f * resolved.worldScale * resolved.element.rigStyle.heightFactor,
+      rootRotationDeg = resolved.worldRotationDeg,
+      flipX = resolved.flipX,
+      flipY = resolved.element.flipY,
+      expression = FacialExpression.IDLE,
+      mouthShape = MouthShape.CLOSED,
+      isBlinking = false,
+      bodyForm = resolved.element.rigStyle.bodyForm,
+      creatureSpecies = resolved.element.rigStyle.creatureSpecies,
+      bodyBuild = resolved.element.rigStyle.bodyBuild,
+      timeMs = 0L,
+      isFrontView = resolved.element.rigStyle.isFrontView,
+      widthFactor = resolved.element.rigStyle.widthFactor,
+      enableSecondarySway = false,
+    )
+    assertTrue(
+      "Merged HEAD Y offset (-0.04 + -0.02) must move head upward",
+      resolved.evaluatedRig!!.bones[BoneId.HEAD]!!.startY < noOffsetRig.bones[BoneId.HEAD]!!.startY - 10f,
+    )
+  }
 }

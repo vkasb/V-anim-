@@ -309,6 +309,31 @@ data class CustomSceneTemplate(
   val createdAtMs: Long = System.currentTimeMillis(),
 )
 
+/**
+ * User-defined extra bone attached to any standard skeleton [parentBone] (e.g., tail, wing, horn,
+ * extra arm, braid, ear, ribbon). Supports direct position/length/angle adjustment plus optional
+ * transparent PNG artwork.
+ */
+@Immutable
+data class CustomBoneAttachment(
+  val id: String = UUID.randomUUID().toString(),
+  val name: String,
+  val parentBone: BoneId = BoneId.TORSO,
+  val offsetXNorm: Float = 0f,
+  val offsetYNorm: Float = 0f,
+  val lengthNorm: Float = 0.14f,
+  val angleDeg: Float = 0f,
+  val imagePath: String? = null,
+  val scale: Float = 1.0f,
+  val pivotX: Float = 0.5f,
+  val pivotY: Float = 0.1f,
+  val flipH: Boolean = false,
+  val layerOffset: Int = 1, // < 0 behind parent, >= 0 in front
+  val visible: Boolean = true,
+) {
+  fun hasCustomPng(): Boolean = !imagePath.isNullOrBlank()
+}
+
 @Immutable
 data class CustomCharacterTemplate(
   val id: String = UUID.randomUUID().toString(),
@@ -317,6 +342,9 @@ data class CustomCharacterTemplate(
   val categoryKind: CustomCreatorKind = CustomCreatorKind.HUMAN,
   val baseTemplateId: String? = "aadmi", // null => Blank skeleton (PNG-only)
   val parts: List<CustomPartAttachment> = emptyList(),
+  val boneXOffsets: Map<BoneId, Float> = emptyMap(),
+  val boneYOffsets: Map<BoneId, Float> = emptyMap(),
+  val customBones: List<CustomBoneAttachment> = emptyList(),
   val skinColorHex: Long = 0xFFE2AB83,
   val shirtColorHex: Long = 0xFF3B82F6,
   val pantsColorHex: Long = 0xFF1E293B,
@@ -338,6 +366,9 @@ data class CustomCharacterTemplate(
       presetId = "custom_$id",
       customCharacterId = id,
       customParts = parts,
+      customBoneXOffsets = boneXOffsets,
+      customBoneYOffsets = boneYOffsets,
+      customBones = customBones,
       customHideUnassignedBase = baseTemplateId.isNullOrBlank(),
       customSpriteSheetPath = null,
       customPngAsSingleBody = false,
@@ -1188,6 +1219,9 @@ data class CharacterRigStyle(
   val customSpriteCrops: List<SpritePartCrop> = emptyList(),
   val customCharacterId: String? = null,
   val customParts: List<CustomPartAttachment> = emptyList(),
+  val customBoneXOffsets: Map<BoneId, Float> = emptyMap(),
+  val customBoneYOffsets: Map<BoneId, Float> = emptyMap(),
+  val customBones: List<CustomBoneAttachment> = emptyList(),
   val customHideUnassignedBase: Boolean = false,
   val handProp: HandHeldProp = HandHeldProp.NONE,
   val isFrontView: Boolean = false,
@@ -1219,6 +1253,7 @@ data class StageElement(
   val timelineLane: Int = -1,
   val boneZOffsets: Map<BoneId, Int> = emptyMap(),
   val boneXOffsets: Map<BoneId, Float> = emptyMap(),
+  val boneYOffsets: Map<BoneId, Float> = emptyMap(),
   val startMs: Long = 0L,
   val endMs: Long = 10_000L,
   val sourceStartMs: Long = 0L,

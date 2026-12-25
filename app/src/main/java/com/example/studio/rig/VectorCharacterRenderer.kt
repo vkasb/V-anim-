@@ -110,6 +110,10 @@ object VectorCharacterRenderer {
     val alphaInt = (255 * opacity).toInt().coerceIn(0, 255)
     if (alphaInt == 0) return
 
+    if (style.customBones.isNotEmpty()) {
+      drawCustomBones(canvas, rig, style.customBones.filter { it.layerOffset < 0 }, charHeightPx, alphaInt)
+    }
+
     if (customRig?.fullBodyBitmap != null) {
       drawSingleBodyPngCharacter(canvas, rig, customRig.fullBodyBitmap, charHeightPx, anchorX, anchorY, alphaInt)
     } else if (customRig != null && customRig.bones.isNotEmpty()) {
@@ -133,6 +137,10 @@ object VectorCharacterRenderer {
       CreatureVectorRenderer.drawCreature(canvas, rig, style, charHeightPx, opacity, alphaInt)
     } else {
       drawVectorCartoonCharacter(canvas, rig, style, charHeightPx, opacity, alphaInt, boneZOffsets)
+    }
+
+    if (style.customBones.isNotEmpty()) {
+      drawCustomBones(canvas, rig, style.customBones.filter { it.layerOffset >= 0 }, charHeightPx, alphaInt)
     }
 
     if (showIkHandles) {
@@ -208,7 +216,7 @@ object VectorCharacterRenderer {
       else -> len * 1.16f
     }
 
-    val drawH = baseSize * part.scale.coerceIn(0.2f, 3.5f)
+    val drawH = baseSize * part.scale.coerceIn(0.15f, 12.0f)
     val drawW = drawH * bmpAspect
     val angle = atan2(bone.endY - bone.startY, bone.endX - bone.startX) * (180f / PI.toFloat())
     val upward = slot.isUpwardBone() || slot == SpriteSlot.EYES || slot == SpriteSlot.MOUTH
@@ -262,6 +270,46 @@ object VectorCharacterRenderer {
     canvas.restore()
   }
 
+  private fun drawCustomBones(
+    canvas: Canvas,
+    rig: EvaluatedRigWorld,
+    bones: List<com.example.studio.model.CustomBoneAttachment>,
+    charHeightPx: Float,
+    alphaInt: Int,
+  ) {
+    if (bones.isEmpty()) return
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = alphaInt }
+    bones
+      .filter { it.visible && it.hasCustomPng() }
+      .sortedBy { it.layerOffset }
+      .forEach { cb ->
+        val bmp = CustomSpriteSheetCache.loadPartBitmap(cb.imagePath) ?: return@forEach
+        val parent = rig.bones[cb.parentBone] ?: return@forEach
+        val parentAngle = atan2(parent.endY - parent.startY, parent.endX - parent.startX) * (180f / PI.toFloat())
+        val upward = cb.parentBone == BoneId.TORSO || cb.parentBone == BoneId.NECK || cb.parentBone == BoneId.HEAD
+        val shiftX = cb.offsetXNorm * charHeightPx * 0.45f
+        val shiftY = cb.offsetYNorm * charHeightPx * 0.45f
+        val boneLenPx = (cb.lengthNorm * charHeightPx).coerceAtLeast(10f)
+        val bmpAspect = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.15f, 6.0f)
+        val drawH = boneLenPx * cb.scale.coerceIn(0.15f, 12.0f)
+        val drawW = drawH * bmpAspect
+
+        canvas.save()
+        canvas.translate(parent.startX, parent.startY)
+        canvas.rotate(if (upward) parentAngle + 90f else parentAngle - 90f)
+        if (rig.flipX) canvas.scale(-1f, 1f)
+        canvas.translate(shiftX, shiftY)
+        canvas.rotate(cb.angleDeg)
+        if (cb.flipH) canvas.scale(-1f, 1f)
+        val left = -drawW * cb.pivotX
+        val right = drawW * (1f - cb.pivotX)
+        val top = -drawH * cb.pivotY
+        val bottom = drawH * (1f - cb.pivotY)
+        canvas.drawBitmap(bmp, null, RectF(left, top, right, bottom), paint)
+        canvas.restore()
+      }
+  }
+
   /**
    * Draws clean bone alignment guides and a snapping pivot crosshair for the Custom Character Creator.
    */
@@ -271,8 +319,15 @@ object VectorCharacterRenderer {
     charHeightPx: Float,
     selectedSlot: SpriteSlot?,
     selectedPart: CustomPartAttachment?,
+    selectedBoneOverride: BoneId? = null,
+    customBones: List<com.example.studio.model.CustomBoneAttachment> = emptyList(),
+    selectedCustomBoneId: String? = null,
   ) {
-    val activeBone = selectedSlot?.boneId ?: if (selectedSlot == SpriteSlot.EYES || selectedSlot == SpriteSlot.MOUTH) BoneId.HEAD else null
+    val activeBone = if (selectedCustomBoneId != null) null else (
+      selectedBoneOverride
+        ?: selectedSlot?.boneId
+        ?: if (selectedSlot == SpriteSlot.EYES || selectedSlot == SpriteSlot.MOUTH) BoneId.HEAD else null
+      )
     val boneLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       style = Paint.Style.STROKE
       strokeCap = Paint.Cap.ROUND
@@ -283,9 +338,20 @@ object VectorCharacterRenderer {
       strokeWidth = (charHeightPx * 0.013f).coerceIn(3f, 7f)
       color = Color.rgb(34, 211, 238)
     }
+    val customBoneLine = Paint(boneLine).apply {
+      color = Color.argb(215, 192, 132, 252)
+    }
+    val customActiveLine = Paint(boneLine).apply {
+      strokeWidth = (charHeightPx * 0.014f).coerceIn(3.5f, 7.5f)
+      color = Color.rgb(250, 204, 21)
+    }
     val jointDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       style = Paint.Style.FILL
       color = Color.argb(220, 248, 250, 252)
+    }
+    val customJointDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.FILL
+      color = Color.rgb(192, 132, 252)
     }
     val activeDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
       style = Paint.Style.STROKE
@@ -299,13 +365,43 @@ object VectorCharacterRenderer {
       canvas.drawCircle(b.startX, b.startY, (charHeightPx * 0.014f).coerceIn(3.5f, 7.5f), jointDot)
     }
 
+    customBones.forEach { cb ->
+      val parent = rig.bones[cb.parentBone] ?: return@forEach
+      val parentAngle = atan2(parent.endY - parent.startY, parent.endX - parent.startX) * (180f / PI.toFloat())
+      val upward = cb.parentBone == BoneId.TORSO || cb.parentBone == BoneId.NECK || cb.parentBone == BoneId.HEAD
+      val shiftX = cb.offsetXNorm * charHeightPx * 0.45f
+      val shiftY = cb.offsetYNorm * charHeightPx * 0.45f
+      val lenPx = (cb.lengthNorm * charHeightPx).coerceAtLeast(12f)
+      val isSel = cb.id == selectedCustomBoneId
+      val r = (charHeightPx * 0.032f).coerceIn(9f, 20f)
+      canvas.save()
+      canvas.translate(parent.startX, parent.startY)
+      canvas.rotate(if (upward) parentAngle + 90f else parentAngle - 90f)
+      if (rig.flipX) canvas.scale(-1f, 1f)
+      canvas.translate(shiftX, shiftY)
+      canvas.rotate(cb.angleDeg)
+      canvas.drawLine(0f, 0f, 0f, -lenPx, if (isSel) customActiveLine else customBoneLine)
+      canvas.drawCircle(0f, 0f, (charHeightPx * 0.015f).coerceIn(4f, 8f), customJointDot)
+      canvas.drawCircle(0f, -lenPx, (charHeightPx * 0.011f).coerceIn(3f, 6f), jointDot)
+      if (isSel) {
+        canvas.drawCircle(0f, 0f, r, activeDot)
+        canvas.drawLine(-r * 1.4f, 0f, r * 1.4f, 0f, activeDot)
+        canvas.drawLine(0f, -r * 1.4f, 0f, r * 1.4f, activeDot)
+      }
+      canvas.restore()
+    }
+
     if (activeBone != null) {
       val b = rig.bones[activeBone]
       if (b != null) {
-        val sx = (selectedPart?.offsetXNorm ?: 0f) * charHeightPx * 0.45f
-        val sy = (selectedPart?.offsetYNorm ?: 0f) * charHeightPx * 0.45f
+        val sx = if (selectedBoneOverride != null) 0f else (selectedPart?.offsetXNorm ?: 0f) * charHeightPx * 0.45f
+        val sy = if (selectedBoneOverride != null) 0f else (selectedPart?.offsetYNorm ?: 0f) * charHeightPx * 0.45f
         val angle = atan2(b.endY - b.startY, b.endX - b.startX) * (180f / PI.toFloat())
-        val upward = selectedSlot?.let { it.isUpwardBone() || it == SpriteSlot.EYES || it == SpriteSlot.MOUTH } ?: true
+        val upward = if (selectedBoneOverride != null) {
+          activeBone == BoneId.TORSO || activeBone == BoneId.NECK || activeBone == BoneId.HEAD
+        } else {
+          selectedSlot?.let { it.isUpwardBone() || it == SpriteSlot.EYES || it == SpriteSlot.MOUTH } ?: true
+        }
         val r = (charHeightPx * 0.036f).coerceIn(10f, 22f)
         canvas.save()
         canvas.translate(b.startX, b.startY)

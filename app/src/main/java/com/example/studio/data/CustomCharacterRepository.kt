@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import com.example.studio.model.BoneId
+import com.example.studio.model.CustomBoneAttachment
 import com.example.studio.model.CustomCharacterTemplate
 import com.example.studio.model.CustomCreatorKind
 import com.example.studio.model.CustomPartAttachment
@@ -67,6 +69,14 @@ object CustomCharacterRepository {
           part.copy(imagePath = dst.absolutePath)
         } else part
       },
+      customBones = src.customBones.map { cb ->
+        val path = cb.imagePath
+        if (!path.isNullOrBlank() && File(path).exists()) {
+          val dst = File(partsDir(context), "cbone_${UUID.randomUUID()}.png")
+          runCatching { File(path).copyTo(dst, overwrite = true) }
+          cb.copy(id = UUID.randomUUID().toString(), imagePath = dst.absolutePath)
+        } else cb.copy(id = UUID.randomUUID().toString())
+      },
     )
     existing.add(0, copy)
     persistAll(context, existing)
@@ -78,10 +88,15 @@ object CustomCharacterRepository {
     val removed = existing.firstOrNull { it.id == templateId }
     val remaining = existing.filterNot { it.id == templateId }
     persistAll(context, remaining)
-    // Remove orphaned part files that are not referenced by any remaining saved template
+    // Remove orphaned part/custom-bone files that are not referenced by any remaining saved template
     if (removed != null) {
-      val stillReferenced = remaining.flatMap { t -> t.parts.mapNotNull { it.imagePath } }.toSet()
-      removed.parts.mapNotNull { it.imagePath }.forEach { path ->
+      val stillReferenced = (
+        remaining.flatMap { t -> t.parts.mapNotNull { it.imagePath } } +
+          remaining.flatMap { t -> t.customBones.mapNotNull { it.imagePath } }
+        ).toSet()
+      val removedPaths = removed.parts.mapNotNull { it.imagePath } +
+        removed.customBones.mapNotNull { it.imagePath }
+      removedPaths.forEach { path ->
         if (path !in stillReferenced) {
           CustomSpriteSheetCache.invalidate(path)
           runCatching { File(path).delete() }
@@ -138,6 +153,50 @@ object CustomCharacterRepository {
     }.getOrNull()
   }
 
+  fun importCustomBonePng(context: Context, uri: Uri, boneId: String): String? {
+    return runCatching {
+      val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+      var sample = 1
+      val largest = maxOf(bounds.outWidth, bounds.outHeight)
+      while (largest / sample > MAX_PART_DIMENSION * 2 && sample < 16) sample *= 2
+
+      val decoded = BitmapFactory.decodeByteArray(
+        bytes,
+        0,
+        bytes.size,
+        BitmapFactory.Options().apply {
+          inSampleSize = sample
+          inPreferredConfig = Bitmap.Config.ARGB_8888
+        },
+      ) ?: return null
+
+      val maxDim = maxOf(decoded.width, decoded.height)
+      val finalBmp = if (maxDim > MAX_PART_DIMENSION) {
+        val ratio = MAX_PART_DIMENSION.toFloat() / maxDim.toFloat()
+        Bitmap.createScaledBitmap(
+          decoded,
+          (decoded.width * ratio).toInt().coerceAtLeast(1),
+          (decoded.height * ratio).toInt().coerceAtLeast(1),
+          true,
+        )
+      } else decoded
+
+      val safeId = boneId.replace(Regex("[^a-zA-Z0-9_]"), "").take(16)
+      val outFile = File(partsDir(context), "cbone_${safeId}_${UUID.randomUUID()}.png")
+      FileOutputStream(outFile).use { fos ->
+        finalBmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+      }
+      if (finalBmp !== decoded) finalBmp.recycle()
+      decoded.recycle()
+      CustomSpriteSheetCache.invalidate(outFile.absolutePath)
+      outFile.absolutePath
+    }.getOrNull()
+  }
+
   private fun persistAll(context: Context, list: List<CustomCharacterTemplate>) {
     indexFile(context).writeText(serializeTemplatesJson(list))
   }
@@ -158,6 +217,9 @@ object CustomCharacterRepository {
         put("defaultFrontView", t.defaultFrontView)
         put("createdAtMs", t.createdAtMs)
         put("parts", serializePartsJsonArray(t.parts))
+        put("boneXOffsets", serializeBoneOffsets(t.boneXOffsets))
+        put("boneYOffsets", serializeBoneOffsets(t.boneYOffsets))
+        put("customBones", serializeCustomBonesJsonArray(t.customBones))
       }
       arr.put(obj)
     }
@@ -184,9 +246,81 @@ object CustomCharacterRepository {
         defaultFrontView = o.optBoolean("defaultFrontView", false),
         createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis()),
         parts = deserializePartsJsonArray(o.optJSONArray("parts")),
+        boneXOffsets = deserializeBoneOffsets(o.optJSONObject("boneXOffsets")),
+        boneYOffsets = deserializeBoneOffsets(o.optJSONObject("boneYOffsets")),
+        customBones = deserializeCustomBonesJsonArray(o.optJSONArray("customBones")),
       )
     }
     return result
+  }
+
+  private fun serializeBoneOffsets(offsets: Map<BoneId, Float>): JSONObject {
+    val obj = JSONObject()
+    offsets.forEach { (bone, value) -> obj.put(bone.name, value.toDouble()) }
+    return obj
+  }
+
+  private fun deserializeBoneOffsets(obj: JSONObject?): Map<BoneId, Float> {
+    if (obj == null) return emptyMap()
+    val out = mutableMapOf<BoneId, Float>()
+    val keys = obj.keys()
+    while (keys.hasNext()) {
+      val k = keys.next()
+      val bone = runCatching { BoneId.valueOf(k) }.getOrNull() ?: continue
+      out[bone] = obj.optDouble(k, 0.0).toFloat()
+    }
+    return out
+  }
+
+  private fun serializeCustomBonesJsonArray(bones: List<CustomBoneAttachment>): JSONArray {
+    val arr = JSONArray()
+    bones.forEach { b ->
+      arr.put(
+        JSONObject().apply {
+          put("id", b.id)
+          put("name", b.name)
+          put("parentBone", b.parentBone.name)
+          put("offsetXNorm", b.offsetXNorm.toDouble())
+          put("offsetYNorm", b.offsetYNorm.toDouble())
+          put("lengthNorm", b.lengthNorm.toDouble())
+          put("angleDeg", b.angleDeg.toDouble())
+          put("imagePath", b.imagePath ?: "")
+          put("scale", b.scale.toDouble())
+          put("pivotX", b.pivotX.toDouble())
+          put("pivotY", b.pivotY.toDouble())
+          put("flipH", b.flipH)
+          put("layerOffset", b.layerOffset)
+          put("visible", b.visible)
+        },
+      )
+    }
+    return arr
+  }
+
+  private fun deserializeCustomBonesJsonArray(arr: JSONArray?): List<CustomBoneAttachment> {
+    if (arr == null) return emptyList()
+    val list = mutableListOf<CustomBoneAttachment>()
+    for (i in 0 until arr.length()) {
+      val o = arr.optJSONObject(i) ?: continue
+      val parent = runCatching { BoneId.valueOf(o.optString("parentBone")) }.getOrDefault(BoneId.TORSO)
+      list += CustomBoneAttachment(
+        id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
+        name = o.optString("name", "Custom Bone"),
+        parentBone = parent,
+        offsetXNorm = o.optDouble("offsetXNorm", 0.0).toFloat(),
+        offsetYNorm = o.optDouble("offsetYNorm", 0.0).toFloat(),
+        lengthNorm = o.optDouble("lengthNorm", 0.14).toFloat(),
+        angleDeg = o.optDouble("angleDeg", 0.0).toFloat(),
+        imagePath = o.optString("imagePath").takeIf { it.isNotBlank() },
+        scale = o.optDouble("scale", 1.0).toFloat(),
+        pivotX = o.optDouble("pivotX", 0.5).toFloat(),
+        pivotY = o.optDouble("pivotY", 0.1).toFloat(),
+        flipH = o.optBoolean("flipH", false),
+        layerOffset = o.optInt("layerOffset", 1),
+        visible = o.optBoolean("visible", true),
+      )
+    }
+    return list
   }
 
   private fun serializePartsJsonArray(parts: List<CustomPartAttachment>): JSONArray {

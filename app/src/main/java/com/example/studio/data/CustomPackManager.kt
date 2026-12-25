@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import com.example.studio.model.BoneId
+import com.example.studio.model.CustomBoneAttachment
 import com.example.studio.model.CustomCharacterTemplate
 import com.example.studio.model.CustomCreatorKind
 import com.example.studio.model.CustomPartAttachment
@@ -206,9 +208,44 @@ object CustomPackManager {
         )
       }
 
+      val customBonesArr = JSONArray()
+      template.customBones.forEachIndexed { idx, cb ->
+        var entryName = ""
+        val srcPath = cb.imagePath
+        if (!srcPath.isNullOrBlank()) {
+          val f = File(srcPath)
+          if (f.exists()) {
+            entryName = "assets/cbone_${idx}.png"
+            zos.putNextEntry(ZipEntry(entryName))
+            f.inputStream().use { it.copyTo(zos) }
+            zos.closeEntry()
+          }
+        }
+        customBonesArr.put(
+          JSONObject().apply {
+            put("id", cb.id)
+            put("name", cb.name)
+            put("parentBone", cb.parentBone.name)
+            put("offsetXNorm", cb.offsetXNorm.toDouble())
+            put("offsetYNorm", cb.offsetYNorm.toDouble())
+            put("lengthNorm", cb.lengthNorm.toDouble())
+            put("angleDeg", cb.angleDeg.toDouble())
+            put("assetEntry", entryName)
+            put("scale", cb.scale.toDouble())
+            put("pivotX", cb.pivotX.toDouble())
+            put("pivotY", cb.pivotY.toDouble())
+            put("flipH", cb.flipH)
+            put("layerOffset", cb.layerOffset)
+            put("visible", cb.visible)
+          },
+        )
+      }
+      val bxObj = JSONObject().apply { template.boneXOffsets.forEach { (k, v) -> put(k.name, v.toDouble()) } }
+      val byObj = JSONObject().apply { template.boneYOffsets.forEach { (k, v) -> put(k.name, v.toDouble()) } }
+
       val manifest = JSONObject().apply {
         put("packType", TYPE_CHARACTER)
-        put("version", 1)
+        put("version", 2)
         put("name", template.name)
         put("roleTag", template.roleTag)
         put("categoryKind", template.categoryKind.name)
@@ -219,6 +256,9 @@ object CustomPackManager {
         put("hairColorHex", template.hairColorHex)
         put("defaultFrontView", template.defaultFrontView)
         put("parts", partsArr)
+        put("boneXOffsets", bxObj)
+        put("boneYOffsets", byObj)
+        put("customBones", customBonesArr)
       }
       zos.putNextEntry(ZipEntry(MANIFEST_NAME))
       zos.write(manifest.toString(2).toByteArray(Charsets.UTF_8))
@@ -329,6 +369,52 @@ object CustomPackManager {
               layerOffset = p.optInt("layerOffset", 0),
             )
           }
+          val customBonesArr = o.optJSONArray("customBones") ?: JSONArray()
+          val customBones = mutableListOf<CustomBoneAttachment>()
+          for (i in 0 until customBonesArr.length()) {
+            val b = customBonesArr.optJSONObject(i) ?: continue
+            val parent = runCatching { BoneId.valueOf(b.optString("parentBone")) }.getOrDefault(BoneId.TORSO)
+            val assetEntry = b.optString("assetEntry")
+            val localPath = extractedBytes[assetEntry]?.let { bytes ->
+              val dst = File(characterPartsDir, "imp_cbone_${UUID.randomUUID()}.png")
+              dst.writeBytes(bytes)
+              dst.absolutePath
+            }
+            customBones += CustomBoneAttachment(
+              id = b.optString("id").ifBlank { UUID.randomUUID().toString() },
+              name = b.optString("name", "Custom Bone"),
+              parentBone = parent,
+              offsetXNorm = b.optDouble("offsetXNorm", 0.0).toFloat(),
+              offsetYNorm = b.optDouble("offsetYNorm", 0.0).toFloat(),
+              lengthNorm = b.optDouble("lengthNorm", 0.14).toFloat(),
+              angleDeg = b.optDouble("angleDeg", 0.0).toFloat(),
+              imagePath = localPath,
+              scale = b.optDouble("scale", 1.0).toFloat(),
+              pivotX = b.optDouble("pivotX", 0.5).toFloat(),
+              pivotY = b.optDouble("pivotY", 0.1).toFloat(),
+              flipH = b.optBoolean("flipH", false),
+              layerOffset = b.optInt("layerOffset", 1),
+              visible = b.optBoolean("visible", true),
+            )
+          }
+          val boneXOffsets = mutableMapOf<BoneId, Float>()
+          o.optJSONObject("boneXOffsets")?.let { bx ->
+            val keys = bx.keys()
+            while (keys.hasNext()) {
+              val k = keys.next()
+              val id = runCatching { BoneId.valueOf(k) }.getOrNull() ?: continue
+              boneXOffsets[id] = bx.optDouble(k, 0.0).toFloat()
+            }
+          }
+          val boneYOffsets = mutableMapOf<BoneId, Float>()
+          o.optJSONObject("boneYOffsets")?.let { by ->
+            val keys = by.keys()
+            while (keys.hasNext()) {
+              val k = keys.next()
+              val id = runCatching { BoneId.valueOf(k) }.getOrNull() ?: continue
+              boneYOffsets[id] = by.optDouble(k, 0.0).toFloat()
+            }
+          }
           val template = CustomCharacterTemplate(
             id = UUID.randomUUID().toString(),
             name = o.optString("name", "Imported Character"),
@@ -337,6 +423,9 @@ object CustomPackManager {
               .getOrDefault(CustomCreatorKind.HUMAN),
             baseTemplateId = o.optString("baseTemplateId").takeIf { it.isNotBlank() },
             parts = parts,
+            boneXOffsets = boneXOffsets,
+            boneYOffsets = boneYOffsets,
+            customBones = customBones,
             skinColorHex = o.optLong("skinColorHex", 0xFFE2AB83),
             shirtColorHex = o.optLong("shirtColorHex", 0xFF3B82F6),
             pantsColorHex = o.optLong("pantsColorHex", 0xFF1E293B),
