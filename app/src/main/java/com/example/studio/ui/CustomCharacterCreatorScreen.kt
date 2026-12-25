@@ -110,8 +110,10 @@ import com.example.studio.model.CustomCharacterTemplate
 import com.example.studio.model.CustomCreatorKind
 import com.example.studio.model.CustomPartAttachment
 import com.example.studio.model.FacialExpression
+import com.example.studio.model.LowerBodyAction
 import com.example.studio.model.MouthShape
 import com.example.studio.model.SpriteSlot
+import com.example.studio.model.UpperBodyAction
 import com.example.studio.rig.ChromaToonsRigEngine
 import com.example.studio.rig.VectorCharacterRenderer
 import com.example.studio.timeline.TimelineAndCameraMath
@@ -135,6 +137,7 @@ import kotlin.math.roundToInt
 private enum class CreatorPreviewPose(val label: String, val action: CharacterAction) {
   IDLE("Idle", CharacterAction.IDLE),
   WALK("Walk", CharacterAction.WALK),
+  PALTHI("Palthi", CharacterAction.SIT),
   WAVE("Wave", CharacterAction.WAVE),
   TALK("Talk", CharacterAction.TALKING),
 }
@@ -235,6 +238,12 @@ fun CustomCharacterCreatorScreen(
         animTimeMs = System.currentTimeMillis() - start
         delay(32L)
       }
+    }
+  }
+
+  LaunchedEffect(activeSlot) {
+    if (activeSlot == SpriteSlot.DHOTI_LEGS_SEATED) {
+      previewPose = CreatorPreviewPose.PALTHI
     }
   }
 
@@ -630,12 +639,25 @@ fun CustomCharacterCreatorScreen(
               val anchorX = size.width * 0.5f
               val anchorY = size.height * 0.89f
 
-              val rawPose = ChromaToonsRigEngine.evaluateProceduralPose(
-                action = previewPose.action,
-                elapsedInActionMs = animTimeMs,
-                speakingEnergy = 0f,
-                isFrontView = draft.defaultFrontView,
-              )
+              val rawPose = if (previewPose == CreatorPreviewPose.PALTHI) {
+                ChromaToonsRigEngine.evaluateDualBodyPose(
+                  fullAction = CharacterAction.IDLE,
+                  fullElapsedMs = animTimeMs,
+                  upperAction = UpperBodyAction.IDLE_REST,
+                  upperElapsedMs = animTimeMs,
+                  lowerAction = LowerBodyAction.SIT_PALTHI,
+                  lowerElapsedMs = animTimeMs,
+                  speakingEnergy = 0f,
+                  isFrontView = draft.defaultFrontView,
+                )
+              } else {
+                ChromaToonsRigEngine.evaluateProceduralPose(
+                  action = previewPose.action,
+                  elapsedInActionMs = animTimeMs,
+                  speakingEnergy = 0f,
+                  isFrontView = draft.defaultFrontView,
+                )
+              }
               val pose = ChromaToonsRigEngine.adaptPoseForCreature(rawPose, style.bodyForm, style.creatureSpecies)
               val isBlinking = previewPose != CreatorPreviewPose.IDLE && (animTimeMs % 2400L) in 0L..165L
               val mouthShape = if (previewPose == CreatorPreviewPose.TALK) {
@@ -663,6 +685,7 @@ fun CustomCharacterCreatorScreen(
                 isFrontView = draft.defaultFrontView,
                 widthFactor = style.widthFactor,
                 enableSecondarySway = previewPose != CreatorPreviewPose.IDLE,
+                isSeatedPalthi = previewPose == CreatorPreviewPose.PALTHI,
               )
 
               VectorCharacterRenderer.drawCharacter(

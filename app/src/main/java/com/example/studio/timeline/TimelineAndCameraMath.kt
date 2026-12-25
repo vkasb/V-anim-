@@ -636,6 +636,8 @@ object TimelineAndCameraMath {
             (el.rigStyle.customBoneYOffsets[it] ?: 0f) + (el.boneYOffsets[it] ?: 0f)
           }
         }
+        val isSeatedPalthi = activeLower == LowerBodyAction.SIT_PALTHI ||
+          (activeLower == LowerBodyAction.INHERIT_FULL && activeFull == CharacterAction.SIT && el.rigStyle.isFrontView)
         ChromaToonsRigEngine.computeWorldSkeleton(
           pose = pose,
           anchorX = worldX,
@@ -657,6 +659,7 @@ object TimelineAndCameraMath {
           isFrontView = el.rigStyle.isFrontView,
           widthFactor = el.rigStyle.widthFactor,
           enableSecondarySway = !isCompletelyIdle,
+          isSeatedPalthi = isSeatedPalthi,
         )
       } else null
 

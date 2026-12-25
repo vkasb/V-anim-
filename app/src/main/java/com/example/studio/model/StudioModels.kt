@@ -207,15 +207,22 @@ enum class SpriteSlot(val label: String, val boneId: BoneId?, val groupLabel: St
   UPPER_ARM_L("L Upper Arm", BoneId.UPPER_ARM_L, "Arms"),
   LOWER_ARM_L("L Forearm", BoneId.LOWER_ARM_L, "Arms"),
   HAND_L("L Hand", BoneId.HAND_L, "Arms"),
+  FULL_ARM_L("L Full Arm (Mesh)", BoneId.UPPER_ARM_L, "Arms"),
   UPPER_ARM_R("R Upper Arm", BoneId.UPPER_ARM_R, "Arms"),
   LOWER_ARM_R("R Forearm", BoneId.LOWER_ARM_R, "Arms"),
   HAND_R("R Hand", BoneId.HAND_R, "Arms"),
+  FULL_ARM_R("R Full Arm (Mesh)", BoneId.UPPER_ARM_R, "Arms"),
+  JOINED_ARMS("Both Arms / Shawl", null, "Arms"),
   UPPER_LEG_L("L Thigh", BoneId.UPPER_LEG_L, "Legs"),
   LOWER_LEG_L("L Shin", BoneId.LOWER_LEG_L, "Legs"),
   FOOT_L("L Foot", BoneId.FOOT_L, "Legs"),
+  FULL_LEG_L("L Full Leg (Mesh)", BoneId.UPPER_LEG_L, "Legs"),
   UPPER_LEG_R("R Thigh", BoneId.UPPER_LEG_R, "Legs"),
   LOWER_LEG_R("R Shin", BoneId.LOWER_LEG_R, "Legs"),
   FOOT_R("R Foot", BoneId.FOOT_R, "Legs"),
+  FULL_LEG_R("R Full Leg (Mesh)", BoneId.UPPER_LEG_R, "Legs"),
+  DHOTI_LEGS("Dhoti / Joined Legs", null, "Legs"),
+  DHOTI_LEGS_SEATED("Seated Palthi Dhoti", null, "Legs"),
   ;
 
   fun oppositeSide(): SpriteSlot? = when (this) {
@@ -225,12 +232,16 @@ enum class SpriteSlot(val label: String, val boneId: BoneId?, val groupLabel: St
     LOWER_ARM_R -> LOWER_ARM_L
     HAND_L -> HAND_R
     HAND_R -> HAND_L
+    FULL_ARM_L -> FULL_ARM_R
+    FULL_ARM_R -> FULL_ARM_L
     UPPER_LEG_L -> UPPER_LEG_R
     UPPER_LEG_R -> UPPER_LEG_L
     LOWER_LEG_L -> LOWER_LEG_R
     LOWER_LEG_R -> LOWER_LEG_L
     FOOT_L -> FOOT_R
     FOOT_R -> FOOT_L
+    FULL_LEG_L -> FULL_LEG_R
+    FULL_LEG_R -> FULL_LEG_L
     else -> null
   }
 
@@ -242,6 +253,10 @@ enum class SpriteSlot(val label: String, val boneId: BoneId?, val groupLabel: St
     EYES, MOUTH -> 0.50f to 0.50f
     NECK -> 0.50f to 0.88f
     TORSO -> 0.50f to 0.88f
+    JOINED_ARMS -> 0.50f to 0.14f
+    DHOTI_LEGS -> 0.50f to 0.08f
+    DHOTI_LEGS_SEATED -> 0.50f to 0.18f
+    FULL_ARM_L, FULL_ARM_R, FULL_LEG_L, FULL_LEG_R -> 0.50f to 0.06f
     FOOT_L, FOOT_R -> 0.35f to 0.45f
     HAND_L, HAND_R -> 0.50f to 0.20f
     else -> 0.50f to 0.14f

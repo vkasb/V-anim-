@@ -2196,4 +2196,187 @@ class StudioEngineUnitTest {
       resolved.evaluatedRig!!.bones[BoneId.HEAD]!!.startY < noOffsetRig.bones[BoneId.HEAD]!!.startY - 10f,
     )
   }
+
+  @Test
+  fun testJoinedDhotiDualLegMeshAndPersistence() {
+    val standPose = ChromaToonsRigEngine.evaluateProceduralPose(CharacterAction.IDLE, 0L, isFrontView = true)
+    val stepLeftPose = standPose.copy(upperLegLDeg = -35f, lowerLegLDeg = 20f, upperLegRDeg = 0f, lowerLegRDeg = 0f)
+
+    val standRig = ChromaToonsRigEngine.computeWorldSkeleton(
+      pose = standPose,
+      anchorX = 500f, anchorY = 700f, charHeightPx = 400f,
+      rootRotationDeg = 0f, flipX = false, flipY = false,
+      expression = FacialExpression.IDLE, mouthShape = MouthShape.CLOSED, isBlinking = false,
+      isFrontView = true,
+    )
+    val stepRig = ChromaToonsRigEngine.computeWorldSkeleton(
+      pose = stepLeftPose,
+      anchorX = 500f, anchorY = 700f, charHeightPx = 400f,
+      rootRotationDeg = 0f, flipX = false, flipY = false,
+      expression = FacialExpression.IDLE, mouthShape = MouthShape.CLOSED, isBlinking = false,
+      isFrontView = true,
+    )
+
+    val dhotiPart = CustomPartAttachment(
+      slot = SpriteSlot.DHOTI_LEGS,
+      imagePath = "/fake/dhoti.png",
+      visible = true,
+      scale = 1.0f,
+    )
+    val vStand = com.example.studio.rig.SkinnedMeshRenderer.computeDhotiMeshVertices(standRig, dhotiPart, 0.85f, 400f)!!
+    val vStep = com.example.studio.rig.SkinnedMeshRenderer.computeDhotiMeshVertices(stepRig, dhotiPart, 0.85f, 400f)!!
+    assertEquals(15 * 15 * 2, vStand.size)
+    assertTrue(vStep.all { it.isFinite() })
+
+    val stride = 15 * 2
+    // Top row (waist center, r=0, c=7) must stay tightly pinned to pelvis
+    val waistIdx = 7 * 2
+    assertEquals(vStand[waistIdx], vStep[waistIdx], 2.0f)
+    assertEquals(vStand[waistIdx + 1], vStep[waistIdx + 1], 2.0f)
+
+    // Bottom row (r=14): left edge moves much more than right edge when only Left Leg steps
+    val botLeftIdx = 14 * stride + 1 * 2
+    val botMidIdx = 14 * stride + 7 * 2
+    val botRightIdx = 14 * stride + 13 * 2
+    val moveL = kotlin.math.hypot(vStep[botLeftIdx] - vStand[botLeftIdx], vStep[botLeftIdx + 1] - vStand[botLeftIdx + 1])
+    val moveMid = kotlin.math.hypot(vStep[botMidIdx] - vStand[botMidIdx], vStep[botMidIdx + 1] - vStand[botMidIdx + 1])
+    val moveR = kotlin.math.hypot(vStep[botRightIdx] - vStand[botRightIdx], vStep[botRightIdx + 1] - vStand[botRightIdx + 1])
+    assertTrue("Left leg side of dhoti should move significantly ($moveL)", moveL > 30f)
+    assertTrue("Right leg side should stay mostly anchored ($moveR vs $moveL)", moveR < moveL * 0.25f)
+    assertTrue("Middle dhoti cloth should smoothly blend between both legs ($moveMid)", moveMid > moveR && moveMid < moveL)
+
+    // Persist DHOTI_LEGS cleanly in project JSON
+    val proj = StudioProject(
+      elements = listOf(
+        StageElement(
+          id = "dhoti_char",
+          name = "Dhoti Man",
+          type = StageElementType.CHARACTER,
+          rigStyle = CharacterRigStyle(customParts = listOf(dhotiPart)),
+        ),
+      ),
+    )
+    val restored = LocalProjectRepository.deserializeProjectFromString(LocalProjectRepository.serializeProjectToString(proj))
+    assertEquals(SpriteSlot.DHOTI_LEGS, restored.elements.first().rigStyle.customParts.first().slot)
+  }
+
+  @Test
+  fun testFullLimbJoinedArmsAndSeatedPalthiSupport() {
+    val idlePose = ChromaToonsRigEngine.evaluateProceduralPose(CharacterAction.IDLE, 0L, isFrontView = true)
+    val bentArmPose = idlePose.copy(upperArmLDeg = 15f, lowerArmLDeg = -75f, handLDeg = -10f)
+    val wavePose = idlePose.copy(
+      upperArmLDeg = 70f, lowerArmLDeg = -40f, handLDeg = 0f,
+      upperArmRDeg = 0f, lowerArmRDeg = 0f, handRDeg = 0f,
+    )
+
+    val idleRig = ChromaToonsRigEngine.computeWorldSkeleton(
+      pose = idlePose,
+      anchorX = 500f, anchorY = 700f, charHeightPx = 400f,
+      rootRotationDeg = 0f, flipX = false, flipY = false,
+      expression = FacialExpression.IDLE, mouthShape = MouthShape.CLOSED, isBlinking = false,
+      isFrontView = true,
+    )
+    val bentArmRig = ChromaToonsRigEngine.computeWorldSkeleton(
+      pose = bentArmPose,
+      anchorX = 500f, anchorY = 700f, charHeightPx = 400f,
+      rootRotationDeg = 0f, flipX = false, flipY = false,
+      expression = FacialExpression.IDLE, mouthShape = MouthShape.CLOSED, isBlinking = false,
+      isFrontView = true,
+    )
+    val waveRig = ChromaToonsRigEngine.computeWorldSkeleton(
+      pose = wavePose,
+      anchorX = 500f, anchorY = 700f, charHeightPx = 400f,
+      rootRotationDeg = 0f, flipX = false, flipY = false,
+      expression = FacialExpression.IDLE, mouthShape = MouthShape.CLOSED, isBlinking = false,
+      isFrontView = true,
+    )
+
+    // 1. 3-Bone Full Arm Mesh (8x16 grid -> 9 * 17 * 2 = 306 floats)
+    val fullArmL = CustomPartAttachment(slot = SpriteSlot.FULL_ARM_L, imagePath = "/fake/full_arm_l.png", visible = true)
+    val vIdleArm = com.example.studio.rig.SkinnedMeshRenderer.computeThreeBoneLimbMeshVertices(
+      idleRig, fullArmL, 0.35f, 400f,
+      BoneId.UPPER_ARM_L, BoneId.LOWER_ARM_L, BoneId.HAND_L,
+    )!!
+    val vBentArm = com.example.studio.rig.SkinnedMeshRenderer.computeThreeBoneLimbMeshVertices(
+      bentArmRig, fullArmL, 0.35f, 400f,
+      BoneId.UPPER_ARM_L, BoneId.LOWER_ARM_L, BoneId.HAND_L,
+    )!!
+    assertEquals(9 * 17 * 2, vIdleArm.size)
+    assertTrue(vBentArm.all { it.isFinite() })
+    val limbStride = 9 * 2
+    val wristIdleIdx = 16 * limbStride + 4 * 2
+    val moveHand = kotlin.math.hypot(vBentArm[wristIdleIdx] - vIdleArm[wristIdleIdx], vBentArm[wristIdleIdx + 1] - vIdleArm[wristIdleIdx + 1])
+    assertTrue("Full arm tip must swing smoothly when elbow bends ($moveHand)", moveHand > 25f)
+
+    // 2. Joined Both-Arms / Shawl Mesh (14x14 grid -> 15 * 15 * 2 = 450 floats)
+    val joinedArms = CustomPartAttachment(slot = SpriteSlot.JOINED_ARMS, imagePath = "/fake/shawl_arms.png", visible = true)
+    val vIdleArms = com.example.studio.rig.SkinnedMeshRenderer.computeJoinedArmsMeshVertices(idleRig, joinedArms, 1.35f, 400f)!!
+    val vWaveArms = com.example.studio.rig.SkinnedMeshRenderer.computeJoinedArmsMeshVertices(waveRig, joinedArms, 1.35f, 400f)!!
+    assertEquals(15 * 15 * 2, vIdleArms.size)
+    assertTrue(vWaveArms.all { it.isFinite() })
+    val armStride = 15 * 2
+    val centerTopIdx = 0 * armStride + 7 * 2
+    val botArmLIdx = 14 * armStride + 1 * 2
+    val botArmRIdx = 14 * armStride + 13 * 2
+    assertEquals(vIdleArms[centerTopIdx], vWaveArms[centerTopIdx], 1.5f)
+    assertEquals(vIdleArms[centerTopIdx + 1], vWaveArms[centerTopIdx + 1], 1.5f)
+    val moveArmL = kotlin.math.hypot(vWaveArms[botArmLIdx] - vIdleArms[botArmLIdx], vWaveArms[botArmLIdx + 1] - vIdleArms[botArmLIdx + 1])
+    val moveArmR = kotlin.math.hypot(vWaveArms[botArmRIdx] - vIdleArms[botArmRIdx], vWaveArms[botArmRIdx + 1] - vIdleArms[botArmRIdx + 1])
+    assertTrue("Left sleeve should move significantly when waving left arm ($moveArmL)", moveArmL > 30f)
+    assertTrue("Right sleeve should stay anchored relative to left ($moveArmR vs $moveArmL)", moveArmR < moveArmL * 0.25f)
+
+    // 3. Refined Palthi Pose + Seated Dhoti gentle sway + JSON round-trip
+    val palthiPose = ChromaToonsRigEngine.evaluateDualBodyPose(
+      fullAction = CharacterAction.IDLE,
+      fullElapsedMs = 0L,
+      upperAction = UpperBodyAction.EAT_FOOD,
+      upperElapsedMs = 200L,
+      lowerAction = LowerBodyAction.SIT_PALTHI,
+      lowerElapsedMs = 0L,
+      isFrontView = true,
+    )
+    assertTrue("Palthi pose must splay left thigh wide (${palthiPose.upperLegLDeg})", palthiPose.upperLegLDeg < -75f)
+    assertTrue("Palthi pose must splay right thigh wide (${palthiPose.upperLegRDeg})", palthiPose.upperLegRDeg > 75f)
+    assertTrue("Palthi pose must lower pelvis (${palthiPose.hipOffsetY})", palthiPose.hipOffsetY > 0.25f)
+
+    val palthiRig = ChromaToonsRigEngine.computeWorldSkeleton(
+      pose = palthiPose,
+      anchorX = 500f, anchorY = 700f, charHeightPx = 400f,
+      rootRotationDeg = 0f, flipX = false, flipY = false,
+      expression = FacialExpression.HAPPY, mouthShape = MouthShape.SMALL_OPEN, isBlinking = false,
+      isFrontView = true,
+      isSeatedPalthi = true,
+    )
+    assertTrue(palthiRig.isSeatedPalthi)
+    val seatedDhoti = CustomPartAttachment(slot = SpriteSlot.DHOTI_LEGS_SEATED, imagePath = "/fake/palthi.png", visible = true)
+    val vSeated = com.example.studio.rig.SkinnedMeshRenderer.computeDhotiMeshVertices(
+      palthiRig, seatedDhoti, 1.35f, 400f, gentleSeatedSway = true,
+    )!!
+    assertEquals(15 * 15 * 2, vSeated.size)
+    assertTrue(vSeated.all { it.isFinite() })
+
+    val proj = StudioProject(
+      elements = listOf(
+        StageElement(
+          id = "palthi_char",
+          name = "Village Man",
+          type = StageElementType.CHARACTER,
+          rigStyle = CharacterRigStyle(
+            customParts = listOf(
+              fullArmL,
+              CustomPartAttachment(slot = SpriteSlot.FULL_LEG_R, imagePath = "/fake/full_leg_r.png"),
+              joinedArms,
+              seatedDhoti,
+            ),
+          ),
+        ),
+      ),
+    )
+    val restoredProj = LocalProjectRepository.deserializeProjectFromString(LocalProjectRepository.serializeProjectToString(proj))
+    val restoredSlots = restoredProj.elements.first().rigStyle.customParts.map { it.slot }.toSet()
+    assertTrue(SpriteSlot.FULL_ARM_L in restoredSlots)
+    assertTrue(SpriteSlot.FULL_LEG_R in restoredSlots)
+    assertTrue(SpriteSlot.JOINED_ARMS in restoredSlots)
+    assertTrue(SpriteSlot.DHOTI_LEGS_SEATED in restoredSlots)
+  }
 }

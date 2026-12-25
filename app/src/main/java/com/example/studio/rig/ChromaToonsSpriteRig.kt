@@ -99,6 +99,7 @@ data class EvaluatedRigWorld(
   val squashY: Float = 1f,
   val secondaryPhaseRad: Float = 0f,
   val isFrontView: Boolean = false,
+  val isSeatedPalthi: Boolean = false,
 ) {
   fun attachAnchor(attachBone: AttachBone): BoneWorldTransform? = when (attachBone) {
     AttachBone.HAND_L -> bones[BoneId.HAND_L]
@@ -869,9 +870,9 @@ object ChromaToonsRigEngine {
           upperLegRDeg = 22f, lowerLegRDeg = -16f, footRDeg = 4f,
         )
         LowerBodyAction.SIT_PALTHI -> SkeletonPose(
-          hipOffsetY = 0.25f + s * 0.004f, torsoAngleDeg = 0f,
-          upperLegLDeg = -72f, lowerLegLDeg = 108f, footLDeg = -12f,
-          upperLegRDeg = 72f, lowerLegRDeg = -108f, footRDeg = 12f,
+          hipOffsetY = 0.265f + s * 0.003f, torsoAngleDeg = 0f,
+          upperLegLDeg = -82f, lowerLegLDeg = 122f, footLDeg = -18f,
+          upperLegRDeg = 82f, lowerLegRDeg = -122f, footRDeg = 18f,
         )
         LowerBodyAction.SQUAT_CROUCH -> SkeletonPose(
           hipOffsetY = 0.16f + s * 0.01f, torsoAngleDeg = 4f,
@@ -954,9 +955,9 @@ object ChromaToonsRigEngine {
         upperLegRDeg = 76f, lowerLegRDeg = -80f, footRDeg = 8f,
       )
       LowerBodyAction.SIT_PALTHI -> SkeletonPose(
-        hipOffsetY = 0.25f + s * 0.004f, torsoAngleDeg = 2f,
-        upperLegLDeg = 78f, lowerLegLDeg = -112f, footLDeg = 15f,
-        upperLegRDeg = -66f, lowerLegRDeg = 108f, footRDeg = -15f,
+        hipOffsetY = 0.265f + s * 0.003f, torsoAngleDeg = 1.5f,
+        upperLegLDeg = 84f, lowerLegLDeg = -124f, footLDeg = 18f,
+        upperLegRDeg = -78f, lowerLegRDeg = 120f, footRDeg = -18f,
       )
       LowerBodyAction.SQUAT_CROUCH -> SkeletonPose(
         hipOffsetY = 0.16f + s * 0.01f, torsoAngleDeg = 18f,
@@ -1294,6 +1295,7 @@ object ChromaToonsRigEngine {
     isFrontView: Boolean = false,
     widthFactor: Float = 1.0f,
     enableSecondarySway: Boolean = true,
+    isSeatedPalthi: Boolean = false,
   ): EvaluatedRigWorld {
     val sx = if (flipX) -1f else 1f
     val sy = if (flipY) -1f else 1f
@@ -1668,6 +1670,7 @@ object ChromaToonsRigEngine {
       squashY = squashY,
       secondaryPhaseRad = secondaryPhaseRad,
       isFrontView = isFrontView,
+      isSeatedPalthi = isSeatedPalthi,
     )
   }
 

@@ -152,21 +152,42 @@ object VectorCharacterRenderer {
     SpriteSlot.UPPER_LEG_L -> 0
     SpriteSlot.LOWER_LEG_L -> 1
     SpriteSlot.FOOT_L -> 2
+    SpriteSlot.FULL_LEG_L -> 1
     SpriteSlot.UPPER_LEG_R -> 10
     SpriteSlot.LOWER_LEG_R -> 11
     SpriteSlot.FOOT_R -> 12
+    SpriteSlot.FULL_LEG_R -> 11
+    SpriteSlot.DHOTI_LEGS -> 14
+    SpriteSlot.DHOTI_LEGS_SEATED -> 14
     SpriteSlot.UPPER_ARM_L -> if (isFrontView) 42 else -10
     SpriteSlot.LOWER_ARM_L -> if (isFrontView) 43 else -9
     SpriteSlot.HAND_L -> if (isFrontView) 44 else -8
+    SpriteSlot.FULL_ARM_L -> if (isFrontView) 43 else -9
     SpriteSlot.NECK -> 26
     SpriteSlot.TORSO -> 30
     SpriteSlot.HEAD -> 50
     SpriteSlot.EYES -> 52
     SpriteSlot.MOUTH -> 53
     SpriteSlot.HAIR -> 54
+    SpriteSlot.JOINED_ARMS -> 58
     SpriteSlot.UPPER_ARM_R -> 60
     SpriteSlot.LOWER_ARM_R -> 61
     SpriteSlot.HAND_R -> 62
+    SpriteSlot.FULL_ARM_R -> 61
+  }
+
+  private fun shouldRenderCustomPart(
+    part: CustomPartAttachment,
+    rig: EvaluatedRigWorld,
+    partMap: Map<SpriteSlot, CustomPartAttachment>,
+  ): Boolean {
+    if (!part.visible || !part.hasCustomPng()) return false
+    if (part.slot == SpriteSlot.DHOTI_LEGS_SEATED) return rig.isSeatedPalthi
+    if (part.slot == SpriteSlot.DHOTI_LEGS) {
+      val hasActiveSeatedDhoti = partMap[SpriteSlot.DHOTI_LEGS_SEATED]?.let { it.visible && it.hasCustomPng() } == true
+      if (rig.isSeatedPalthi && hasActiveSeatedDhoti) return false
+    }
+    return true
   }
 
   private fun drawCustomPartsSorted(
@@ -176,8 +197,9 @@ object VectorCharacterRenderer {
     charHeightPx: Float,
     alphaInt: Int,
   ) {
+    val partMap = parts.associateBy { it.slot }
     parts
-      .filter { it.visible && it.hasCustomPng() }
+      .filter { shouldRenderCustomPart(it, rig, partMap) }
       .sortedBy { defaultSlotBaseZ(it.slot, rig.isFrontView) + it.layerOffset * 15 }
       .forEach { part ->
         drawCustomPartAttachment(canvas, rig, part, charHeightPx, alphaInt)
@@ -196,6 +218,49 @@ object VectorCharacterRenderer {
     alphaInt: Int,
   ) {
     if (!part.visible || !part.hasCustomPng()) return
+    when (part.slot) {
+      SpriteSlot.DHOTI_LEGS -> {
+        SkinnedMeshRenderer.drawJoinedDhotiMesh(canvas, rig, part, charHeightPx, alphaInt, gentleSeatedSway = false)
+        return
+      }
+      SpriteSlot.DHOTI_LEGS_SEATED -> {
+        SkinnedMeshRenderer.drawJoinedDhotiMesh(canvas, rig, part, charHeightPx, alphaInt, gentleSeatedSway = true)
+        return
+      }
+      SpriteSlot.JOINED_ARMS -> {
+        SkinnedMeshRenderer.drawJoinedArmsMesh(canvas, rig, part, charHeightPx, alphaInt)
+        return
+      }
+      SpriteSlot.FULL_ARM_L -> {
+        SkinnedMeshRenderer.drawThreeBoneLimbMesh(
+          canvas, rig, part, charHeightPx, alphaInt,
+          BoneId.UPPER_ARM_L, BoneId.LOWER_ARM_L, BoneId.HAND_L,
+        )
+        return
+      }
+      SpriteSlot.FULL_ARM_R -> {
+        SkinnedMeshRenderer.drawThreeBoneLimbMesh(
+          canvas, rig, part, charHeightPx, alphaInt,
+          BoneId.UPPER_ARM_R, BoneId.LOWER_ARM_R, BoneId.HAND_R,
+        )
+        return
+      }
+      SpriteSlot.FULL_LEG_L -> {
+        SkinnedMeshRenderer.drawThreeBoneLimbMesh(
+          canvas, rig, part, charHeightPx, alphaInt,
+          BoneId.UPPER_LEG_L, BoneId.LOWER_LEG_L, BoneId.FOOT_L,
+        )
+        return
+      }
+      SpriteSlot.FULL_LEG_R -> {
+        SkinnedMeshRenderer.drawThreeBoneLimbMesh(
+          canvas, rig, part, charHeightPx, alphaInt,
+          BoneId.UPPER_LEG_R, BoneId.LOWER_LEG_R, BoneId.FOOT_R,
+        )
+        return
+      }
+      else -> Unit
+    }
     val bmp = CustomSpriteSheetCache.loadPartBitmap(part.imagePath) ?: return
     val slot = part.slot
     val boneId = slot.boneId ?: BoneId.HEAD
@@ -359,8 +424,27 @@ object VectorCharacterRenderer {
       color = Color.rgb(250, 204, 21)
     }
 
+    val activeMultiBones: Set<BoneId> = if (selectedCustomBoneId == null && selectedBoneOverride == null) {
+      when (selectedSlot) {
+        SpriteSlot.DHOTI_LEGS, SpriteSlot.DHOTI_LEGS_SEATED -> setOf(
+          BoneId.UPPER_LEG_L, BoneId.LOWER_LEG_L, BoneId.FOOT_L,
+          BoneId.UPPER_LEG_R, BoneId.LOWER_LEG_R, BoneId.FOOT_R,
+        )
+        SpriteSlot.JOINED_ARMS -> setOf(
+          BoneId.TORSO,
+          BoneId.UPPER_ARM_L, BoneId.LOWER_ARM_L, BoneId.HAND_L,
+          BoneId.UPPER_ARM_R, BoneId.LOWER_ARM_R, BoneId.HAND_R,
+        )
+        SpriteSlot.FULL_ARM_L -> setOf(BoneId.UPPER_ARM_L, BoneId.LOWER_ARM_L, BoneId.HAND_L)
+        SpriteSlot.FULL_ARM_R -> setOf(BoneId.UPPER_ARM_R, BoneId.LOWER_ARM_R, BoneId.HAND_R)
+        SpriteSlot.FULL_LEG_L -> setOf(BoneId.UPPER_LEG_L, BoneId.LOWER_LEG_L, BoneId.FOOT_L)
+        SpriteSlot.FULL_LEG_R -> setOf(BoneId.UPPER_LEG_R, BoneId.LOWER_LEG_R, BoneId.FOOT_R)
+        else -> emptySet()
+      }
+    } else emptySet()
+
     rig.bones.forEach { (id, b) ->
-      val isSel = id == activeBone
+      val isSel = id == activeBone || id in activeMultiBones
       canvas.drawLine(b.startX, b.startY, b.endX, b.endY, if (isSel) activeLine else boneLine)
       canvas.drawCircle(b.startX, b.startY, (charHeightPx * 0.014f).coerceIn(3.5f, 7.5f), jointDot)
     }
@@ -555,7 +639,39 @@ object VectorCharacterRenderer {
     boneZOffsets: Map<BoneId, Int> = emptyMap(),
     customPartMap: Map<SpriteSlot, CustomPartAttachment> = emptyMap(),
   ) {
+    fun hasActive(slot: SpriteSlot): Boolean =
+      customPartMap[slot]?.let { it.visible && it.hasCustomPng() } == true
+
+    val hasJoinedDhoti = hasActive(SpriteSlot.DHOTI_LEGS) || (rig.isSeatedPalthi && hasActive(SpriteSlot.DHOTI_LEGS_SEATED))
+    val hasJoinedArms = hasActive(SpriteSlot.JOINED_ARMS)
+    val hasFullLegL = hasActive(SpriteSlot.FULL_LEG_L)
+    val hasFullLegR = hasActive(SpriteSlot.FULL_LEG_R)
+    val hasFullArmL = hasActive(SpriteSlot.FULL_ARM_L)
+    val hasFullArmR = hasActive(SpriteSlot.FULL_ARM_R)
+
     fun isSuppressed(slot: SpriteSlot): Boolean {
+      if (hasJoinedDhoti && (
+          slot == SpriteSlot.UPPER_LEG_L ||
+          slot == SpriteSlot.LOWER_LEG_L ||
+          slot == SpriteSlot.FOOT_L ||
+          slot == SpriteSlot.UPPER_LEG_R ||
+          slot == SpriteSlot.LOWER_LEG_R ||
+          slot == SpriteSlot.FOOT_R
+        )
+      ) return true
+      if (hasFullLegL && (slot == SpriteSlot.UPPER_LEG_L || slot == SpriteSlot.LOWER_LEG_L || slot == SpriteSlot.FOOT_L)) return true
+      if (hasFullLegR && (slot == SpriteSlot.UPPER_LEG_R || slot == SpriteSlot.LOWER_LEG_R || slot == SpriteSlot.FOOT_R)) return true
+      if (hasJoinedArms && (
+          slot == SpriteSlot.UPPER_ARM_L ||
+          slot == SpriteSlot.LOWER_ARM_L ||
+          slot == SpriteSlot.HAND_L ||
+          slot == SpriteSlot.UPPER_ARM_R ||
+          slot == SpriteSlot.LOWER_ARM_R ||
+          slot == SpriteSlot.HAND_R
+        )
+      ) return true
+      if (hasFullArmL && (slot == SpriteSlot.UPPER_ARM_L || slot == SpriteSlot.LOWER_ARM_L || slot == SpriteSlot.HAND_L)) return true
+      if (hasFullArmR && (slot == SpriteSlot.UPPER_ARM_R || slot == SpriteSlot.LOWER_ARM_R || slot == SpriteSlot.HAND_R)) return true
       val ov = customPartMap[slot] ?: return false
       return !ov.visible || ov.hasCustomPng()
     }
@@ -976,7 +1092,7 @@ object VectorCharacterRenderer {
     // Queue all visible custom PNG part attachments into the exact same Z-sorted layer list
     if (customPartMap.isNotEmpty()) {
       customPartMap.values
-        .filter { it.visible && it.hasCustomPng() }
+        .filter { shouldRenderCustomPart(it, rig, customPartMap) }
         .forEach { part ->
           val z = defaultSlotBaseZ(part.slot, rig.isFrontView) + part.layerOffset * 15
           renderLayers += z to {
