@@ -9,13 +9,14 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -54,11 +53,9 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -98,15 +95,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.studio.data.CustomCharacterRepository
 import com.example.studio.model.BoneId
 import com.example.studio.model.CharacterAction
+import com.example.studio.model.CharacterViewData
 import com.example.studio.model.CustomBoneAttachment
 import com.example.studio.model.CustomCharacterTemplate
 import com.example.studio.model.CustomCreatorKind
@@ -117,6 +117,8 @@ import com.example.studio.model.MouthShape
 import com.example.studio.model.SpriteSlot
 import com.example.studio.model.UpperBodyAction
 import com.example.studio.rig.ChromaToonsRigEngine
+import com.example.studio.rig.CustomRigEngine
+import com.example.studio.rig.EvaluatedRigWorld
 import com.example.studio.rig.VectorCharacterRenderer
 import com.example.studio.timeline.TimelineAndCameraMath
 import com.example.ui.theme.AmberKeyframe
@@ -134,7 +136,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private enum class CreatorPreviewPose(val label: String, val action: CharacterAction) {
   IDLE("Idle", CharacterAction.IDLE),
@@ -155,7 +163,7 @@ private enum class CreatorControlTab(val label: String, val icon: ImageVector) {
 private enum class CreatorBoneSubTool(val label: String) {
   MOVE("Move"),
   ROTATE("Rotate"),
-  PART("Part"),
+  PART("Scale/Part"),
 }
 
 private fun matchingSlotForBone(bone: BoneId): SpriteSlot? = when (bone) {
@@ -184,7 +192,7 @@ private fun baseChoicesFor(kind: CustomCreatorKind): List<BaseRigChoice> = when 
     BaseRigChoice("Cow", "dom_cow"),
     BaseRigChoice("Dog", "dom_dog"),
     BaseRigChoice("Horse", "dom_horse"),
-    BaseRigChoice("Blank Rig", null),
+    BaseRigChoice("Blank", null),
   )
   CustomCreatorKind.BIRD -> listOf(
     BaseRigChoice("Peacock", "bird_peacock"),
@@ -192,7 +200,7 @@ private fun baseChoicesFor(kind: CustomCreatorKind): List<BaseRigChoice> = when 
     BaseRigChoice("Eagle", "bird_eagle"),
     BaseRigChoice("Crow", "bird_crow"),
     BaseRigChoice("Duck", "bird_duck"),
-    BaseRigChoice("Blank Rig", null),
+    BaseRigChoice("Blank", null),
   )
   else -> listOf(
     BaseRigChoice("Standard", "aadmi"),
@@ -200,48 +208,200 @@ private fun baseChoicesFor(kind: CustomCreatorKind): List<BaseRigChoice> = when 
     BaseRigChoice("Kid", "ladka"),
     BaseRigChoice("Tribe", "tribe_spiky"),
     BaseRigChoice("Chibi", "park_aarav"),
-    BaseRigChoice("Blank Rig", null),
+    BaseRigChoice("Blank", null),
   )
 }
 
+private fun pointToSegmentDistPx(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: Float): Float {
+  val dx = bx - ax
+  val dy = by - ay
+  val lenSq = dx * dx + dy * dy
+  if (lenSq < 0.0001f) return hypot(px - ax, py - ay)
+  val t = (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0f, 1f)
+  return hypot(px - (ax + t * dx), py - (ay + t * dy))
+}
+
+private fun hitTestCreatorBone(
+  touchX: Float,
+  touchY: Float,
+  rig: EvaluatedRigWorld?,
+  customBones: List<CustomBoneAttachment>,
+  charHeightPx: Float,
+): Pair<BoneId?, String?> {
+  if (rig == null) return null to null
+  val hitRadius = (charHeightPx * 0.068f).coerceIn(28f, 52f)
+  var bestDist = hitRadius
+  var hitStd: BoneId? = null
+  var hitCustom: String? = null
+
+  // 1. Prefer custom bones first so user-added bones are easy to tap
+  customBones.forEach { cb ->
+    val parent = rig.bones[cb.parentBone] ?: return@forEach
+    val parentAngle = atan2(parent.endY - parent.startY, parent.endX - parent.startX)
+    val upward = cb.parentBone == BoneId.TORSO || cb.parentBone == BoneId.NECK || cb.parentBone == BoneId.HEAD
+    val frameDeg = if (upward) parentAngle * (180f / PI.toFloat()) + 90f else parentAngle * (180f / PI.toFloat()) - 90f
+    val rad = frameDeg * (PI.toFloat() / 180f)
+    val c = cos(rad); val s = sin(rad)
+    val sx = cb.offsetXNorm * charHeightPx * 0.45f * (if (rig.flipX) -1f else 1f)
+    val sy = cb.offsetYNorm * charHeightPx * 0.45f
+    val rootX = parent.startX + sx * c - sy * s
+    val rootY = parent.startY + sx * s + sy * c
+    val boneRad = (frameDeg + cb.angleDeg * (if (rig.flipX) -1f else 1f)) * (PI.toFloat() / 180f)
+    val lenPx = (cb.lengthNorm * charHeightPx).coerceAtLeast(12f)
+    val tipX = rootX + sin(boneRad) * lenPx
+    val tipY = rootY - cos(boneRad) * lenPx
+    val d = minOf(
+      hypot(touchX - rootX, touchY - rootY),
+      pointToSegmentDistPx(touchX, touchY, rootX, rootY, tipX, tipY),
+    )
+    if (d < bestDist) {
+      bestDist = d
+      hitCustom = cb.id
+      hitStd = null
+    }
+  }
+
+  // 2. Standard bones (joints + shafts)
+  rig.bones.forEach { (id, b) ->
+    val dJoint = hypot(touchX - b.startX, touchY - b.startY)
+    val dLine = pointToSegmentDistPx(touchX, touchY, b.startX, b.startY, b.endX, b.endY)
+    val d = minOf(dJoint * 0.9f, dLine)
+    if (d < bestDist) {
+      bestDist = d
+      hitStd = id
+      hitCustom = null
+    }
+  }
+  return hitStd to hitCustom
+}
+
 /**
- * No-Scroll dedicated Custom Character Creator workspace.
- * - Top bar `≡` button morphs into `✕` to open/close the Base Template & Body Parts drawer.
- * - Top bar `⋮` menu houses Mirror, Hide/Show, Remove PNG, Reset, Front/3-4 View, and Bones toggle.
- * - Fixed central live rig canvas stays visible while compact bottom tabs (Move / Size / Pivot / Layer)
- *   show only 2-3 precision controls at a time with zero vertical scrolling.
+ * Custom Character Creator with:
+ * - Slim top/right canvas X/Y sliders (no redundant bottom X/Y sliders).
+ * - Single-line 1-point step arrows (`← ↑ ↓ →` + Reset) for fine positioning.
+ * - Scrollable compact 2-row bottom toolbar (Parts/Base row + Function Tabs row) replacing the old ≡ drawer.
+ * - Direct canvas tap hit-testing to select bones, plus drag/pinch/rotate to move, scale, and rotate bones.
+ * - Dual-View (Side / 3/4 + Front) authoring and unique-name saving into one character template.
  */
 @Composable
 fun CustomCharacterCreatorScreen(
   initialTemplate: CustomCharacterTemplate?,
   initialKind: CustomCreatorKind = CustomCreatorKind.HUMAN,
+  existingCharacters: List<CustomCharacterTemplate> = emptyList(),
   onSaveAndImport: (CustomCharacterTemplate, Boolean) -> Unit,
   onDismiss: () -> Unit,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
 
-  var draft by remember(initialTemplate?.id, initialKind) {
+  var activeIsFront by remember(initialTemplate?.id) {
     mutableStateOf(
-      initialTemplate ?: CustomCharacterTemplate(
-        name = "My ${initialKind.label}",
-        roleTag = initialKind.label,
-        categoryKind = initialKind,
-        baseTemplateId = initialKind.defaultPresetId,
+      if (initialTemplate != null) {
+        when {
+          initialTemplate.supportsView(false) -> false
+          initialTemplate.supportsView(true) -> true
+          else -> initialTemplate.defaultFrontView
+        }
+      } else false,
+    )
+  }
+
+  var sideEnabled by remember(initialTemplate?.id) {
+    mutableStateOf(initialTemplate?.supportsView(false) ?: true)
+  }
+  var frontEnabled by remember(initialTemplate?.id) {
+    mutableStateOf(initialTemplate?.supportsView(true) ?: false)
+  }
+
+  var sideViewDraft by remember(initialTemplate?.id, initialKind) {
+    mutableStateOf(
+      initialTemplate?.let {
+        if (it.supportsView(false)) it.viewDataFor(false)
+        else CharacterViewData(baseTemplateId = it.baseTemplateId ?: initialKind.defaultPresetId)
+      } ?: CharacterViewData(baseTemplateId = initialKind.defaultPresetId),
+    )
+  }
+  var frontViewDraft by remember(initialTemplate?.id, initialKind) {
+    mutableStateOf(
+      initialTemplate?.let {
+        if (it.supportsView(true)) it.viewDataFor(true)
+        else CharacterViewData(baseTemplateId = it.baseTemplateId ?: initialKind.defaultPresetId)
+      } ?: CharacterViewData(baseTemplateId = initialKind.defaultPresetId),
+    )
+  }
+
+  val baseId = remember(initialTemplate?.id) { initialTemplate?.id }
+  var charName by remember(initialTemplate?.id, initialKind) {
+    mutableStateOf(initialTemplate?.name ?: "My ${initialKind.label}")
+  }
+  var charRole by remember(initialTemplate?.id, initialKind) {
+    mutableStateOf(initialTemplate?.roleTag ?: initialKind.label)
+  }
+  val categoryKind = initialTemplate?.categoryKind ?: initialKind
+
+  var draft by remember(initialTemplate?.id, initialKind) {
+    val activeVd = if (activeIsFront) frontViewDraft else sideViewDraft
+    mutableStateOf(
+      (initialTemplate ?: CustomCharacterTemplate(
+        name = charName,
+        roleTag = charRole,
+        categoryKind = categoryKind,
+        baseTemplateId = activeVd.baseTemplateId,
+      )).copy(
+        baseTemplateId = activeVd.baseTemplateId,
+        parts = activeVd.parts,
+        boneXOffsets = activeVd.boneXOffsets,
+        boneYOffsets = activeVd.boneYOffsets,
+        boneScales = activeVd.boneScales,
+        boneRotations = activeVd.boneRotations,
+        customBones = activeVd.customBones,
+        customRig = activeVd.customRig,
+        defaultFrontView = activeIsFront,
       ),
     )
   }
+
+  fun currentViewData(): CharacterViewData = CharacterViewData(
+    baseTemplateId = draft.baseTemplateId,
+    parts = draft.parts,
+    boneXOffsets = draft.boneXOffsets,
+    boneYOffsets = draft.boneYOffsets,
+    boneScales = draft.boneScales,
+    boneRotations = draft.boneRotations,
+    customBones = draft.customBones,
+    customRig = draft.customRig,
+  )
+
+  fun switchCreatorView(toFront: Boolean) {
+    if (toFront == activeIsFront) return
+    // Store current view state before switching
+    val curVd = currentViewData()
+    if (activeIsFront) frontViewDraft = curVd else sideViewDraft = curVd
+    if (toFront) frontEnabled = true else sideEnabled = true
+    activeIsFront = toFront
+    val targetVd = if (toFront) frontViewDraft else sideViewDraft
+    draft = draft.copy(
+      baseTemplateId = targetVd.baseTemplateId,
+      parts = targetVd.parts,
+      boneXOffsets = targetVd.boneXOffsets,
+      boneYOffsets = targetVd.boneYOffsets,
+      boneScales = targetVd.boneScales,
+      boneRotations = targetVd.boneRotations,
+      customBones = targetVd.customBones,
+      customRig = targetVd.customRig,
+      defaultFrontView = toFront,
+    )
+  }
+
   val undoStack = remember { mutableStateListOf<CustomCharacterTemplate>() }
   val redoStack = remember { mutableStateListOf<CustomCharacterTemplate>() }
   var isDirty by remember { mutableStateOf(false) }
 
-  var isPartsDrawerOpen by remember { mutableStateOf(false) }
   var showOverflowMenu by remember { mutableStateOf(false) }
   var activeSlot by remember { mutableStateOf(SpriteSlot.HEAD) }
   var activeTab by remember { mutableStateOf(CreatorControlTab.MOVE) }
   var isBottomExpanded by remember { mutableStateOf(true) }
   var boneSubTool by remember { mutableStateOf(CreatorBoneSubTool.MOVE) }
-  var boneAxisIsY by remember { mutableStateOf(false) }
   var showBoneMenu by remember { mutableStateOf(false) }
   var customBoneSizeIsScale by remember { mutableStateOf(false) }
   var selectedBoneId by remember { mutableStateOf(BoneId.HEAD) }
@@ -254,9 +414,13 @@ fun CustomCharacterCreatorScreen(
   var animTimeMs by remember { mutableLongStateOf(0L) }
   var showSaveDialog by remember { mutableStateOf(false) }
   var showDiscardDialog by remember { mutableStateOf(false) }
-  var saveName by remember(draft.id) { mutableStateOf(draft.name) }
-  var saveRole by remember(draft.id) { mutableStateOf(draft.roleTag) }
+  var saveName by remember(draft.id) { mutableStateOf(charName) }
+  var saveRole by remember(draft.id) { mutableStateOf(charRole) }
   var statusToast by remember { mutableStateOf<String?>(null) }
+  var showBasePickerInBar by remember { mutableStateOf(false) }
+
+  var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
+  var lastRigWorld by remember { mutableStateOf<EvaluatedRigWorld?>(null) }
 
   LaunchedEffect(previewPose) {
     val start = System.currentTimeMillis()
@@ -279,7 +443,7 @@ fun CustomCharacterCreatorScreen(
 
   LaunchedEffect(statusToast) {
     if (statusToast != null) {
-      delay(2200L)
+      delay(2000L)
       statusToast = null
     }
   }
@@ -292,6 +456,7 @@ fun CustomCharacterCreatorScreen(
       redoStack.clear()
     }
     draft = newDraft
+    if (activeIsFront) frontViewDraft = currentViewData() else sideViewDraft = currentViewData()
     isDirty = true
   }
 
@@ -315,25 +480,50 @@ fun CustomCharacterCreatorScreen(
     val nextX = (curX + dx).coerceIn(-0.45f, 0.45f)
     val nextY = (curY + dy).coerceIn(-0.45f, 0.45f)
     val mapX = draft.boneXOffsets.toMutableMap().apply {
-      if (kotlin.math.abs(nextX) < 0.002f) remove(bone) else put(bone, nextX)
+      if (abs(nextX) < 0.002f) remove(bone) else put(bone, nextX)
     }
     val mapY = draft.boneYOffsets.toMutableMap().apply {
-      if (kotlin.math.abs(nextY) < 0.002f) remove(bone) else put(bone, nextY)
+      if (abs(nextY) < 0.002f) remove(bone) else put(bone, nextY)
     }
     pushHistory(draft.copy(boneXOffsets = mapX, boneYOffsets = mapY), recordUndo = recordUndo)
   }
 
-  fun resetStandardBoneOffset(bone: BoneId) {
+  fun updateStandardBoneScale(bone: BoneId, scale: Float, recordUndo: Boolean = true) {
+    val clamped = scale.coerceIn(0.35f, 2.5f)
+    val map = draft.boneScales.toMutableMap().apply {
+      if (abs(clamped - 1f) < 0.01f) remove(bone) else put(bone, clamped)
+    }
+    pushHistory(draft.copy(boneScales = map), recordUndo = recordUndo)
+  }
+
+  fun updateStandardBoneRotation(bone: BoneId, deg: Float, recordUndo: Boolean = true) {
+    val wrapped = CustomRigEngine.wrapDeg(deg)
+    val map = draft.boneRotations.toMutableMap().apply {
+      if (abs(wrapped) < 0.25f) remove(bone) else put(bone, wrapped)
+    }
+    pushHistory(draft.copy(boneRotations = map), recordUndo = recordUndo)
+  }
+
+  fun resetStandardBoneTransform(bone: BoneId) {
     pushHistory(
       draft.copy(
         boneXOffsets = draft.boneXOffsets - bone,
         boneYOffsets = draft.boneYOffsets - bone,
+        boneScales = draft.boneScales - bone,
+        boneRotations = draft.boneRotations - bone,
       ),
       recordUndo = true,
     )
   }
 
   val latestDraft by rememberUpdatedState(draft)
+  val latestActiveTab by rememberUpdatedState(activeTab)
+  val latestActiveSlot by rememberUpdatedState(activeSlot)
+  val latestSelectedBoneId by rememberUpdatedState(selectedBoneId)
+  val latestSelectedCustomBoneId by rememberUpdatedState(selectedCustomBoneId)
+  val latestShowBones by rememberUpdatedState(showBones)
+  val latestRigWorld by rememberUpdatedState(lastRigWorld)
+
   val activePart = partFor(activeSlot)
   val activeCustomBone = draft.customBones.firstOrNull { it.id == selectedCustomBoneId }
   val isBoneEditMode = activeTab == CreatorControlTab.BONES
@@ -382,14 +572,42 @@ fun CustomCharacterCreatorScreen(
   }
 
   fun handleBack() {
-    when {
-      isPartsDrawerOpen -> isPartsDrawerOpen = false
-      isDirty -> showDiscardDialog = true
-      else -> onDismiss()
-    }
+    if (isDirty) showDiscardDialog = true else onDismiss()
   }
 
   BackHandler { handleBack() }
+
+  fun buildFinalTemplate(nameInput: String, roleInput: String, includeSide: Boolean, includeFront: Boolean): CustomCharacterTemplate {
+    val curVd = currentViewData()
+    val finalSide = if (activeIsFront) sideViewDraft else curVd
+    val finalFront = if (activeIsFront) curVd else frontViewDraft
+    val keepSide = includeSide || !includeFront
+    val keepFront = includeFront
+    val primaryFront = when {
+      activeIsFront && keepFront -> true
+      !activeIsFront && keepSide -> false
+      keepSide -> false
+      else -> true
+    }
+    val primaryVd = if (primaryFront) finalFront else finalSide
+    return draft.copy(
+      id = baseId ?: draft.id,
+      name = nameInput.trim().ifBlank { "Custom ${categoryKind.label}" },
+      roleTag = roleInput.trim().ifBlank { categoryKind.label },
+      categoryKind = categoryKind,
+      baseTemplateId = primaryVd.baseTemplateId,
+      parts = primaryVd.parts,
+      boneXOffsets = primaryVd.boneXOffsets,
+      boneYOffsets = primaryVd.boneYOffsets,
+      boneScales = primaryVd.boneScales,
+      boneRotations = primaryVd.boneRotations,
+      customBones = primaryVd.customBones,
+      customRig = primaryVd.customRig,
+      frontViewData = if (keepFront) finalFront else null,
+      sideViewData = if (keepSide) finalSide else null,
+      defaultFrontView = primaryFront,
+    )
+  }
 
   Surface(
     color = StudioVoid,
@@ -398,7 +616,7 @@ fun CustomCharacterCreatorScreen(
       .windowInsetsPadding(WindowInsets.safeDrawing),
   ) {
     Column(modifier = Modifier.fillMaxSize()) {
-      // ─── Slim Top Bar with ≡ ⇄ ✕ Drawer Toggle & ⋮ Options Menu ────────────
+      // ─── Slim Top Bar (Close ✕ + Title/View Pills + Undo/Redo + Save + ⋮) ──
       Surface(color = StudioSurface, tonalElevation = 4.dp) {
         Row(
           modifier = Modifier
@@ -407,32 +625,51 @@ fun CustomCharacterCreatorScreen(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           IconButton(
-            onClick = { isPartsDrawerOpen = !isPartsDrawerOpen },
-            modifier = Modifier.testTag("creator_menu_toggle"),
+            onClick = { handleBack() },
+            modifier = Modifier.testTag("creator_close_button"),
           ) {
-            Icon(
-              if (isPartsDrawerOpen) Icons.Default.Close else Icons.Default.Menu,
-              contentDescription = if (isPartsDrawerOpen) "Close Parts Menu" else "Open Parts Menu",
-              tint = if (isPartsDrawerOpen) RoseAlert else CyanElectric,
-              modifier = Modifier.size(24.dp),
-            )
+            Icon(Icons.Default.Close, contentDescription = "Close Creator", tint = RoseAlert, modifier = Modifier.size(22.dp))
           }
 
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              "${draft.categoryKind.label} Creator",
-              fontSize = 14.sp,
+              charName.ifBlank { "${categoryKind.label} Creator" },
+              fontSize = 13.sp,
               fontWeight = FontWeight.Bold,
               color = TextPrimary,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
             Text(
-              "Part: ${activeSlot.label}",
+              if (isBoneEditMode) "Bone: ${activeCustomBone?.name ?: selectedBoneId.label}" else "Part: ${activeSlot.label}",
               fontSize = 10.sp,
-              color = AmberKeyframe,
+              color = if (isBoneEditMode) VioletRig else AmberKeyframe,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
+            )
+          }
+
+          // Compact Dual-View Switcher (Side / Front)
+          Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(
+              selected = !activeIsFront,
+              onClick = { switchCreatorView(false) },
+              label = { Text(if (sideEnabled) "Side ●" else "Side", fontSize = 10.sp, maxLines = 1) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = CyanElectric,
+                selectedLabelColor = StudioVoid,
+              ),
+              modifier = Modifier.testTag("creator_view_side"),
+            )
+            FilterChip(
+              selected = activeIsFront,
+              onClick = { switchCreatorView(true) },
+              label = { Text(if (frontEnabled) "Front ●" else "Front", fontSize = 10.sp, maxLines = 1) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = VioletRig,
+                selectedLabelColor = StudioVoid,
+              ),
+              modifier = Modifier.testTag("creator_view_front"),
             )
           }
 
@@ -441,6 +678,7 @@ fun CustomCharacterCreatorScreen(
               if (undoStack.isNotEmpty()) {
                 redoStack.add(draft)
                 draft = undoStack.removeAt(undoStack.lastIndex)
+                if (activeIsFront) frontViewDraft = currentViewData() else sideViewDraft = currentViewData()
               }
             },
             enabled = undoStack.isNotEmpty(),
@@ -450,7 +688,7 @@ fun CustomCharacterCreatorScreen(
               Icons.AutoMirrored.Filled.Undo,
               contentDescription = "Undo",
               tint = if (undoStack.isNotEmpty()) TextPrimary else TextSecondary.copy(alpha = 0.35f),
-              modifier = Modifier.size(20.dp),
+              modifier = Modifier.size(18.dp),
             )
           }
           IconButton(
@@ -458,6 +696,7 @@ fun CustomCharacterCreatorScreen(
               if (redoStack.isNotEmpty()) {
                 undoStack.add(draft)
                 draft = redoStack.removeAt(redoStack.lastIndex)
+                if (activeIsFront) frontViewDraft = currentViewData() else sideViewDraft = currentViewData()
               }
             },
             enabled = redoStack.isNotEmpty(),
@@ -467,22 +706,22 @@ fun CustomCharacterCreatorScreen(
               Icons.AutoMirrored.Filled.Redo,
               contentDescription = "Redo",
               tint = if (redoStack.isNotEmpty()) TextPrimary else TextSecondary.copy(alpha = 0.35f),
-              modifier = Modifier.size(20.dp),
+              modifier = Modifier.size(18.dp),
             )
           }
 
           Button(
             onClick = {
-              saveName = draft.name
-              saveRole = draft.roleTag
+              saveName = charName
+              saveRole = charRole
               showSaveDialog = true
             },
             colors = ButtonDefaults.buttonColors(containerColor = EmeraldAudio, contentColor = StudioVoid),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
             modifier = Modifier.testTag("creator_save_button"),
           ) {
-            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(15.dp))
-            Spacer(Modifier.width(3.dp))
+            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(2.dp))
             Text("Save", fontSize = 11.sp, fontWeight = FontWeight.Bold)
           }
 
@@ -491,20 +730,12 @@ fun CustomCharacterCreatorScreen(
               onClick = { showOverflowMenu = true },
               modifier = Modifier.testTag("creator_overflow_menu"),
             ) {
-              Icon(Icons.Default.MoreVert, contentDescription = "More Options", tint = TextPrimary)
+              Icon(Icons.Default.MoreVert, contentDescription = "More Options", tint = TextPrimary, modifier = Modifier.size(20.dp))
             }
             DropdownMenu(
               expanded = showOverflowMenu,
               onDismissRequest = { showOverflowMenu = false },
             ) {
-              DropdownMenuItem(
-                text = { Text(if (draft.defaultFrontView) "Switch to 3/4 View" else "Switch to Front View") },
-                leadingIcon = { Icon(Icons.Default.SwapHoriz, contentDescription = null) },
-                onClick = {
-                  showOverflowMenu = false
-                  pushHistory(draft.copy(defaultFrontView = !draft.defaultFrontView))
-                },
-              )
               DropdownMenuItem(
                 text = { Text(if (showBones) "Hide Bone Guides" else "Show Bone Guides") },
                 leadingIcon = { Icon(Icons.Default.GridOn, contentDescription = null) },
@@ -563,447 +794,404 @@ fun CustomCharacterCreatorScreen(
                   }
                 },
               )
-              HorizontalDivider()
-              DropdownMenuItem(
-                text = { Text("Close Creator", color = RoseAlert) },
-                leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = RoseAlert) },
-                onClick = {
-                  showOverflowMenu = false
-                  if (isDirty) showDiscardDialog = true else onDismiss()
-                },
-              )
             }
           }
         }
       }
 
-      // ─── Central Live Preview Stage + Overlay Parts Drawer ─────────────────
-      Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-        Column(modifier = Modifier.fillMaxSize()) {
-          // Checkerboard Interactive Canvas
-          Box(
-            modifier = Modifier
-              .weight(1f)
-              .fillMaxWidth()
-              .padding(6.dp)
-              .clip(RoundedCornerShape(14.dp))
-              .border(1.dp, StudioSurfaceHighest, RoundedCornerShape(14.dp))
-              .pointerInput(activeSlot, activeTab, selectedBoneId, selectedCustomBoneId) {
-                detectTransformGestures { _, pan, zoom, rotation ->
-                  if (pan == Offset.Zero && zoom == 1f && rotation == 0f) return@detectTransformGestures
-                  fun wrapDeg(deg: Float): Float {
-                    var a = deg
-                    while (a > 180f) a -= 360f
-                    while (a < -180f) a += 360f
-                    return a
+      // ─── Central Live Preview Stage (Direct Bone Tap + Transform Gestures) ──
+      Box(
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxWidth()
+          .padding(6.dp)
+          .clip(RoundedCornerShape(14.dp))
+          .border(1.dp, if (isBoneEditMode) VioletRig.copy(alpha = 0.7f) else StudioSurfaceHighest, RoundedCornerShape(14.dp))
+          .onSizeChanged { canvasSize = it }
+          .pointerInput(Unit) {
+            awaitEachGesture {
+              val down = awaitFirstDown(requireUnconsumed = false)
+              val downPos = down.position
+              var moved = false
+              var multi = false
+              var undoSaved = false
+
+              while (true) {
+                val ev = awaitPointerEvent()
+                val pressed = ev.changes.filter { it.pressed }
+                if (pressed.isEmpty()) {
+                  // Single tap -> hit-test bones directly on canvas!
+                  if (!moved && !multi && (latestActiveTab == CreatorControlTab.BONES || latestShowBones)) {
+                    val charH = canvasSize.height.coerceAtLeast(1) * 0.80f
+                    val (hitStd, hitCustom) = hitTestCreatorBone(
+                      touchX = downPos.x,
+                      touchY = downPos.y,
+                      rig = latestRigWorld,
+                      customBones = latestDraft.customBones,
+                      charHeightPx = charH,
+                    )
+                    if (hitCustom != null) {
+                      selectedCustomBoneId = hitCustom
+                      activeTab = CreatorControlTab.BONES
+                      val nm = latestDraft.customBones.firstOrNull { it.id == hitCustom }?.name ?: "Custom Bone"
+                      statusToast = "Selected bone: $nm"
+                    } else if (hitStd != null && latestActiveTab == CreatorControlTab.BONES) {
+                      selectedCustomBoneId = null
+                      selectedBoneId = hitStd
+                      statusToast = "Selected bone: ${hitStd.label}"
+                    }
                   }
-                  val canvasH = size.height.coerceAtLeast(1).toFloat()
-                  val curDraft = latestDraft
-                  if (activeTab == CreatorControlTab.BONES) {
-                    val cbId = selectedCustomBoneId
-                    if (cbId != null) {
-                      val boneNormDiv = canvasH * 0.36f
-                      val updatedBones = curDraft.customBones.map { cb ->
-                        if (cb.id != cbId) cb else {
-                          cb.copy(
-                            offsetXNorm = (cb.offsetXNorm + pan.x / boneNormDiv).coerceIn(-2.5f, 2.5f),
-                            offsetYNorm = (cb.offsetYNorm + pan.y / boneNormDiv).coerceIn(-2.5f, 2.5f),
-                            lengthNorm = (cb.lengthNorm * zoom).coerceIn(0.03f, 1.2f),
-                            scale = if (cb.hasCustomPng()) (cb.scale * zoom).coerceIn(0.15f, 12.0f) else cb.scale,
-                            angleDeg = wrapDeg(cb.angleDeg + rotation),
-                          )
-                        }
-                      }
-                      pushHistory(curDraft.copy(customBones = updatedBones), recordUndo = false)
-                    } else {
-                      val charH = canvasH * 0.80f
-                      val nextX = ((curDraft.boneXOffsets[selectedBoneId] ?: 0f) + pan.x / charH).coerceIn(-0.45f, 0.45f)
-                      val nextY = ((curDraft.boneYOffsets[selectedBoneId] ?: 0f) + pan.y / charH).coerceIn(-0.45f, 0.45f)
-                      val mapX = curDraft.boneXOffsets.toMutableMap().apply {
-                        if (kotlin.math.abs(nextX) < 0.002f) remove(selectedBoneId) else put(selectedBoneId, nextX)
-                      }
-                      val mapY = curDraft.boneYOffsets.toMutableMap().apply {
-                        if (kotlin.math.abs(nextY) < 0.002f) remove(selectedBoneId) else put(selectedBoneId, nextY)
-                      }
-                      var nextParts = curDraft.parts
-                      val matchingSlot = SpriteSlot.entries.firstOrNull { it.boneId == selectedBoneId }
-                      if (matchingSlot != null && (zoom != 1f || rotation != 0f)) {
-                        val curPart = curDraft.parts.firstOrNull { it.slot == matchingSlot } ?: CustomPartAttachment(slot = matchingSlot)
-                        val updPart = curPart.copy(
-                          scale = (curPart.scale * zoom).coerceIn(0.15f, 12.0f),
-                          rotationDeg = wrapDeg(curPart.rotationDeg + rotation),
+                  break
+                }
+
+                val pan = ev.calculatePan()
+                val zoom = ev.calculateZoom()
+                val rotation = ev.calculateRotation()
+                if (pressed.size >= 2) multi = true
+                if (hypot(pan.x, pan.y) > 1.5f || abs(zoom - 1f) > 0.004f || abs(rotation) > 0.25f) {
+                  moved = true
+                }
+                if (!moved) continue
+
+                val canvasH = canvasSize.height.coerceAtLeast(1).toFloat()
+                val curDraft = latestDraft
+                if (!undoSaved) {
+                  undoSaved = true
+                  if (undoStack.size >= 30) undoStack.removeAt(0)
+                  undoStack.add(curDraft)
+                  redoStack.clear()
+                }
+
+                if (latestActiveTab == CreatorControlTab.BONES) {
+                  val cbId = latestSelectedCustomBoneId
+                  if (cbId != null) {
+                    val boneNormDiv = canvasH * 0.36f
+                    val updatedBones = curDraft.customBones.map { cb ->
+                      if (cb.id != cbId) cb else {
+                        cb.copy(
+                          offsetXNorm = (cb.offsetXNorm + pan.x / boneNormDiv).coerceIn(-2.5f, 2.5f),
+                          offsetYNorm = (cb.offsetYNorm + pan.y / boneNormDiv).coerceIn(-2.5f, 2.5f),
+                          lengthNorm = (cb.lengthNorm * zoom).coerceIn(0.03f, 1.2f),
+                          scale = if (cb.hasCustomPng()) (cb.scale * zoom).coerceIn(0.15f, 12.0f) else cb.scale,
+                          angleDeg = CustomRigEngine.wrapDeg(cb.angleDeg + rotation),
                         )
-                        nextParts = curDraft.parts.filterNot { it.slot == matchingSlot } + updPart
                       }
-                      pushHistory(
-                        curDraft.copy(boneXOffsets = mapX, boneYOffsets = mapY, parts = nextParts),
-                        recordUndo = false,
-                      )
                     }
+                    pushHistory(curDraft.copy(customBones = updatedBones), recordUndo = false)
                   } else {
-                    val normDiv = canvasH * 0.38f
-                    val curPart = curDraft.parts.firstOrNull { it.slot == activeSlot } ?: CustomPartAttachment(slot = activeSlot)
-                    val upd = curPart.copy(
-                      offsetXNorm = (curPart.offsetXNorm + pan.x / normDiv).coerceIn(-2.5f, 2.5f),
-                      offsetYNorm = (curPart.offsetYNorm + pan.y / normDiv).coerceIn(-2.5f, 2.5f),
-                      scale = (curPart.scale * zoom).coerceIn(0.15f, 12.0f),
-                      rotationDeg = wrapDeg(curPart.rotationDeg + rotation),
+                    val bone = latestSelectedBoneId
+                    val charH = canvasH * 0.80f
+                    val nextX = ((curDraft.boneXOffsets[bone] ?: 0f) + pan.x / charH).coerceIn(-0.45f, 0.45f)
+                    val nextY = ((curDraft.boneYOffsets[bone] ?: 0f) + pan.y / charH).coerceIn(-0.45f, 0.45f)
+                    val mapX = curDraft.boneXOffsets.toMutableMap().apply {
+                      if (abs(nextX) < 0.002f) remove(bone) else put(bone, nextX)
+                    }
+                    val mapY = curDraft.boneYOffsets.toMutableMap().apply {
+                      if (abs(nextY) < 0.002f) remove(bone) else put(bone, nextY)
+                    }
+                    val mapS = curDraft.boneScales.toMutableMap().apply {
+                      if (abs(zoom - 1f) > 0.002f) {
+                        val ns = ((get(bone) ?: 1f) * zoom).coerceIn(0.35f, 2.5f)
+                        if (abs(ns - 1f) < 0.01f) remove(bone) else put(bone, ns)
+                      }
+                    }
+                    val mapR = curDraft.boneRotations.toMutableMap().apply {
+                      if (abs(rotation) > 0.05f) {
+                        val nr = CustomRigEngine.wrapDeg((get(bone) ?: 0f) + rotation)
+                        if (abs(nr) < 0.25f) remove(bone) else put(bone, nr)
+                      }
+                    }
+                    pushHistory(
+                      curDraft.copy(boneXOffsets = mapX, boneYOffsets = mapY, boneScales = mapS, boneRotations = mapR),
+                      recordUndo = false,
                     )
-                    pushHistory(curDraft.copy(parts = curDraft.parts.filterNot { it.slot == activeSlot } + upd), recordUndo = false)
                   }
-                }
-              },
-          ) {
-            val style = remember(draft) { draft.toRigStyle() }
-            ComposeCanvas(modifier = Modifier.fillMaxSize()) {
-              val tile = 22f
-              val cols = (size.width / tile).toInt() + 1
-              val rows = (size.height / tile).toInt() + 1
-              for (r in 0..rows) {
-                for (c in 0..cols) {
-                  val light = (r + c) % 2 == 0
-                  drawRect(
-                    color = if (light) Color(0xFF1E293B) else Color(0xFF141C2B),
-                    topLeft = Offset(c * tile, r * tile),
-                    size = Size(tile, tile),
+                } else {
+                  val normDiv = canvasH * 0.38f
+                  val slot = latestActiveSlot
+                  val curPart = curDraft.parts.firstOrNull { it.slot == slot } ?: CustomPartAttachment(slot = slot)
+                  val upd = curPart.copy(
+                    offsetXNorm = (curPart.offsetXNorm + pan.x / normDiv).coerceIn(-2.5f, 2.5f),
+                    offsetYNorm = (curPart.offsetYNorm + pan.y / normDiv).coerceIn(-2.5f, 2.5f),
+                    scale = (curPart.scale * zoom).coerceIn(0.15f, 12.0f),
+                    rotationDeg = CustomRigEngine.wrapDeg(curPart.rotationDeg + rotation),
                   )
+                  pushHistory(curDraft.copy(parts = curDraft.parts.filterNot { it.slot == slot } + upd), recordUndo = false)
                 }
-              }
-
-              val nc: Canvas = drawContext.canvas.nativeCanvas
-              val charH = size.height * 0.80f
-              val anchorX = size.width * 0.5f
-              val anchorY = size.height * 0.89f
-
-              val rawPose = if (previewPose == CreatorPreviewPose.PALTHI) {
-                ChromaToonsRigEngine.evaluateDualBodyPose(
-                  fullAction = CharacterAction.IDLE,
-                  fullElapsedMs = animTimeMs,
-                  upperAction = UpperBodyAction.IDLE_REST,
-                  upperElapsedMs = animTimeMs,
-                  lowerAction = LowerBodyAction.SIT_PALTHI,
-                  lowerElapsedMs = animTimeMs,
-                  speakingEnergy = 0f,
-                  isFrontView = draft.defaultFrontView,
-                )
-              } else {
-                ChromaToonsRigEngine.evaluateProceduralPose(
-                  action = previewPose.action,
-                  elapsedInActionMs = animTimeMs,
-                  speakingEnergy = 0f,
-                  isFrontView = draft.defaultFrontView,
-                )
-              }
-              val pose = ChromaToonsRigEngine.adaptPoseForCreature(rawPose, style.bodyForm, style.creatureSpecies)
-              val isBlinking = previewPose != CreatorPreviewPose.IDLE && (animTimeMs % 2400L) in 0L..165L
-              val mouthShape = if (previewPose == CreatorPreviewPose.TALK) {
-                TimelineAndCameraMath.evaluateSyntheticTalkingMouth(animTimeMs)
-              } else MouthShape.CLOSED
-
-              val rig = ChromaToonsRigEngine.computeWorldSkeleton(
-                pose = pose,
-                anchorX = anchorX,
-                anchorY = anchorY,
-                charHeightPx = charH,
-                rootRotationDeg = 0f,
-                flipX = false,
-                flipY = false,
-                expression = if (previewPose == CreatorPreviewPose.TALK) FacialExpression.TALKING else FacialExpression.HAPPY,
-                mouthShape = mouthShape,
-                isBlinking = isBlinking,
-                bodyForm = style.bodyForm,
-                creatureSpecies = style.creatureSpecies,
-                bodyBuild = style.bodyBuild,
-                isElder = false,
-                timeMs = animTimeMs,
-                boneXOffsets = draft.boneXOffsets,
-                boneYOffsets = draft.boneYOffsets,
-                isFrontView = draft.defaultFrontView,
-                widthFactor = style.widthFactor,
-                enableSecondarySway = previewPose != CreatorPreviewPose.IDLE,
-                isSeatedPalthi = previewPose == CreatorPreviewPose.PALTHI,
-              )
-
-              VectorCharacterRenderer.drawCharacter(
-                canvas = nc,
-                rig = rig,
-                style = style,
-                charHeightPx = charH,
-                opacity = 1f,
-                anchorX = anchorX,
-                anchorY = anchorY,
-                showIkHandles = false,
-              )
-
-              if (showBones || isBoneEditMode) {
-                VectorCharacterRenderer.drawBoneGuidesOverlay(
-                  canvas = nc,
-                  rig = rig,
-                  charHeightPx = charH,
-                  selectedSlot = if (isBoneEditMode) null else activeSlot,
-                  selectedPart = if (isBoneEditMode) null else activePart,
-                  selectedBoneOverride = if (isBoneEditMode && selectedCustomBoneId == null) selectedBoneId else null,
-                  customBones = draft.customBones,
-                  selectedCustomBoneId = if (isBoneEditMode) selectedCustomBoneId else null,
-                )
+                ev.changes.forEach { it.consume() }
               }
             }
-
-            // Minimal View Pill + Active PNG Status (clear of top X and right Y sliders)
-            Surface(
-              color = StudioVoid.copy(alpha = 0.72f),
-              shape = RoundedCornerShape(8.dp),
-              modifier = Modifier.align(Alignment.TopEnd).padding(top = 34.dp, end = 34.dp),
-            ) {
-              Text(
-                if (draft.defaultFrontView) "Front" else "3/4 View",
-                fontSize = 10.sp,
-                color = CyanElectric,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+          },
+      ) {
+        val style = remember(draft) { draft.toRigStyle(isFront = activeIsFront) }
+        ComposeCanvas(modifier = Modifier.fillMaxSize()) {
+          val tile = 22f
+          val cols = (size.width / tile).toInt() + 1
+          val rows = (size.height / tile).toInt() + 1
+          for (r in 0..rows) {
+            for (c in 0..cols) {
+              drawRect(
+                color = if ((r + c) % 2 == 0) Color(0xFF1E293B) else Color(0xFF141C2B),
+                topLeft = Offset(c * tile, r * tile),
+                size = Size(tile, tile),
               )
-            }
-
-            // Sleek Slim Top X & Right Y Sliders (matches Animation Stage style)
-            run {
-              val cb = if (isBoneEditMode) activeCustomBone else null
-              val isCustomBoneTarget = cb != null
-              val isStdBoneTarget = isBoneEditMode && cb == null
-              val isPivotTarget = !isBoneEditMode && activeTab == CreatorControlTab.PIVOT
-
-              val curX = when {
-                cb != null -> cb.offsetXNorm
-                isStdBoneTarget -> draft.boneXOffsets[selectedBoneId] ?: 0f
-                isPivotTarget -> activePart.pivotX
-                else -> activePart.offsetXNorm
-              }
-              val curY = when {
-                cb != null -> cb.offsetYNorm
-                isStdBoneTarget -> draft.boneYOffsets[selectedBoneId] ?: 0f
-                isPivotTarget -> activePart.pivotY
-                else -> activePart.offsetYNorm
-              }
-              val xRange = when {
-                cb != null -> -0.6f..0.6f
-                isStdBoneTarget -> -0.45f..0.45f
-                isPivotTarget -> 0f..1f
-                else -> -2.5f..2.5f
-              }
-              val yRange = xRange
-              val accent = if (isCustomBoneTarget) AmberKeyframe else if (isStdBoneTarget) VioletRig else CyanElectric
-
-              CanvasPositionControlsOverlay(
-                xValue = curX,
-                yValue = curY,
-                xRange = xRange,
-                yRange = yRange,
-                accentColor = accent,
-                testTagPrefix = "creator_canvas",
-                onSetX = { nx ->
-                  when {
-                    cb != null -> updateCustomBone(cb.id, recordUndo = false) { b ->
-                      b.copy(offsetXNorm = nx.coerceIn(xRange.start, xRange.endInclusive))
-                    }
-                    isStdBoneTarget -> updateStandardBoneOffset(
-                      selectedBoneId,
-                      dx = nx - (draft.boneXOffsets[selectedBoneId] ?: 0f),
-                      recordUndo = false,
-                    )
-                    isPivotTarget -> updatePart(activeSlot, recordUndo = false) { p ->
-                      p.copy(pivotX = nx.coerceIn(0f, 1f))
-                    }
-                    else -> updatePart(activeSlot, recordUndo = false) { p ->
-                      p.copy(offsetXNorm = nx.coerceIn(-2.5f, 2.5f))
-                    }
-                  }
-                },
-                onSetY = { ny ->
-                  when {
-                    cb != null -> updateCustomBone(cb.id, recordUndo = false) { b ->
-                      b.copy(offsetYNorm = ny.coerceIn(yRange.start, yRange.endInclusive))
-                    }
-                    isStdBoneTarget -> updateStandardBoneOffset(
-                      selectedBoneId,
-                      dy = ny - (draft.boneYOffsets[selectedBoneId] ?: 0f),
-                      recordUndo = false,
-                    )
-                    isPivotTarget -> updatePart(activeSlot, recordUndo = false) { p ->
-                      p.copy(pivotY = ny.coerceIn(0f, 1f))
-                    }
-                    else -> updatePart(activeSlot, recordUndo = false) { p ->
-                      p.copy(offsetYNorm = ny.coerceIn(-2.5f, 2.5f))
-                    }
-                  }
-                },
-              )
-            }
-
-            androidx.compose.animation.AnimatedVisibility(
-              visible = statusToast != null,
-              enter = fadeIn(spring()),
-              exit = fadeOut(spring()),
-              modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
-            ) {
-              Surface(color = EmeraldAudio, shape = RoundedCornerShape(20.dp)) {
-                Text(
-                  statusToast.orEmpty(),
-                  fontSize = 11.sp,
-                  fontWeight = FontWeight.Bold,
-                  color = StudioVoid,
-                  modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                )
-              }
             }
           }
 
-          // Compact Pose Preview Strip (Idle / Walk / Wave / Talk)
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-          ) {
-            CreatorPreviewPose.entries.forEach { pose ->
-              FilterChip(
-                selected = previewPose == pose,
-                onClick = { previewPose = pose },
-                label = { Text(pose.label, fontSize = 10.sp) },
-                colors = FilterChipDefaults.filterChipColors(
-                  selectedContainerColor = CyanElectric,
-                  selectedLabelColor = StudioVoid,
-                ),
-                modifier = Modifier.weight(1f).testTag("creator_pose_${pose.name.lowercase()}"),
-              )
-            }
+          val nc: Canvas = drawContext.canvas.nativeCanvas
+          val charH = size.height * 0.80f
+          val anchorX = size.width * 0.5f
+          val anchorY = size.height * 0.89f
+
+          val rawPose = if (previewPose == CreatorPreviewPose.PALTHI) {
+            ChromaToonsRigEngine.evaluateDualBodyPose(
+              fullAction = CharacterAction.IDLE,
+              fullElapsedMs = animTimeMs,
+              upperAction = UpperBodyAction.IDLE_REST,
+              upperElapsedMs = animTimeMs,
+              lowerAction = LowerBodyAction.SIT_PALTHI,
+              lowerElapsedMs = animTimeMs,
+              speakingEnergy = 0f,
+              isFrontView = activeIsFront,
+            )
+          } else {
+            ChromaToonsRigEngine.evaluateProceduralPose(
+              action = previewPose.action,
+              elapsedInActionMs = animTimeMs,
+              speakingEnergy = 0f,
+              isFrontView = activeIsFront,
+            )
+          }
+          val pose = ChromaToonsRigEngine.adaptPoseForCreature(rawPose, style.bodyForm, style.creatureSpecies)
+          val isBlinking = previewPose != CreatorPreviewPose.IDLE && (animTimeMs % 2400L) in 0L..165L
+          val mouthShape = if (previewPose == CreatorPreviewPose.TALK) {
+            TimelineAndCameraMath.evaluateSyntheticTalkingMouth(animTimeMs)
+          } else MouthShape.CLOSED
+
+          val rig = ChromaToonsRigEngine.computeWorldSkeleton(
+            pose = pose,
+            anchorX = anchorX,
+            anchorY = anchorY,
+            charHeightPx = charH,
+            rootRotationDeg = 0f,
+            flipX = false,
+            flipY = false,
+            expression = if (previewPose == CreatorPreviewPose.TALK) FacialExpression.TALKING else FacialExpression.HAPPY,
+            mouthShape = mouthShape,
+            isBlinking = isBlinking,
+            bodyForm = style.bodyForm,
+            creatureSpecies = style.creatureSpecies,
+            bodyBuild = style.bodyBuild,
+            isElder = false,
+            timeMs = animTimeMs,
+            boneXOffsets = draft.boneXOffsets,
+            boneYOffsets = draft.boneYOffsets,
+            isFrontView = activeIsFront,
+            widthFactor = style.widthFactor,
+            enableSecondarySway = previewPose != CreatorPreviewPose.IDLE,
+            isSeatedPalthi = previewPose == CreatorPreviewPose.PALTHI,
+            boneScales = draft.boneScales,
+            boneRotations = draft.boneRotations,
+          )
+          lastRigWorld = rig
+
+          VectorCharacterRenderer.drawCharacter(
+            canvas = nc,
+            rig = rig,
+            style = style,
+            charHeightPx = charH,
+            opacity = 1f,
+            anchorX = anchorX,
+            anchorY = anchorY,
+            showIkHandles = false,
+          )
+
+          if (showBones || isBoneEditMode) {
+            VectorCharacterRenderer.drawBoneGuidesOverlay(
+              canvas = nc,
+              rig = rig,
+              charHeightPx = charH,
+              selectedSlot = if (isBoneEditMode) null else activeSlot,
+              selectedPart = if (isBoneEditMode) null else activePart,
+              selectedBoneOverride = if (isBoneEditMode && selectedCustomBoneId == null) selectedBoneId else null,
+              customBones = draft.customBones,
+              selectedCustomBoneId = if (isBoneEditMode) selectedCustomBoneId else null,
+            )
           }
         }
 
-        // Scrim + Slide-in Parts & Base Template Drawer (opened by ≡, closed by ✕ or tap)
-        androidx.compose.animation.AnimatedVisibility(
-          visible = isPartsDrawerOpen,
-          enter = fadeIn(),
-          exit = fadeOut(),
-        ) {
-          Box(
-            modifier = Modifier
-              .fillMaxSize()
-              .background(Color.Black.copy(alpha = 0.52f))
-              .clickable { isPartsDrawerOpen = false },
+        // Sleek Slim Top X & Right Y Sliders on preview screen (NO duplicate sliders below!)
+        run {
+          val cb = if (isBoneEditMode) activeCustomBone else null
+          val isCustomBoneTarget = cb != null
+          val isStdBoneTarget = isBoneEditMode && cb == null
+          val isPivotTarget = !isBoneEditMode && activeTab == CreatorControlTab.PIVOT
+
+          val curX = when {
+            cb != null -> cb.offsetXNorm
+            isStdBoneTarget -> draft.boneXOffsets[selectedBoneId] ?: 0f
+            isPivotTarget -> activePart.pivotX
+            else -> activePart.offsetXNorm
+          }
+          val curY = when {
+            cb != null -> cb.offsetYNorm
+            isStdBoneTarget -> draft.boneYOffsets[selectedBoneId] ?: 0f
+            isPivotTarget -> activePart.pivotY
+            else -> activePart.offsetYNorm
+          }
+          val xRange = when {
+            cb != null -> -0.6f..0.6f
+            isStdBoneTarget -> -0.45f..0.45f
+            isPivotTarget -> 0f..1f
+            else -> -2.5f..2.5f
+          }
+          val accent = if (isCustomBoneTarget) AmberKeyframe else if (isStdBoneTarget) VioletRig else CyanElectric
+
+          CanvasPositionControlsOverlay(
+            xValue = curX,
+            yValue = curY,
+            xRange = xRange,
+            yRange = xRange,
+            accentColor = accent,
+            testTagPrefix = "creator_canvas",
+            onSetX = { nx ->
+              when {
+                cb != null -> updateCustomBone(cb.id, recordUndo = false) { b -> b.copy(offsetXNorm = nx.coerceIn(xRange.start, xRange.endInclusive)) }
+                isStdBoneTarget -> updateStandardBoneOffset(selectedBoneId, dx = nx - (draft.boneXOffsets[selectedBoneId] ?: 0f), recordUndo = false)
+                isPivotTarget -> updatePart(activeSlot, recordUndo = false) { p -> p.copy(pivotX = nx.coerceIn(0f, 1f)) }
+                else -> updatePart(activeSlot, recordUndo = false) { p -> p.copy(offsetXNorm = nx.coerceIn(-2.5f, 2.5f)) }
+              }
+            },
+            onSetY = { ny ->
+              when {
+                cb != null -> updateCustomBone(cb.id, recordUndo = false) { b -> b.copy(offsetYNorm = ny.coerceIn(xRange.start, xRange.endInclusive)) }
+                isStdBoneTarget -> updateStandardBoneOffset(selectedBoneId, dy = ny - (draft.boneYOffsets[selectedBoneId] ?: 0f), recordUndo = false)
+                isPivotTarget -> updatePart(activeSlot, recordUndo = false) { p -> p.copy(pivotY = ny.coerceIn(0f, 1f)) }
+                else -> updatePart(activeSlot, recordUndo = false) { p -> p.copy(offsetYNorm = ny.coerceIn(-2.5f, 2.5f)) }
+              }
+            },
           )
         }
+
         androidx.compose.animation.AnimatedVisibility(
-          visible = isPartsDrawerOpen,
-          enter = slideInHorizontally(spring()) { -it },
-          exit = slideOutHorizontally(spring()) { -it },
+          visible = statusToast != null,
+          enter = fadeIn(spring()),
+          exit = fadeOut(spring()),
+          modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
         ) {
-          Surface(
-            color = StudioSurface,
-            tonalElevation = 8.dp,
-            shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
-            modifier = Modifier.width(250.dp).fillMaxHeight(),
-          ) {
-            Column(
-              modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(12.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Text("Base Template", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = VioletRig)
-              baseChoices.chunked(2).forEach { rowItems ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                  rowItems.forEach { choice ->
-                    FilterChip(
-                      selected = draft.baseTemplateId == choice.presetId,
-                      onClick = {
-                        pushHistory(draft.copy(baseTemplateId = choice.presetId))
-                        isPartsDrawerOpen = false
-                      },
-                      label = { Text(choice.label, fontSize = 10.sp, maxLines = 1) },
-                      colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = VioletRig,
-                        selectedLabelColor = StudioVoid,
-                      ),
-                      modifier = Modifier.weight(1f),
-                    )
-                  }
-                  if (rowItems.size == 1) Spacer(Modifier.weight(1f))
-                }
-              }
-
-              HorizontalDivider(color = StudioSurfaceHighest)
-              Text("Select Body Part", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CyanElectric)
-
-              listOf("Head & Face", "Body", "Arms", "Legs").forEach { group ->
-                Text(group, fontSize = 10.sp, color = TextSecondary, modifier = Modifier.padding(top = 4.dp))
-                SpriteSlot.entries.filter { it.groupLabel == group }.forEach { slot ->
-                  val p = partFor(slot)
-                  val isSel = activeSlot == slot
-                  val dotColor = when {
-                    !p.visible -> RoseAlert
-                    p.hasCustomPng() -> CyanElectric
-                    else -> TextSecondary.copy(alpha = 0.45f)
-                  }
-                  Surface(
-                    color = if (isSel) StudioSurfaceHighest else StudioSurfaceElevated,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .clickable {
-                        activeSlot = slot
-                        isPartsDrawerOpen = false
-                      }
-                      .testTag("creator_slot_${slot.name.lowercase()}"),
-                  ) {
-                    Row(
-                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(dotColor))
-                        Text(
-                          slot.label,
-                          fontSize = 12.sp,
-                          color = if (isSel) CyanElectric else TextPrimary,
-                          fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                        )
-                      }
-                      Text(
-                        when {
-                          !p.visible -> "Hidden"
-                          p.hasCustomPng() -> "PNG"
-                          else -> "Base"
-                        },
-                        fontSize = 9.sp,
-                        color = dotColor,
-                      )
-                    }
-                  }
-                }
-              }
-            }
+          Surface(color = EmeraldAudio, shape = RoundedCornerShape(20.dp)) {
+            Text(
+              statusToast.orEmpty(),
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Bold,
+              color = StudioVoid,
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            )
           }
         }
       }
 
-      // ─── Fixed Zero-Scroll Bottom Control Bar (4 Tabs + Direct Import PNG) ──
+      // Compact Pose Preview Strip (Idle / Walk / Palthi / Wave / Talk)
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 1.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+      ) {
+        CreatorPreviewPose.entries.forEach { pose ->
+          FilterChip(
+            selected = previewPose == pose,
+            onClick = { previewPose = pose },
+            label = { Text(pose.label, fontSize = 10.sp, maxLines = 1) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = CyanElectric,
+              selectedLabelColor = StudioVoid,
+            ),
+            modifier = Modifier.weight(1f).testTag("creator_pose_${pose.name.lowercase()}"),
+          )
+        }
+      }
+
+      // ─── Bottom 2-Toolbar Workspace (replaces old ≡ drawer; tight horizontal spacing!) ──
       Surface(color = StudioSurface, tonalElevation = 6.dp) {
         Column(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-          verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+          verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-          // Compact Tab Row + Quick Import PNG button
+          // TOOLBAR 1: Scrollable Base Template / Body Parts strip (replaces ≡ menu)
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            FilterChip(
+              selected = showBasePickerInBar,
+              onClick = { showBasePickerInBar = !showBasePickerInBar },
+              label = { Text(if (showBasePickerInBar) "Parts ▸" else "Base ▾", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = VioletRig,
+                selectedLabelColor = StudioVoid,
+              ),
+              modifier = Modifier.testTag("creator_toggle_base_parts"),
+            )
+            if (showBasePickerInBar) {
+              baseChoices.forEach { choice ->
+                FilterChip(
+                  selected = draft.baseTemplateId == choice.presetId,
+                  onClick = {
+                    pushHistory(draft.copy(baseTemplateId = choice.presetId))
+                    statusToast = "Base: ${choice.label}"
+                  },
+                  label = { Text(choice.label, fontSize = 10.sp, maxLines = 1) },
+                  colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = VioletRig,
+                    selectedLabelColor = StudioVoid,
+                  ),
+                )
+              }
+            } else {
+              SpriteSlot.entries.forEach { slot ->
+                val p = partFor(slot)
+                val isSel = !isBoneEditMode && activeSlot == slot
+                val dotColor = when {
+                  !p.visible -> RoseAlert
+                  p.hasCustomPng() -> EmeraldAudio
+                  else -> null
+                }
+                FilterChip(
+                  selected = isSel,
+                  onClick = {
+                    activeSlot = slot
+                    if (isBoneEditMode) activeTab = CreatorControlTab.MOVE
+                  },
+                  leadingIcon = if (dotColor != null) {
+                    { Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor)) }
+                  } else null,
+                  label = { Text(slot.label, fontSize = 10.sp, maxLines = 1) },
+                  colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = CyanElectric,
+                    selectedLabelColor = StudioVoid,
+                  ),
+                  modifier = Modifier.testTag("creator_slot_${slot.name.lowercase()}"),
+                )
+              }
+            }
+          }
+
+          // TOOLBAR 2: Function Tabs (Move / Size / Pivot / Layer / Bones) + Collapse + Import PNG
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
           ) {
             Row(
               modifier = Modifier
                 .weight(1f)
                 .horizontalScroll(rememberScrollState()),
               verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
+              horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
               CreatorControlTab.entries.forEach { tab ->
                 FilterChip(
@@ -1055,38 +1243,45 @@ fun CustomCharacterCreatorScreen(
             }
           }
 
-          // Active Tab Controls (one compact function visible at a time)
+          // Active Tab Panel (NO redundant X/Y sliders — single-line 1-pt arrows!)
           if (isBottomExpanded) when (activeTab) {
             CreatorControlTab.MOVE -> {
+              val step = 0.01f
               Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
               ) {
-                Column(modifier = Modifier.weight(1f)) {
-                  CreatorCompactSlider("X", "${(activePart.offsetXNorm * 100).roundToInt()}", activePart.offsetXNorm, -2.5f..2.5f) {
-                    updatePart(activeSlot, recordUndo = false) { p -> p.copy(offsetXNorm = it) }
-                  }
-                  CreatorCompactSlider("Y", "${(activePart.offsetYNorm * 100).roundToInt()}", activePart.offsetYNorm, -2.5f..2.5f) {
-                    updatePart(activeSlot, recordUndo = false) { p -> p.copy(offsetYNorm = it) }
-                  }
+                IconButton(
+                  onClick = { updatePart(activeSlot) { it.copy(offsetXNorm = (it.offsetXNorm - step).coerceIn(-2.5f, 2.5f)) } },
+                  modifier = Modifier.testTag("creator_move_left"),
+                ) {
+                  Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Move Left 1pt", tint = CyanElectric, modifier = Modifier.size(22.dp))
                 }
-                // Precision nudge buttons
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                  IconButton(onClick = { updatePart(activeSlot) { it.copy(offsetYNorm = (it.offsetYNorm - 0.02f).coerceIn(-2.5f, 2.5f)) } }) {
-                    Icon(Icons.Default.ArrowUpward, contentDescription = "Move Up", tint = TextPrimary, modifier = Modifier.size(18.dp))
-                  }
-                  Row {
-                    IconButton(onClick = { updatePart(activeSlot) { it.copy(offsetXNorm = (it.offsetXNorm - 0.02f).coerceIn(-2.5f, 2.5f)) } }) {
-                      Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Move Left", tint = TextPrimary, modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = { updatePart(activeSlot) { it.copy(offsetXNorm = (it.offsetXNorm + 0.02f).coerceIn(-2.5f, 2.5f)) } }) {
-                      Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Move Right", tint = TextPrimary, modifier = Modifier.size(18.dp))
-                    }
-                  }
-                  IconButton(onClick = { updatePart(activeSlot) { it.copy(offsetYNorm = (it.offsetYNorm + 0.02f).coerceIn(-2.5f, 2.5f)) } }) {
-                    Icon(Icons.Default.ArrowDownward, contentDescription = "Move Down", tint = TextPrimary, modifier = Modifier.size(18.dp))
-                  }
+                IconButton(
+                  onClick = { updatePart(activeSlot) { it.copy(offsetYNorm = (it.offsetYNorm - step).coerceIn(-2.5f, 2.5f)) } },
+                  modifier = Modifier.testTag("creator_move_up"),
+                ) {
+                  Icon(Icons.Default.ArrowUpward, contentDescription = "Move Up 1pt", tint = CyanElectric, modifier = Modifier.size(22.dp))
+                }
+                IconButton(
+                  onClick = { updatePart(activeSlot) { it.copy(offsetYNorm = (it.offsetYNorm + step).coerceIn(-2.5f, 2.5f)) } },
+                  modifier = Modifier.testTag("creator_move_down"),
+                ) {
+                  Icon(Icons.Default.ArrowDownward, contentDescription = "Move Down 1pt", tint = CyanElectric, modifier = Modifier.size(22.dp))
+                }
+                IconButton(
+                  onClick = { updatePart(activeSlot) { it.copy(offsetXNorm = (it.offsetXNorm + step).coerceIn(-2.5f, 2.5f)) } },
+                  modifier = Modifier.testTag("creator_move_right"),
+                ) {
+                  Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Move Right 1pt", tint = CyanElectric, modifier = Modifier.size(22.dp))
+                }
+                Spacer(Modifier.width(6.dp))
+                IconButton(
+                  onClick = { updatePart(activeSlot) { it.copy(offsetXNorm = 0f, offsetYNorm = 0f) } },
+                  modifier = Modifier.testTag("creator_move_reset"),
+                ) {
+                  Icon(Icons.Default.Refresh, contentDescription = "Reset Part Position", tint = TextPrimary, modifier = Modifier.size(18.dp))
                 }
               }
             }
@@ -1094,7 +1289,7 @@ fun CustomCharacterCreatorScreen(
               CreatorCompactSlider("Scale", "${"%.2f".format(activePart.scale)}x", activePart.scale, 0.15f..12.0f) {
                 updatePart(activeSlot, recordUndo = false) { p -> p.copy(scale = it) }
               }
-              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(modifier = Modifier.weight(1f)) {
                   CreatorCompactSlider("Rotate", "${activePart.rotationDeg.roundToInt()}°", activePart.rotationDeg, -180f..180f) {
                     updatePart(activeSlot, recordUndo = false) { p -> p.copy(rotationDeg = it) }
@@ -1117,7 +1312,7 @@ fun CustomCharacterCreatorScreen(
               }
             }
             CreatorControlTab.LAYER -> {
-              Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+              Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                 FilterChip(
                   selected = activePart.layerOffset < 0,
                   onClick = { updatePart(activeSlot) { it.copy(layerOffset = -2) } },
@@ -1142,11 +1337,10 @@ fun CustomCharacterCreatorScreen(
               }
             }
             CreatorControlTab.BONES -> {
-              // Row 1: Compact Bone Selector dropdown + Single-function pills (Move / Rotate / Part)
               Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
               ) {
                 Box {
                   FilterChip(
@@ -1232,7 +1426,7 @@ fun CustomCharacterCreatorScreen(
 
                 Row(
                   modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                  horizontalArrangement = Arrangement.spacedBy(2.dp),
                   verticalAlignment = Alignment.CenterVertically,
                 ) {
                   CreatorBoneSubTool.entries.forEach { sub ->
@@ -1250,16 +1444,14 @@ fun CustomCharacterCreatorScreen(
                 }
               }
 
-              // Row 2: ONLY the active bone function (compact single row!)
               when (boneSubTool) {
                 CreatorBoneSubTool.MOVE -> {
-                  val curX = activeCustomBone?.offsetXNorm ?: (draft.boneXOffsets[selectedBoneId] ?: 0f)
-                  val curY = activeCustomBone?.offsetYNorm ?: (draft.boneYOffsets[selectedBoneId] ?: 0f)
-                  val step = 0.015f
+                  // Single-line 1-point step arrows ONLY (X/Y sliders are already on preview edges!)
+                  val step = 0.01f
                   Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.Center,
                   ) {
                     IconButton(
                       onClick = {
@@ -1269,7 +1461,7 @@ fun CustomCharacterCreatorScreen(
                       },
                       modifier = Modifier.testTag("creator_bone_left"),
                     ) {
-                      Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Bone Left", tint = VioletRig, modifier = Modifier.size(18.dp))
+                      Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Bone Left 1pt", tint = VioletRig, modifier = Modifier.size(22.dp))
                     }
                     IconButton(
                       onClick = {
@@ -1279,7 +1471,7 @@ fun CustomCharacterCreatorScreen(
                       },
                       modifier = Modifier.testTag("creator_bone_up"),
                     ) {
-                      Icon(Icons.Default.ArrowUpward, contentDescription = "Bone Up", tint = VioletRig, modifier = Modifier.size(18.dp))
+                      Icon(Icons.Default.ArrowUpward, contentDescription = "Bone Up 1pt", tint = VioletRig, modifier = Modifier.size(22.dp))
                     }
                     IconButton(
                       onClick = {
@@ -1289,7 +1481,7 @@ fun CustomCharacterCreatorScreen(
                       },
                       modifier = Modifier.testTag("creator_bone_down"),
                     ) {
-                      Icon(Icons.Default.ArrowDownward, contentDescription = "Bone Down", tint = VioletRig, modifier = Modifier.size(18.dp))
+                      Icon(Icons.Default.ArrowDownward, contentDescription = "Bone Down 1pt", tint = VioletRig, modifier = Modifier.size(22.dp))
                     }
                     IconButton(
                       onClick = {
@@ -1299,61 +1491,31 @@ fun CustomCharacterCreatorScreen(
                       },
                       modifier = Modifier.testTag("creator_bone_right"),
                     ) {
-                      Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Bone Right", tint = VioletRig, modifier = Modifier.size(18.dp))
+                      Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Bone Right 1pt", tint = VioletRig, modifier = Modifier.size(22.dp))
                     }
+                    Spacer(Modifier.width(6.dp))
                     IconButton(
                       onClick = {
                         if (activeCustomBone != null) {
-                          updateCustomBone(activeCustomBone.id) { b -> b.copy(offsetXNorm = 0f, offsetYNorm = 0f) }
-                        } else resetStandardBoneOffset(selectedBoneId)
+                          updateCustomBone(activeCustomBone.id) { b -> b.copy(offsetXNorm = 0f, offsetYNorm = 0f, angleDeg = 0f) }
+                        } else resetStandardBoneTransform(selectedBoneId)
                       },
                       modifier = Modifier.testTag("creator_bone_reset"),
                     ) {
-                      Icon(Icons.Default.Refresh, contentDescription = "Reset Bone", tint = TextPrimary, modifier = Modifier.size(16.dp))
+                      Icon(Icons.Default.Refresh, contentDescription = "Reset Bone", tint = TextPrimary, modifier = Modifier.size(18.dp))
                     }
-                    FilterChip(
-                      selected = !boneAxisIsY,
-                      onClick = { boneAxisIsY = false },
-                      label = { Text("X", fontSize = 10.sp) },
-                    )
-                    FilterChip(
-                      selected = boneAxisIsY,
-                      onClick = { boneAxisIsY = true },
-                      label = { Text("Y", fontSize = 10.sp) },
-                    )
-                    val axisVal = if (boneAxisIsY) curY else curX
-                    Slider(
-                      value = axisVal.coerceIn(-0.45f, 0.45f),
-                      onValueChange = { next ->
-                        if (activeCustomBone != null) {
-                          updateCustomBone(activeCustomBone.id, recordUndo = false) { b ->
-                            if (boneAxisIsY) b.copy(offsetYNorm = next) else b.copy(offsetXNorm = next)
-                          }
-                        } else {
-                          if (boneAxisIsY) updateStandardBoneOffset(selectedBoneId, dy = next - curY, recordUndo = false)
-                          else updateStandardBoneOffset(selectedBoneId, dx = next - curX, recordUndo = false)
-                        }
-                      },
-                      valueRange = -0.45f..0.45f,
-                      colors = SliderDefaults.colors(thumbColor = VioletRig, activeTrackColor = VioletRig),
-                      modifier = Modifier.weight(1f),
-                    )
                   }
                 }
 
                 CreatorBoneSubTool.ROTATE -> {
-                  val targetSlot = matchingSlotForBone(selectedBoneId)
-                  val curDeg = if (activeCustomBone != null) {
-                    activeCustomBone.angleDeg
-                  } else if (targetSlot != null) {
-                    partFor(targetSlot).rotationDeg
-                  } else 0f
+                  val curDeg = activeCustomBone?.angleDeg ?: (draft.boneRotations[selectedBoneId] ?: 0f)
                   fun applyDeg(nextDeg: Float, recordUndo: Boolean) {
-                    val wrapped = com.example.studio.rig.CustomRigEngine.wrapDeg(nextDeg)
                     if (activeCustomBone != null) {
-                      updateCustomBone(activeCustomBone.id, recordUndo = recordUndo) { b -> b.copy(angleDeg = wrapped) }
-                    } else if (targetSlot != null) {
-                      updatePart(targetSlot, recordUndo = recordUndo) { p -> p.copy(rotationDeg = wrapped) }
+                      updateCustomBone(activeCustomBone.id, recordUndo = recordUndo) { b ->
+                        b.copy(angleDeg = CustomRigEngine.wrapDeg(nextDeg))
+                      }
+                    } else {
+                      updateStandardBoneRotation(selectedBoneId, nextDeg, recordUndo = recordUndo)
                     }
                   }
                   Row(
@@ -1449,7 +1611,7 @@ fun CustomCharacterCreatorScreen(
                     Row(
                       modifier = Modifier.fillMaxWidth(),
                       verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                      horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                       Box(modifier = Modifier.weight(1f)) {
                         CreatorCompactSlider("Sway°", "${activeCustomBone.swayAmountDeg.roundToInt()}°", activeCustomBone.swayAmountDeg, 0f..35f) { v ->
@@ -1463,18 +1625,18 @@ fun CustomCharacterCreatorScreen(
                       }
                     }
                   } else {
+                    val curScale = draft.boneScales[selectedBoneId] ?: 1.0f
                     val slot = matchingSlotForBone(selectedBoneId)
                     Row(
                       modifier = Modifier.fillMaxWidth(),
                       verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                      horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                      Text(
-                        if (slot != null) "Attached slot: ${slot.label}" else "Standard joint",
-                        fontSize = 10.sp,
-                        color = TextSecondary,
-                        modifier = Modifier.weight(1f),
-                      )
+                      Box(modifier = Modifier.weight(1f)) {
+                        CreatorCompactSlider("Scale", "${"%.2f".format(curScale)}x", curScale, 0.35f..2.5f) { v ->
+                          updateStandardBoneScale(selectedBoneId, v, recordUndo = false)
+                        }
+                      }
                       if (slot != null) {
                         FilterChip(
                           selected = false,
@@ -1498,18 +1660,27 @@ fun CustomCharacterCreatorScreen(
   }
 
   if (showSaveDialog) {
+    val conflict = CustomCharacterRepository.hasNameConflict(existingCharacters, saveName, excludeId = baseId)
     AlertDialog(
       onDismissRequest = { showSaveDialog = false },
-      title = { Text("Save Custom ${draft.categoryKind.label}", fontWeight = FontWeight.Bold) },
+      title = { Text("Save Custom ${categoryKind.label}", fontWeight = FontWeight.Bold) },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           OutlinedTextField(
             value = saveName,
             onValueChange = { saveName = it },
-            label = { Text("Name") },
+            label = { Text("Unique Name (e.g. Aadmi 1)") },
             singleLine = true,
+            isError = conflict,
             modifier = Modifier.fillMaxWidth().testTag("creator_save_name_input"),
           )
+          if (conflict) {
+            Text(
+              "Name already used! Choose a unique name.",
+              color = RoseAlert,
+              fontSize = 11.sp,
+            )
+          }
           OutlinedTextField(
             value = saveRole,
             onValueChange = { saveRole = it },
@@ -1517,15 +1688,32 @@ fun CustomCharacterCreatorScreen(
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
           )
+          Text("Include Views:", fontSize = 11.sp, color = TextSecondary, fontWeight = FontWeight.SemiBold)
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+              selected = sideEnabled,
+              onClick = { if (!sideEnabled || frontEnabled) sideEnabled = !sideEnabled },
+              label = { Text("Side / 3/4", fontSize = 11.sp) },
+              colors = FilterChipDefaults.filterChipColors(selectedContainerColor = CyanElectric, selectedLabelColor = StudioVoid),
+              modifier = Modifier.testTag("creator_save_include_side"),
+            )
+            FilterChip(
+              selected = frontEnabled,
+              onClick = { if (!frontEnabled || sideEnabled) frontEnabled = !frontEnabled },
+              label = { Text("Front View", fontSize = 11.sp) },
+              colors = FilterChipDefaults.filterChipColors(selectedContainerColor = VioletRig, selectedLabelColor = StudioVoid),
+              modifier = Modifier.testTag("creator_save_include_front"),
+            )
+          }
         }
       },
       confirmButton = {
         Button(
+          enabled = !conflict,
           onClick = {
-            val cleaned = draft.copy(
-              name = saveName.trim().ifBlank { "Custom ${draft.categoryKind.label}" },
-              roleTag = saveRole.trim().ifBlank { draft.categoryKind.label },
-            )
+            charName = saveName.trim().ifBlank { "Custom ${categoryKind.label}" }
+            charRole = saveRole.trim().ifBlank { categoryKind.label }
+            val cleaned = buildFinalTemplate(charName, charRole, sideEnabled, frontEnabled)
             showSaveDialog = false
             onSaveAndImport(cleaned, true)
           },
@@ -1537,11 +1725,11 @@ fun CustomCharacterCreatorScreen(
       },
       dismissButton = {
         TextButton(
+          enabled = !conflict,
           onClick = {
-            val cleaned = draft.copy(
-              name = saveName.trim().ifBlank { "Custom ${draft.categoryKind.label}" },
-              roleTag = saveRole.trim().ifBlank { draft.categoryKind.label },
-            )
+            charName = saveName.trim().ifBlank { "Custom ${categoryKind.label}" }
+            charRole = saveRole.trim().ifBlank { categoryKind.label }
+            val cleaned = buildFinalTemplate(charName, charRole, sideEnabled, frontEnabled)
             showSaveDialog = false
             onSaveAndImport(cleaned, false)
           },
@@ -1567,10 +1755,8 @@ fun CustomCharacterCreatorScreen(
           )
           Text("Attach to Parent Bone:", fontSize = 11.sp, color = TextSecondary)
           Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
           ) {
             BoneId.entries.forEach { bone ->
               FilterChip(
@@ -1602,9 +1788,7 @@ fun CustomCharacterCreatorScreen(
         }
       },
       dismissButton = {
-        TextButton(onClick = { showAddCustomBoneDialog = false }) {
-          Text("Cancel")
-        }
+        TextButton(onClick = { showAddCustomBoneDialog = false }) { Text("Cancel") }
       },
     )
   }
@@ -1615,14 +1799,10 @@ fun CustomCharacterCreatorScreen(
       title = { Text("Discard Changes?") },
       text = { Text("You have unsaved changes on this custom character.") },
       confirmButton = {
-        TextButton(onClick = { showDiscardDialog = false; onDismiss() }) {
-          Text("Discard", color = RoseAlert)
-        }
+        TextButton(onClick = { showDiscardDialog = false; onDismiss() }) { Text("Discard", color = RoseAlert) }
       },
       dismissButton = {
-        TextButton(onClick = { showDiscardDialog = false }) {
-          Text("Keep Editing")
-        }
+        TextButton(onClick = { showDiscardDialog = false }) { Text("Keep Editing") }
       },
     )
   }
@@ -1640,7 +1820,7 @@ private fun CreatorCompactSlider(
   Row(
     modifier = Modifier.fillMaxWidth(),
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    horizontalArrangement = Arrangement.spacedBy(4.dp),
   ) {
     Text(label, fontSize = 10.sp, color = TextSecondary, modifier = Modifier.width(42.dp))
     Slider(

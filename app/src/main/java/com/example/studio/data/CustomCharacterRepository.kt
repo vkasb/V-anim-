@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import com.example.studio.model.BoneId
+import com.example.studio.model.CharacterViewData
 import com.example.studio.model.CustomBoneAttachment
 import com.example.studio.model.CustomCharacterTemplate
 import com.example.studio.model.CustomCreatorKind
@@ -57,17 +58,57 @@ object CustomCharacterRepository {
     return existing
   }
 
+  fun findByNormalizedName(
+    list: List<CustomCharacterTemplate>,
+    name: String,
+    excludeId: String? = null,
+  ): CustomCharacterTemplate? {
+    val norm = name.trim().lowercase()
+    if (norm.isBlank()) return null
+    return list.firstOrNull { it.id != excludeId && it.name.trim().lowercase() == norm }
+  }
+
+  fun hasNameConflict(
+    list: List<CustomCharacterTemplate>,
+    name: String,
+    excludeId: String? = null,
+  ): Boolean = findByNormalizedName(list, name, excludeId) != null
+
+  private fun cloneViewAssets(context: Context, vd: CharacterViewData?): CharacterViewData? {
+    if (vd == null) return null
+    fun cloneFile(path: String?, prefix: String): String? {
+      if (path.isNullOrBlank()) return null
+      val f = File(path)
+      if (!f.exists()) return null
+      val ext = f.extension.ifBlank { "png" }
+      val dst = File(partsDir(context), "${prefix}_${UUID.randomUUID()}.$ext")
+      runCatching { f.copyTo(dst, overwrite = true) }
+      return dst.absolutePath
+    }
+    return vd.copy(
+      parts = vd.parts.map { it.copy(imagePath = cloneFile(it.imagePath, "part")) },
+      customBones = vd.customBones.map { it.copy(id = UUID.randomUUID().toString(), imagePath = cloneFile(it.imagePath, "cbone")) },
+      customRig = vd.customRig?.let { cr ->
+        cr.copy(
+          fullBodyImagePath = cloneFile(cr.fullBodyImagePath, "rig_full"),
+          bones = cr.bones.map { b -> b.copy(partImagePath = cloneFile(b.partImagePath, "rig_part")) },
+        )
+      },
+    )
+  }
+
   fun duplicateTemplate(context: Context, sourceId: String): List<CustomCharacterTemplate> {
     val existing = listTemplates(context).toMutableList()
     val src = existing.firstOrNull { it.id == sourceId } ?: return existing
-    val copy = src.copy(
+    val baseCopy = src.copy(
       id = UUID.randomUUID().toString(),
       name = "${src.name} Copy",
       createdAtMs = System.currentTimeMillis(),
       parts = src.parts.map { part ->
         val path = part.imagePath
         if (!path.isNullOrBlank() && File(path).exists()) {
-          val dst = File(partsDir(context), "part_${UUID.randomUUID()}.png")
+          val ext = File(path).extension.ifBlank { "png" }
+          val dst = File(partsDir(context), "part_${UUID.randomUUID()}.$ext")
           runCatching { File(path).copyTo(dst, overwrite = true) }
           part.copy(imagePath = dst.absolutePath)
         } else part
@@ -75,13 +116,16 @@ object CustomCharacterRepository {
       customBones = src.customBones.map { cb ->
         val path = cb.imagePath
         if (!path.isNullOrBlank() && File(path).exists()) {
-          val dst = File(partsDir(context), "cbone_${UUID.randomUUID()}.png")
+          val ext = File(path).extension.ifBlank { "png" }
+          val dst = File(partsDir(context), "cbone_${UUID.randomUUID()}.$ext")
           runCatching { File(path).copyTo(dst, overwrite = true) }
           cb.copy(id = UUID.randomUUID().toString(), imagePath = dst.absolutePath)
         } else cb.copy(id = UUID.randomUUID().toString())
       },
+      frontViewData = cloneViewAssets(context, src.frontViewData),
+      sideViewData = cloneViewAssets(context, src.sideViewData),
     )
-    existing.add(0, copy)
+    existing.add(0, baseCopy)
     persistAll(context, existing)
     return existing
   }
@@ -91,19 +135,10 @@ object CustomCharacterRepository {
     val removed = existing.firstOrNull { it.id == templateId }
     val remaining = existing.filterNot { it.id == templateId }
     persistAll(context, remaining)
-    // Remove orphaned part/custom-bone files that are not referenced by any remaining saved template
+    // Remove orphaned part/custom-bone/view files that are not referenced by any remaining saved template
     if (removed != null) {
-      val stillReferenced = (
-        remaining.flatMap { t -> t.parts.mapNotNull { it.imagePath } } +
-          remaining.flatMap { t -> t.customBones.mapNotNull { it.imagePath } } +
-          remaining.mapNotNull { t -> t.customRig?.fullBodyImagePath } +
-          remaining.flatMap { t -> t.customRig?.bones?.mapNotNull { it.partImagePath }.orEmpty() }
-        ).toSet()
-      val removedPaths = removed.parts.mapNotNull { it.imagePath } +
-        removed.customBones.mapNotNull { it.imagePath } +
-        listOfNotNull(removed.customRig?.fullBodyImagePath) +
-        removed.customRig?.bones?.mapNotNull { it.partImagePath }.orEmpty()
-      removedPaths.forEach { path ->
+      val stillReferenced = remaining.flatMap { it.allImagePaths() }.toSet()
+      removed.allImagePaths().forEach { path ->
         if (path !in stillReferenced) {
           CustomSpriteSheetCache.invalidate(path)
           runCatching { File(path).delete() }
@@ -211,6 +246,31 @@ object CustomCharacterRepository {
     indexFile(context).writeText(serializeTemplatesJson(list))
   }
 
+  private fun serializeViewData(vd: CharacterViewData): JSONObject = JSONObject().apply {
+    put("baseTemplateId", vd.baseTemplateId ?: "")
+    put("parts", serializePartsJsonArray(vd.parts))
+    put("boneXOffsets", serializeBoneOffsets(vd.boneXOffsets))
+    put("boneYOffsets", serializeBoneOffsets(vd.boneYOffsets))
+    put("boneScales", serializeBoneOffsets(vd.boneScales))
+    put("boneRotations", serializeBoneOffsets(vd.boneRotations))
+    put("customBones", serializeCustomBonesJsonArray(vd.customBones))
+    vd.customRig?.let { put("customRig", serializeCustomRigJson(it)) }
+  }
+
+  private fun deserializeViewData(o: JSONObject?): CharacterViewData? {
+    if (o == null) return null
+    return CharacterViewData(
+      baseTemplateId = o.optString("baseTemplateId").takeIf { it.isNotBlank() },
+      parts = deserializePartsJsonArray(o.optJSONArray("parts")),
+      boneXOffsets = deserializeBoneOffsets(o.optJSONObject("boneXOffsets")),
+      boneYOffsets = deserializeBoneOffsets(o.optJSONObject("boneYOffsets")),
+      boneScales = deserializeBoneOffsets(o.optJSONObject("boneScales")),
+      boneRotations = deserializeBoneOffsets(o.optJSONObject("boneRotations")),
+      customBones = deserializeCustomBonesJsonArray(o.optJSONArray("customBones")),
+      customRig = deserializeCustomRigJson(o.optJSONObject("customRig")),
+    )
+  }
+
   fun serializeTemplatesJson(list: List<CustomCharacterTemplate>): String {
     val arr = JSONArray()
     list.forEach { t ->
@@ -229,8 +289,12 @@ object CustomCharacterRepository {
         put("parts", serializePartsJsonArray(t.parts))
         put("boneXOffsets", serializeBoneOffsets(t.boneXOffsets))
         put("boneYOffsets", serializeBoneOffsets(t.boneYOffsets))
+        put("boneScales", serializeBoneOffsets(t.boneScales))
+        put("boneRotations", serializeBoneOffsets(t.boneRotations))
         put("customBones", serializeCustomBonesJsonArray(t.customBones))
         t.customRig?.let { put("customRig", serializeCustomRigJson(it)) }
+        t.frontViewData?.let { put("frontViewData", serializeViewData(it)) }
+        t.sideViewData?.let { put("sideViewData", serializeViewData(it)) }
       }
       arr.put(obj)
     }
@@ -259,8 +323,12 @@ object CustomCharacterRepository {
         parts = deserializePartsJsonArray(o.optJSONArray("parts")),
         boneXOffsets = deserializeBoneOffsets(o.optJSONObject("boneXOffsets")),
         boneYOffsets = deserializeBoneOffsets(o.optJSONObject("boneYOffsets")),
+        boneScales = deserializeBoneOffsets(o.optJSONObject("boneScales")),
+        boneRotations = deserializeBoneOffsets(o.optJSONObject("boneRotations")),
         customBones = deserializeCustomBonesJsonArray(o.optJSONArray("customBones")),
         customRig = deserializeCustomRigJson(o.optJSONObject("customRig")),
+        frontViewData = deserializeViewData(o.optJSONObject("frontViewData")),
+        sideViewData = deserializeViewData(o.optJSONObject("sideViewData")),
       )
     }
     return result
@@ -407,6 +475,8 @@ object CustomCharacterRepository {
           put("partImagePath", b.partImagePath ?: "")
           put("partScale", b.partScale.toDouble())
           put("partRotationDeg", b.partRotationDeg.toDouble())
+          put("partOffsetXNorm", b.partOffsetXNorm.toDouble())
+          put("partOffsetYNorm", b.partOffsetYNorm.toDouble())
           put("partPivotX", b.partPivotX.toDouble())
           put("partPivotY", b.partPivotY.toDouble())
           put("partFlipH", b.partFlipH)
@@ -442,6 +512,8 @@ object CustomCharacterRepository {
         partImagePath = b.optString("partImagePath").takeIf { it.isNotBlank() },
         partScale = b.optDouble("partScale", 1.0).toFloat(),
         partRotationDeg = b.optDouble("partRotationDeg", 0.0).toFloat(),
+        partOffsetXNorm = b.optDouble("partOffsetXNorm", 0.0).toFloat(),
+        partOffsetYNorm = b.optDouble("partOffsetYNorm", 0.0).toFloat(),
         partPivotX = b.optDouble("partPivotX", 0.5).toFloat(),
         partPivotY = b.optDouble("partPivotY", 0.12).toFloat(),
         partFlipH = b.optBoolean("partFlipH", false),

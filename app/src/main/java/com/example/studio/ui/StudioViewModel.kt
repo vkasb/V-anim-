@@ -909,11 +909,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     // Sync any existing stage instances referencing this custom character ID
     val hasExistingOnStage = _uiState.value.project.elements.any { it.rigStyle.customCharacterId == template.id }
     if (hasExistingOnStage) {
-      val refreshedStyle = template.toRigStyle()
       commitProject { proj ->
         proj.copy(
           elements = proj.elements.map { el ->
             if (el.rigStyle.customCharacterId == template.id) {
+              val targetFront = if (template.supportsView(el.rigStyle.isFrontView)) {
+                el.rigStyle.isFrontView
+              } else {
+                template.defaultFrontView
+              }
+              val refreshedStyle = template.toRigStyle(isFront = targetFront).copy(
+                handProp = el.rigStyle.handProp,
+                artStyle = el.rigStyle.artStyle,
+                faceStyle = el.rigStyle.faceStyle,
+              )
               el.copy(name = template.name, rigStyle = refreshedStyle)
             } else el
           },
@@ -2497,6 +2506,34 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   fun setSelectedFrontView(isFront: Boolean? = null) {
     val id = _uiState.value.selectedElementId ?: return
+    val currentEl = _uiState.value.project.elements.firstOrNull { it.id == id } ?: return
+    if (currentEl.type == StageElementType.CHARACTER && currentEl.rigStyle.customCharacterId != null) {
+      val tpl = _uiState.value.customCharacters.firstOrNull { it.id == currentEl.rigStyle.customCharacterId }
+      if (tpl != null) {
+        val targetFront = isFront ?: !currentEl.rigStyle.isFrontView
+        if (!tpl.supportsView(targetFront)) {
+          val missingLabel = if (targetFront) "Front View" else "Side / 3/4 View"
+          _uiState.update { it.copy(statusBannerMessage = "$missingLabel Not Available for ${tpl.name}") }
+          return
+        }
+        val nextStyle = tpl.toRigStyle(isFront = targetFront).copy(
+          handProp = currentEl.rigStyle.handProp,
+          artStyle = currentEl.rigStyle.artStyle,
+          faceStyle = currentEl.rigStyle.faceStyle,
+        )
+        commitProject { proj ->
+          proj.copy(
+            elements = proj.elements.map { el ->
+              if (el.id == id) el.copy(rigStyle = nextStyle) else el
+            },
+          )
+        }
+        _uiState.update {
+          it.copy(statusBannerMessage = "${tpl.name}: ${if (targetFront) "Front View" else "Side / 3/4 View"}")
+        }
+        return
+      }
+    }
     commitProject { proj ->
       proj.copy(
         elements = proj.elements.map { el ->

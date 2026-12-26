@@ -710,6 +710,8 @@ object LocalProjectRepository {
       },
       "customBoneXOffsets" to e.rigStyle.customBoneXOffsets.entries.associate { it.key.name to it.value },
       "customBoneYOffsets" to e.rigStyle.customBoneYOffsets.entries.associate { it.key.name to it.value },
+      "customBoneScales" to e.rigStyle.customBoneScales.entries.associate { it.key.name to it.value },
+      "customBoneRotations" to e.rigStyle.customBoneRotations.entries.associate { it.key.name to it.value },
       "customBones" to e.rigStyle.customBones.map { b ->
         mapOf(
           "id" to b.id,
@@ -749,6 +751,8 @@ object LocalProjectRepository {
               "partImagePath" to (n.partImagePath ?: ""),
               "partScale" to n.partScale,
               "partRotationDeg" to n.partRotationDeg,
+              "partOffsetXNorm" to n.partOffsetXNorm,
+              "partOffsetYNorm" to n.partOffsetYNorm,
               "partPivotX" to n.partPivotX,
               "partPivotY" to n.partPivotY,
               "partFlipH" to n.partFlipH,
@@ -908,6 +912,16 @@ object LocalProjectRepository {
             val bone = runCatching { BoneId.valueOf(k.toString()) }.getOrNull() ?: return@mapNotNull null
             bone to ((v as? Number)?.toFloat() ?: 0f)
           }.toMap(),
+        customBoneScales = ((rs["customBoneScales"] as? Map<*, *>) ?: emptyMap<Any?, Any?>())
+          .entries.mapNotNull { (k, v) ->
+            val bone = runCatching { BoneId.valueOf(k.toString()) }.getOrNull() ?: return@mapNotNull null
+            bone to ((v as? Number)?.toFloat() ?: 1f)
+          }.toMap(),
+        customBoneRotations = ((rs["customBoneRotations"] as? Map<*, *>) ?: emptyMap<Any?, Any?>())
+          .entries.mapNotNull { (k, v) ->
+            val bone = runCatching { BoneId.valueOf(k.toString()) }.getOrNull() ?: return@mapNotNull null
+            bone to ((v as? Number)?.toFloat() ?: 0f)
+          }.toMap(),
         customBones = rs.listOfMaps("customBones").mapNotNull { b ->
           val parent = enumOrDefault(b.str("parentBone"), BoneId.TORSO)
           CustomBoneAttachment(
@@ -947,6 +961,8 @@ object LocalProjectRepository {
               partImagePath = n.str("partImagePath").takeIf { it.isNotBlank() },
               partScale = n.flt("partScale", 1.0f),
               partRotationDeg = n.flt("partRotationDeg", 0f),
+              partOffsetXNorm = n.flt("partOffsetXNorm", 0f),
+              partOffsetYNorm = n.flt("partOffsetYNorm", 0f),
               partPivotX = n.flt("partPivotX", 0.5f),
               partPivotY = n.flt("partPivotY", 0.12f),
               partFlipH = n.bool("partFlipH", false),

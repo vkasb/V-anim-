@@ -662,6 +662,8 @@ object TimelineAndCameraMath {
           widthFactor = el.rigStyle.widthFactor,
           enableSecondarySway = !isCompletelyIdle,
           isSeatedPalthi = isSeatedPalthi,
+          boneScales = el.rigStyle.customBoneScales,
+          boneRotations = el.rigStyle.customBoneRotations,
         )
       } else null
 

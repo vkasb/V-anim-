@@ -536,19 +536,24 @@ object CustomRigEngine {
     val drawH = boneLen * 1.25f * node.partScale.coerceIn(0.15f, 12.0f)
     val drawW = drawH * bmpAspect
     val angleDeg = sb.worldAngleRad * RAD_TO_DEG
+    // Upward-pointing rest bones (e.g., Torso, Neck, Head) have restEndY < restStartY (-90°).
+    // Align them with +90° offset so imported PNGs stand UPRIGHT at 0° rotation instead of flipping 180°!
+    val isUpwardRest = node.endYNorm < node.startYNorm
+    val shiftX = node.partOffsetXNorm * charHeightPx * 0.45f
+    val shiftY = node.partOffsetYNorm * charHeightPx * 0.45f
 
     canvas.save()
     canvas.translate(sb.worldStartX, sb.worldStartY)
-    // Align bone's downward axis (+Y) with worldEnd direction
-    canvas.rotate(angleDeg - 90f)
+    canvas.rotate(if (isUpwardRest) angleDeg + 90f else angleDeg - 90f)
     if (flipX) canvas.scale(-1f, 1f)
+    canvas.translate(shiftX, shiftY)
     // Rotate BEFORE partFlipH so pinch-rotate always matches finger direction!
     canvas.rotate(node.partRotationDeg)
     if (node.partFlipH) canvas.scale(-1f, 1f)
     val left = -drawW * node.partPivotX
     val right = drawW * (1f - node.partPivotX)
-    val top = -drawH * node.partPivotY
-    val bottom = drawH * (1f - node.partPivotY)
+    val top = if (isUpwardRest) -drawH * (1f - node.partPivotY) else -drawH * node.partPivotY
+    val bottom = if (isUpwardRest) drawH * node.partPivotY else drawH * (1f - node.partPivotY)
     canvas.drawBitmap(bmp, null, RectF(left, top, right, bottom), paint)
     canvas.restore()
   }
@@ -764,10 +769,40 @@ object CustomRigEngine {
     RigBoneNode(id = "root", name = "Root Bone", parentId = null, startXNorm = 0.50f, startYNorm = 0.60f, endXNorm = 0.50f, endYNorm = 0.36f, influenceNorm = 0.30f, layerOrder = 0, standardRole = BoneId.TORSO),
   )
 
-  fun defaultStarterDefinition(mode: CustomRigMode = CustomRigMode.FULL_BODY): CustomRigDefinition =
+  fun defaultHumanSideRigNodes(): List<RigBoneNode> = listOf(
+    // 3/4 & Side-view profile skeleton: narrower torso, staggered front/back limbs, forward-pointing feet (+X)
+    RigBoneNode(id = "torso", name = "Torso", parentId = null, startXNorm = 0.48f, startYNorm = 0.56f, endXNorm = 0.50f, endYNorm = 0.34f, influenceNorm = 0.24f, layerOrder = 2, standardRole = BoneId.TORSO, connectedToParent = false),
+    RigBoneNode(id = "neck", name = "Neck", parentId = "torso", startXNorm = 0.50f, startYNorm = 0.34f, endXNorm = 0.51f, endYNorm = 0.27f, influenceNorm = 0.14f, layerOrder = 1, standardRole = BoneId.NECK, connectedToParent = true),
+    RigBoneNode(id = "head", name = "Head", parentId = "neck", startXNorm = 0.51f, startYNorm = 0.27f, endXNorm = 0.52f, endYNorm = 0.09f, influenceNorm = 0.24f, layerOrder = 4, standardRole = BoneId.HEAD, connectedToParent = true),
+    // Far/Back arm (drawn behind torso)
+    RigBoneNode(id = "shoulder_l", name = "Back Shoulder", parentId = "torso", startXNorm = 0.50f, startYNorm = 0.34f, endXNorm = 0.53f, endYNorm = 0.36f, influenceNorm = 0.12f, layerOrder = -2, standardRole = null, connectedToParent = true, swayAmountDeg = 0f),
+    RigBoneNode(id = "arm_l_u", name = "Back Upper Arm", parentId = "shoulder_l", startXNorm = 0.53f, startYNorm = 0.36f, endXNorm = 0.56f, endYNorm = 0.49f, influenceNorm = 0.16f, layerOrder = -2, standardRole = BoneId.UPPER_ARM_L, connectedToParent = true),
+    RigBoneNode(id = "arm_l_l", name = "Back Forearm", parentId = "arm_l_u", startXNorm = 0.56f, startYNorm = 0.49f, endXNorm = 0.61f, endYNorm = 0.61f, influenceNorm = 0.14f, layerOrder = -2, standardRole = BoneId.LOWER_ARM_L, connectedToParent = true),
+    RigBoneNode(id = "hand_l", name = "Back Hand", parentId = "arm_l_l", startXNorm = 0.61f, startYNorm = 0.61f, endXNorm = 0.64f, endYNorm = 0.67f, influenceNorm = 0.11f, layerOrder = -2, standardRole = BoneId.HAND_L, connectedToParent = true),
+    // Near/Front arm (drawn in front of torso)
+    RigBoneNode(id = "shoulder_r", name = "Front Shoulder", parentId = "torso", startXNorm = 0.50f, startYNorm = 0.34f, endXNorm = 0.46f, endYNorm = 0.37f, influenceNorm = 0.12f, layerOrder = 5, standardRole = null, connectedToParent = true, swayAmountDeg = 0f),
+    RigBoneNode(id = "arm_r_u", name = "Front Upper Arm", parentId = "shoulder_r", startXNorm = 0.46f, startYNorm = 0.37f, endXNorm = 0.45f, endYNorm = 0.50f, influenceNorm = 0.16f, layerOrder = 5, standardRole = BoneId.UPPER_ARM_R, connectedToParent = true),
+    RigBoneNode(id = "arm_r_l", name = "Front Forearm", parentId = "arm_r_u", startXNorm = 0.45f, startYNorm = 0.50f, endXNorm = 0.50f, endYNorm = 0.62f, influenceNorm = 0.14f, layerOrder = 5, standardRole = BoneId.LOWER_ARM_R, connectedToParent = true),
+    RigBoneNode(id = "hand_r", name = "Front Hand", parentId = "arm_r_l", startXNorm = 0.50f, startYNorm = 0.62f, endXNorm = 0.54f, endYNorm = 0.68f, influenceNorm = 0.11f, layerOrder = 5, standardRole = BoneId.HAND_R, connectedToParent = true),
+    // Far/Back leg (drawn behind torso)
+    RigBoneNode(id = "hip_l", name = "Back Hip", parentId = "torso", startXNorm = 0.48f, startYNorm = 0.56f, endXNorm = 0.51f, endYNorm = 0.56f, influenceNorm = 0.13f, layerOrder = -1, standardRole = null, connectedToParent = false, swayAmountDeg = 0f),
+    RigBoneNode(id = "leg_l_u", name = "Back Thigh", parentId = "hip_l", startXNorm = 0.51f, startYNorm = 0.56f, endXNorm = 0.54f, endYNorm = 0.74f, influenceNorm = 0.18f, layerOrder = -1, standardRole = BoneId.UPPER_LEG_L, connectedToParent = true),
+    RigBoneNode(id = "leg_l_l", name = "Back Shin", parentId = "leg_l_u", startXNorm = 0.54f, startYNorm = 0.74f, endXNorm = 0.53f, endYNorm = 0.90f, influenceNorm = 0.16f, layerOrder = -1, standardRole = BoneId.LOWER_LEG_L, connectedToParent = true),
+    RigBoneNode(id = "foot_l", name = "Back Foot", parentId = "leg_l_l", startXNorm = 0.53f, startYNorm = 0.90f, endXNorm = 0.62f, endYNorm = 0.95f, influenceNorm = 0.12f, layerOrder = -1, standardRole = BoneId.FOOT_L, connectedToParent = true),
+    // Near/Front leg (drawn in front)
+    RigBoneNode(id = "hip_r", name = "Front Hip", parentId = "torso", startXNorm = 0.48f, startYNorm = 0.56f, endXNorm = 0.46f, endYNorm = 0.56f, influenceNorm = 0.13f, layerOrder = 1, standardRole = null, connectedToParent = false, swayAmountDeg = 0f),
+    RigBoneNode(id = "leg_r_u", name = "Front Thigh", parentId = "hip_r", startXNorm = 0.46f, startYNorm = 0.56f, endXNorm = 0.48f, endYNorm = 0.74f, influenceNorm = 0.18f, layerOrder = 1, standardRole = BoneId.UPPER_LEG_R, connectedToParent = true),
+    RigBoneNode(id = "leg_r_l", name = "Front Shin", parentId = "leg_r_u", startXNorm = 0.48f, startYNorm = 0.74f, endXNorm = 0.46f, endYNorm = 0.90f, influenceNorm = 0.16f, layerOrder = 1, standardRole = BoneId.LOWER_LEG_R, connectedToParent = true),
+    RigBoneNode(id = "foot_r", name = "Front Foot", parentId = "leg_r_l", startXNorm = 0.46f, startYNorm = 0.90f, endXNorm = 0.56f, endYNorm = 0.95f, influenceNorm = 0.12f, layerOrder = 1, standardRole = BoneId.FOOT_R, connectedToParent = true),
+  )
+
+  fun defaultStarterDefinition(
+    mode: CustomRigMode = CustomRigMode.FULL_BODY,
+    isFrontView: Boolean = true,
+  ): CustomRigDefinition =
     CustomRigDefinition(
       mode = mode,
       fullBodyImagePath = null,
-      bones = defaultHumanRigNodes(),
+      bones = if (isFrontView) defaultHumanRigNodes() else defaultHumanSideRigNodes(),
     )
 }

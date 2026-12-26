@@ -9,7 +9,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -41,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Adjust
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.OpenWith
+import androidx.compose.material.icons.filled.PhotoSizeSelectLarge
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.RotateRight
 import androidx.compose.material.icons.filled.Save
@@ -104,6 +105,7 @@ import androidx.compose.ui.unit.sp
 import com.example.studio.data.CustomCharacterRepository
 import com.example.studio.model.BoneId
 import com.example.studio.model.CharacterAction
+import com.example.studio.model.CharacterViewData
 import com.example.studio.model.CustomCharacterTemplate
 import com.example.studio.model.CustomCreatorKind
 import com.example.studio.model.CustomRigDefinition
@@ -113,7 +115,6 @@ import com.example.studio.model.RigBoneNode
 import com.example.studio.model.UpperBodyAction
 import com.example.studio.rig.ChromaToonsRigEngine
 import com.example.studio.rig.CustomRigEngine
-import com.example.studio.rig.CustomSpriteSheetCache
 import com.example.studio.rig.RigHitResult
 import com.example.studio.rig.SkeletonPose
 import com.example.studio.rig.SolvedRigBone
@@ -137,21 +138,23 @@ import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private enum class RigEditorTab(val label: String, val icon: ImageVector) {
   MOVE("Move", Icons.Default.OpenWith),
+  SIZE("Size", Icons.Default.PhotoSizeSelectLarge),
   ROTATE("Rotate", Icons.Default.RotateRight),
+  PIVOT("Pivot", Icons.Default.Adjust),
   RIG("Rig", Icons.Default.AccountTree),
-  PART("Part", Icons.Default.Layers),
   POSE("Pose", Icons.Default.TouchApp),
 }
 
-private enum class RigPartSliderMode(val label: String) {
-  SCALE("Scale"),
-  ROT("Rot"),
-  LAYER("Layer"),
+private enum class RigTransformTarget(val label: String) {
+  BONE("Bone"),
+  PNG("PNG"),
 }
 
 private enum class RigTestPose(val label: String) {
@@ -163,31 +166,60 @@ private enum class RigTestPose(val label: String) {
 }
 
 private enum class RigStarterKind(val label: String) {
-  HUMAN("Human"),
+  HUMAN("Human (Front)"),
+  HUMAN_SIDE("Human (Side 3/4)"),
   ANIMAL("Animal"),
   BIRD("Bird"),
   BLANK("Blank"),
 }
 
 /**
- * Dedicated standalone Custom Rig Editor where users upload a Full-Body PNG or individual
- * Multi-Part PNGs, drag/pinch-zoom to place custom parent-child bones directly on the artwork,
- * tune mesh influence radius, test live poses, and save directly into the character library.
+ * Dedicated standalone Custom Rig Editor matching Character Creator's compact 2-toolbar layout:
+ * - Dual-View (Side / 3/4 + Front) authoring and unique-name saving into one character template.
+ * - Independent Bone vs PNG transform mode (move, scale, rotate attached PNGs without moving bones).
+ * - Slim top X & right Y sliders on the preview canvas + single-line 1-point step arrows below.
  */
 @Composable
 fun CustomRigEditorScreen(
   initialTemplate: CustomCharacterTemplate? = null,
+  existingCharacters: List<CustomCharacterTemplate> = emptyList(),
   onSaveAndImport: (CustomCharacterTemplate, addToStage: Boolean) -> Unit,
   onDismiss: () -> Unit,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
 
-  var rigDef by remember(initialTemplate?.id) {
+  var activeIsFront by remember(initialTemplate?.id) {
     mutableStateOf(
-      initialTemplate?.customRig?.takeIf { it.bones.isNotEmpty() }
-        ?: CustomRigEngine.defaultStarterDefinition(CustomRigMode.FULL_BODY),
+      when {
+        initialTemplate == null -> true
+        initialTemplate.supportsView(initialTemplate.defaultFrontView) -> initialTemplate.defaultFrontView
+        initialTemplate.supportsView(true) -> true
+        else -> false
+      },
     )
+  }
+  var sideEnabled by remember(initialTemplate?.id) {
+    mutableStateOf(initialTemplate?.supportsView(false) ?: false)
+  }
+  var frontEnabled by remember(initialTemplate?.id) {
+    mutableStateOf(initialTemplate?.supportsView(true) ?: true)
+  }
+  var sideViewRig by remember(initialTemplate?.id) {
+    mutableStateOf(
+      initialTemplate?.takeIf { it.supportsView(false) }?.viewDataFor(false)?.customRig?.takeIf { it.bones.isNotEmpty() }
+        ?: CustomRigEngine.defaultStarterDefinition(CustomRigMode.FULL_BODY, isFrontView = false),
+    )
+  }
+  var frontViewRig by remember(initialTemplate?.id) {
+    mutableStateOf(
+      initialTemplate?.takeIf { it.supportsView(true) }?.viewDataFor(true)?.customRig?.takeIf { it.bones.isNotEmpty() }
+        ?: CustomRigEngine.defaultStarterDefinition(CustomRigMode.FULL_BODY, isFrontView = true),
+    )
+  }
+
+  var rigDef by remember(initialTemplate?.id) {
+    mutableStateOf(if (activeIsFront) frontViewRig else sideViewRig)
   }
   val undoStack = remember { mutableStateListOf<CustomRigDefinition>() }
   val redoStack = remember { mutableStateListOf<CustomRigDefinition>() }
@@ -195,8 +227,7 @@ fun CustomRigEditorScreen(
     mutableStateOf(rigDef.bones.firstOrNull()?.id)
   }
   var activeTab by remember { mutableStateOf(RigEditorTab.MOVE) }
-  var partSliderMode by remember { mutableStateOf(RigPartSliderMode.SCALE) }
-  var moveAxisIsY by remember { mutableStateOf(false) }
+  var transformTarget by remember { mutableStateOf(RigTransformTarget.BONE) }
   var isPanelExpanded by remember { mutableStateOf(true) }
   var showBonePickerMenu by remember { mutableStateOf(false) }
   var testPose by remember { mutableStateOf(RigTestPose.REST) }
@@ -218,17 +249,21 @@ fun CustomRigEditorScreen(
   var showSaveDialog by remember { mutableStateOf(false) }
   var saveName by remember(initialTemplate?.id) { mutableStateOf(initialTemplate?.name ?: "My Custom Rig") }
   var saveRole by remember(initialTemplate?.id) { mutableStateOf(initialTemplate?.roleTag ?: "Custom Rig") }
+  var saveIncludeSide by remember(initialTemplate?.id) { mutableStateOf(sideEnabled) }
+  var saveIncludeFront by remember(initialTemplate?.id) { mutableStateOf(frontEnabled) }
   var toastMsg by remember { mutableStateOf<String?>(null) }
 
   val latestRigDef by rememberUpdatedState(rigDef)
   val latestSelectedBoneId by rememberUpdatedState(selectedBoneId)
   val latestActiveTab by rememberUpdatedState(activeTab)
+  val latestTransformTarget by rememberUpdatedState(transformTarget)
   val latestViewZoom by rememberUpdatedState(viewZoom)
   val latestViewPan by rememberUpdatedState(viewPan)
   val latestFrame by rememberUpdatedState(lastFrame)
   val latestSolved by rememberUpdatedState(lastSolved)
   val latestTestRotOffsets by rememberUpdatedState(testRotOffsets)
   val latestIsAddTapMode by rememberUpdatedState(isAddTapMode)
+  val latestCanvasHeight by rememberUpdatedState(canvasSize.height.toFloat().coerceAtLeast(100f))
 
   val selectedBone = rigDef.bones.firstOrNull { it.id == selectedBoneId }
 
@@ -240,13 +275,59 @@ fun CustomRigEditorScreen(
       redoStack.clear()
     }
     rigDef = next
+    if (activeIsFront) frontViewRig = next else sideViewRig = next
   }
 
-  fun updateBone(boneId: String, recordUndo: Boolean = false, syncChildren: Boolean = true, transform: (RigBoneNode) -> RigBoneNode) {
+  fun updateBone(
+    boneId: String,
+    recordUndo: Boolean = false,
+    syncChildren: Boolean = true,
+    transform: (RigBoneNode) -> RigBoneNode,
+  ) {
     val cur = latestRigDef
     val updated = cur.bones.map { if (it.id == boneId) transform(it) else it }
     val finalBones = if (syncChildren) CustomRigEngine.syncConnectedBoneChain(updated, boneId) else updated
     commitRig(cur.copy(bones = finalBones), recordUndo = recordUndo)
+  }
+
+  fun scaleBoneLength(node: RigBoneNode, scaleFactor: Float): RigBoneNode {
+    val dx = node.endXNorm - node.startXNorm
+    val dy = node.endYNorm - node.startYNorm
+    val len = hypot(dx, dy).coerceAtLeast(0.01f)
+    val nextLen = (len * scaleFactor).coerceIn(0.03f, 0.70f)
+    val ux = dx / len
+    val uy = dy / len
+    return node.copy(
+      endXNorm = (node.startXNorm + ux * nextLen).coerceIn(0.01f, 0.99f),
+      endYNorm = (node.startYNorm + uy * nextLen).coerceIn(0.01f, 0.99f),
+    )
+  }
+
+  fun setBoneLength(node: RigBoneNode, targetLen: Float): RigBoneNode {
+    val dx = node.endXNorm - node.startXNorm
+    val dy = node.endYNorm - node.startYNorm
+    val len = hypot(dx, dy).coerceAtLeast(0.001f)
+    val nextLen = targetLen.coerceIn(0.03f, 0.70f)
+    val ux = dx / len
+    val uy = dy / len
+    return node.copy(
+      endXNorm = (node.startXNorm + ux * nextLen).coerceIn(0.01f, 0.99f),
+      endYNorm = (node.startYNorm + uy * nextLen).coerceIn(0.01f, 0.99f),
+    )
+  }
+
+  fun switchRigView(toFront: Boolean) {
+    if (toFront == activeIsFront) return
+    if (activeIsFront) frontViewRig = rigDef else sideViewRig = rigDef
+    if (toFront) frontEnabled = true else sideEnabled = true
+    activeIsFront = toFront
+    val targetRig = if (toFront) frontViewRig else sideViewRig
+    rigDef = targetRig
+    selectedBoneId = targetRig.bones.firstOrNull()?.id
+    undoStack.clear()
+    redoStack.clear()
+    testRotOffsets = emptyMap()
+    toastMsg = if (toFront) "Switched to Front View rig" else "Switched to Side / 3/4 View rig"
   }
 
   LaunchedEffect(testPose) {
@@ -279,6 +360,7 @@ fun CustomRigEditorScreen(
         }
         if (saved != null) {
           commitRig(latestRigDef.copy(mode = CustomRigMode.FULL_BODY, fullBodyImagePath = saved), recordUndo = true)
+          transformTarget = RigTransformTarget.BONE
           toastMsg = "Full-body PNG loaded — drag bones onto joints"
         } else {
           toastMsg = "Could not load image"
@@ -297,13 +379,55 @@ fun CustomRigEditorScreen(
           CustomCharacterRepository.importCustomRigPng(context, uri, "part_$targetId")
         }
         if (saved != null) {
-          updateBone(targetId, recordUndo = true) { it.copy(partImagePath = saved, visible = true) }
-          toastMsg = "Part PNG attached to bone"
+          updateBone(targetId, recordUndo = true, syncChildren = false) {
+            it.copy(partImagePath = saved, visible = true, partOffsetXNorm = 0f, partOffsetYNorm = 0f, partRotationDeg = 0f)
+          }
+          commitRig(latestRigDef.copy(mode = CustomRigMode.MULTI_PART), recordUndo = false)
+          transformTarget = RigTransformTarget.PNG
+          toastMsg = "Part PNG attached — drag/pinch to adjust PNG"
         } else {
           toastMsg = "Could not load image"
         }
       }
     }
+  }
+
+  fun buildFinalTemplate(
+    nameInput: String,
+    roleInput: String,
+    includeSide: Boolean,
+    includeFront: Boolean,
+  ): CustomCharacterTemplate {
+    val finalSideRig = if (activeIsFront) sideViewRig else rigDef
+    val finalFrontRig = if (activeIsFront) rigDef else frontViewRig
+    val keepSide = includeSide || !includeFront
+    val keepFront = includeFront
+    val primaryFront = when {
+      activeIsFront && keepFront -> true
+      !activeIsFront && keepSide -> false
+      keepSide -> false
+      else -> true
+    }
+    val sideVd = CharacterViewData(baseTemplateId = null, customRig = finalSideRig)
+    val frontVd = CharacterViewData(baseTemplateId = null, customRig = finalFrontRig)
+    val primaryRig = if (primaryFront) finalFrontRig else finalSideRig
+
+    return (initialTemplate ?: CustomCharacterTemplate(name = nameInput)).copy(
+      name = nameInput.trim().ifBlank { "My Custom Rig" },
+      roleTag = roleInput.trim().ifBlank { "Custom Rig" },
+      categoryKind = initialTemplate?.categoryKind ?: CustomCreatorKind.HUMAN,
+      baseTemplateId = null,
+      parts = emptyList(),
+      boneXOffsets = emptyMap(),
+      boneYOffsets = emptyMap(),
+      boneScales = emptyMap(),
+      boneRotations = emptyMap(),
+      customBones = emptyList(),
+      customRig = primaryRig,
+      frontViewData = if (keepFront) frontVd else null,
+      sideViewData = if (keepSide) sideVd else null,
+      defaultFrontView = primaryFront,
+    )
   }
 
   BackHandler { onDismiss() }
@@ -315,33 +439,44 @@ fun CustomRigEditorScreen(
       .windowInsetsPadding(WindowInsets.safeDrawing)
       .navigationBarsPadding(),
   ) {
-    // 1. Top Bar
+    // 1. Slim Top Bar (Close + Dual-View Pills + Undo/Redo + Save)
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .height(52.dp)
+        .height(50.dp)
         .background(StudioSurface)
         .border(0.5.dp, StudioBorder)
-        .padding(horizontal = 4.dp),
+        .padding(horizontal = 2.dp),
       verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
       IconButton(onClick = onDismiss, modifier = Modifier.testTag("rig_editor_close")) {
         Icon(Icons.Default.Close, contentDescription = "Close Custom Rig Editor", tint = RoseAlert)
       }
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          "Custom Rig Editor",
-          color = TextPrimary,
-          fontSize = 14.sp,
-          fontWeight = FontWeight.Bold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
+      Row(
+        modifier = Modifier.weight(1f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+      ) {
+        FilterChip(
+          selected = !activeIsFront,
+          onClick = { switchRigView(toFront = false) },
+          label = { Text(if (sideEnabled) "Side ●" else "Side", fontSize = 10.sp, maxLines = 1) },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = CyanElectric,
+            selectedLabelColor = StudioVoid,
+          ),
+          modifier = Modifier.testTag("rig_view_side"),
         )
-        Text(
-          "${rigDef.mode.label} • ${rigDef.bones.size} bones",
-          color = CyanElectric,
-          fontSize = 10.sp,
-          maxLines = 1,
+        FilterChip(
+          selected = activeIsFront,
+          onClick = { switchRigView(toFront = true) },
+          label = { Text(if (frontEnabled) "Front ●" else "Front", fontSize = 10.sp, maxLines = 1) },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = VioletRig,
+            selectedLabelColor = TextPrimary,
+          ),
+          modifier = Modifier.testTag("rig_view_front"),
         )
       }
       IconButton(
@@ -349,7 +484,9 @@ fun CustomRigEditorScreen(
         onClick = {
           if (undoStack.isNotEmpty()) {
             redoStack.add(rigDef)
-            rigDef = undoStack.removeAt(undoStack.lastIndex)
+            val prev = undoStack.removeAt(undoStack.lastIndex)
+            rigDef = prev
+            if (activeIsFront) frontViewRig = prev else sideViewRig = prev
           }
         },
         modifier = Modifier.testTag("rig_editor_undo"),
@@ -366,7 +503,9 @@ fun CustomRigEditorScreen(
         onClick = {
           if (redoStack.isNotEmpty()) {
             undoStack.add(rigDef)
-            rigDef = redoStack.removeAt(redoStack.lastIndex)
+            val next = redoStack.removeAt(redoStack.lastIndex)
+            rigDef = next
+            if (activeIsFront) frontViewRig = next else sideViewRig = next
           }
         },
         modifier = Modifier.testTag("rig_editor_redo"),
@@ -379,115 +518,28 @@ fun CustomRigEditorScreen(
         )
       }
       Button(
-        onClick = { showSaveDialog = true },
+        onClick = {
+          if (activeIsFront) frontViewRig = rigDef else sideViewRig = rigDef
+          saveIncludeSide = sideEnabled
+          saveIncludeFront = frontEnabled
+          showSaveDialog = true
+        },
         colors = ButtonDefaults.buttonColors(containerColor = EmeraldAudio, contentColor = StudioVoid),
         shape = RoundedCornerShape(8.dp),
-        modifier = Modifier.padding(end = 6.dp).testTag("rig_editor_save"),
+        modifier = Modifier.padding(end = 4.dp).testTag("rig_editor_save"),
       ) {
-        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(4.dp))
-        Text("Save", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(3.dp))
+        Text("Save", fontSize = 11.sp, fontWeight = FontWeight.Bold)
       }
     }
 
-    // 2. Compact Mode & Upload Toolbar
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .background(StudioSurfaceElevated)
-        .horizontalScroll(rememberScrollState())
-        .padding(horizontal = 8.dp, vertical = 4.dp),
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      CustomRigMode.entries.forEach { mode ->
-        FilterChip(
-          selected = rigDef.mode == mode,
-          onClick = { commitRig(rigDef.copy(mode = mode), recordUndo = true) },
-          label = { Text(mode.label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
-          colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = VioletRig,
-            selectedLabelColor = TextPrimary,
-          ),
-          modifier = Modifier.testTag("rig_mode_${mode.name.lowercase()}"),
-        )
-      }
-
-      Box {
-        FilterChip(
-          selected = false,
-          onClick = { showStarterMenu = true },
-          label = { Text("Starter ▾", fontSize = 11.sp) },
-          modifier = Modifier.testTag("rig_starter_menu"),
-        )
-        DropdownMenu(
-          expanded = showStarterMenu,
-          onDismissRequest = { showStarterMenu = false },
-          containerColor = StudioSurfaceElevated,
-        ) {
-          RigStarterKind.entries.forEach { starter ->
-            DropdownMenuItem(
-              text = { Text("${starter.label} Rig", color = TextPrimary, fontSize = 12.sp) },
-              onClick = {
-                showStarterMenu = false
-                val bones = when (starter) {
-                  RigStarterKind.HUMAN -> CustomRigEngine.defaultHumanRigNodes()
-                  RigStarterKind.ANIMAL -> CustomRigEngine.defaultAnimalRigNodes()
-                  RigStarterKind.BIRD -> CustomRigEngine.defaultBirdRigNodes()
-                  RigStarterKind.BLANK -> CustomRigEngine.defaultBlankRigNodes()
-                }
-                testRotOffsets = emptyMap()
-                commitRig(rigDef.copy(bones = bones), recordUndo = true)
-                selectedBoneId = bones.firstOrNull()?.id
-                toastMsg = "${starter.label} starter skeleton loaded"
-              },
-            )
-          }
-        }
-      }
-
-      FilterChip(
-        selected = true,
-        onClick = {
-          val req = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-          if (rigDef.mode == CustomRigMode.FULL_BODY) fullBodyPicker.launch(req) else partPngPicker.launch(req)
-        },
-        leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp)) },
-        label = {
-          Text(
-            if (rigDef.mode == CustomRigMode.FULL_BODY) "Upload Body PNG" else "Upload Part PNG",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-          )
-        },
-        colors = FilterChipDefaults.filterChipColors(
-          selectedContainerColor = CyanElectric.copy(alpha = 0.22f),
-          selectedLabelColor = CyanElectric,
-          selectedLeadingIconColor = CyanElectric,
-        ),
-        modifier = Modifier.testTag("rig_upload_png"),
-      )
-
-      FilterChip(
-        selected = isAddTapMode,
-        onClick = { isAddTapMode = !isAddTapMode },
-        leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
-        label = { Text(if (isAddTapMode) "Tap Canvas..." else "Tap-Add", fontSize = 11.sp) },
-        colors = FilterChipDefaults.filterChipColors(
-          selectedContainerColor = AmberKeyframe.copy(alpha = 0.25f),
-          selectedLabelColor = AmberKeyframe,
-          selectedLeadingIconColor = AmberKeyframe,
-        ),
-        modifier = Modifier.testTag("rig_tap_add_toggle"),
-      )
-    }
-
-    // 3. Main Interactive Rig Canvas
+    // 2. Main Interactive Rig Canvas
     Box(
       modifier = Modifier
         .weight(1f)
         .fillMaxWidth()
-        .padding(6.dp)
+        .padding(4.dp)
         .clip(RoundedCornerShape(14.dp))
         .border(1.dp, if (isAddTapMode) AmberKeyframe else StudioSurfaceHighest, RoundedCornerShape(14.dp))
         .onSizeChanged { canvasSize = it }
@@ -514,31 +566,50 @@ fun CustomRigEditorScreen(
               val ev = awaitPointerEvent()
               val pressed = ev.changes.filter { it.pressed }
               if (pressed.isEmpty()) {
-                // Single tap on empty canvas while Tap-Add mode is enabled -> spawn child bone
-                if (!isMulti && !dragStarted && latestIsAddTapMode) {
+                if (!isMulti && !dragStarted) {
                   val w = toWorld(downPos)
-                  val f = latestFrame
-                  val fw = f.width().coerceAtLeast(16f)
-                  val fh = f.height().coerceAtLeast(16f)
-                  val nx = ((w.x - f.left) / fw).coerceIn(0.02f, 0.98f)
-                  val ny = ((w.y - f.top) / fh).coerceIn(0.02f, 0.98f)
-                  val parentId = latestSelectedBoneId
-                  val newId = "b_${UUID.randomUUID().toString().take(6)}"
-                  val newNode = RigBoneNode(
-                    id = newId,
-                    name = "Bone ${latestRigDef.bones.size + 1}",
-                    parentId = parentId,
-                    startXNorm = nx,
-                    startYNorm = ny,
-                    endXNorm = nx,
-                    endYNorm = (ny - 0.14f).coerceAtLeast(0.02f),
-                    influenceNorm = 0.18f,
-                    layerOrder = latestRigDef.bones.firstOrNull { it.id == parentId }?.layerOrder ?: 0,
-                  )
-                  commitRig(latestRigDef.copy(bones = latestRigDef.bones + newNode), recordUndo = true)
-                  selectedBoneId = newId
-                  isAddTapMode = false
-                  toastMsg = "Added ${newNode.name}"
+                  if (latestIsAddTapMode) {
+                    val f = latestFrame
+                    val fw = f.width().coerceAtLeast(16f)
+                    val fh = f.height().coerceAtLeast(16f)
+                    val nx = ((w.x - f.left) / fw).coerceIn(0.02f, 0.98f)
+                    val ny = ((w.y - f.top) / fh).coerceIn(0.02f, 0.98f)
+                    val parentId = latestSelectedBoneId
+                    val newId = "b_${UUID.randomUUID().toString().take(6)}"
+                    val newNode = RigBoneNode(
+                      id = newId,
+                      name = "Bone ${latestRigDef.bones.size + 1}",
+                      parentId = parentId,
+                      startXNorm = nx,
+                      startYNorm = ny,
+                      endXNorm = nx,
+                      endYNorm = (ny - 0.14f).coerceAtLeast(0.02f),
+                      influenceNorm = 0.18f,
+                      layerOrder = latestRigDef.bones.firstOrNull { it.id == parentId }?.layerOrder ?: 0,
+                    )
+                    commitRig(latestRigDef.copy(bones = latestRigDef.bones + newNode), recordUndo = true)
+                    selectedBoneId = newId
+                    isAddTapMode = false
+                    toastMsg = "Added ${newNode.name}"
+                  } else {
+                    val tapHit = CustomRigEngine.hitTestRigHandle(
+                      touchX = w.x,
+                      touchY = w.y,
+                      solved = latestSolved,
+                      handleRadiusPx = 48f / latestViewZoom.coerceAtLeast(0.6f),
+                    )
+                    val hitBoneId = when (tapHit) {
+                      is RigHitResult.StartHandle -> tapHit.boneId
+                      is RigHitResult.EndHandle -> tapHit.boneId
+                      is RigHitResult.BoneBody -> tapHit.boneId
+                      null -> null
+                    }
+                    if (hitBoneId != null) {
+                      selectedBoneId = hitBoneId
+                      val bName = latestRigDef.bones.firstOrNull { it.id == hitBoneId }?.name ?: "Bone"
+                      toastMsg = "Selected: $bName"
+                    }
+                  }
                 }
                 break
               }
@@ -549,12 +620,30 @@ fun CustomRigEditorScreen(
                 val pan = ev.calculatePan()
                 val rot = ev.calculateRotation()
                 val targetId = latestSelectedBoneId
-                if (latestActiveTab == RigEditorTab.PART && targetId != null && (rot != 0f || abs(z - 1f) > 0.005f)) {
-                  updateBone(targetId, recordUndo = false) { b ->
+                val curBone = latestRigDef.bones.firstOrNull { it.id == targetId }
+                if (latestTransformTarget == RigTransformTarget.PNG && curBone != null && curBone.hasPartPng() && (rot != 0f || abs(z - 1f) > 0.005f)) {
+                  if (!undoSaved) {
+                    undoSaved = true
+                    if (undoStack.size >= 30) undoStack.removeAt(0)
+                    undoStack.add(latestRigDef)
+                    redoStack.clear()
+                  }
+                  updateBone(curBone.id, recordUndo = false, syncChildren = false) { b ->
                     b.copy(
                       partScale = (b.partScale * z).coerceIn(0.15f, 12.0f),
                       partRotationDeg = CustomRigEngine.wrapDeg(b.partRotationDeg + rot),
                     )
+                  }
+                } else if (latestTransformTarget == RigTransformTarget.BONE && curBone != null && (rot != 0f || abs(z - 1f) > 0.005f) && latestActiveTab != RigEditorTab.POSE) {
+                  if (!undoSaved) {
+                    undoSaved = true
+                    if (undoStack.size >= 30) undoStack.removeAt(0)
+                    undoStack.add(latestRigDef)
+                    redoStack.clear()
+                  }
+                  updateBone(curBone.id, recordUndo = false, syncChildren = true) { b ->
+                    val scaled = if (abs(z - 1f) > 0.005f) scaleBoneLength(b, z) else b
+                    if (abs(rot) > 0.1f) CustomRigEngine.rotateBoneBy(scaled, rot) else scaled
                   }
                 } else {
                   viewZoom = (latestViewZoom * z).coerceIn(0.5f, 5.0f)
@@ -576,72 +665,108 @@ fun CustomRigEditorScreen(
                     touchX = worldStart.x,
                     touchY = worldStart.y,
                     solved = latestSolved,
-                    handleRadiusPx = 46f / latestViewZoom.coerceAtLeast(0.6f),
+                    handleRadiusPx = 48f / latestViewZoom.coerceAtLeast(0.6f),
                   )
-                  when (val h = dragHit) {
-                    is RigHitResult.StartHandle -> selectedBoneId = h.boneId
-                    is RigHitResult.EndHandle -> selectedBoneId = h.boneId
-                    is RigHitResult.BoneBody -> selectedBoneId = h.boneId
-                    null -> Unit
+                  if (latestTransformTarget == RigTransformTarget.BONE) {
+                    when (val h = dragHit) {
+                      is RigHitResult.StartHandle -> selectedBoneId = h.boneId
+                      is RigHitResult.EndHandle -> selectedBoneId = h.boneId
+                      is RigHitResult.BoneBody -> selectedBoneId = h.boneId
+                      null -> Unit
+                    }
                   }
                 }
 
                 if (dragStarted) {
-                  val h = dragHit
-                  if (h != null) {
-                    val f = latestFrame
-                    val fw = f.width().coerceAtLeast(16f)
-                    val fh = f.height().coerceAtLeast(16f)
-                    val z = latestViewZoom.coerceAtLeast(0.4f)
-                    val wCur = toWorld(curPos)
-                    if (latestActiveTab == RigEditorTab.POSE) {
-                      val bId = when (h) {
-                        is RigHitResult.StartHandle -> h.boneId
-                        is RigHitResult.EndHandle -> h.boneId
-                        is RigHitResult.BoneBody -> h.boneId
-                      }
-                      val sb = latestSolved[bId]
-                      if (sb != null) {
-                        val curAng = atan2(wCur.y - sb.worldStartY, wCur.x - sb.worldStartX) * (180f / PI.toFloat())
-                        val restDeg = sb.restAngleRad * (180f / PI.toFloat())
-                        val targetDeg = CustomRigEngine.wrapDeg(curAng - restDeg).coerceIn(-150f, 150f)
-                        testRotOffsets = latestTestRotOffsets + (bId to targetDeg)
-                      }
-                    } else {
+                  val z = latestViewZoom.coerceAtLeast(0.4f)
+                  if (latestActiveTab == RigEditorTab.POSE && dragHit != null) {
+                    val h = dragHit!!
+                    val bId = when (h) {
+                      is RigHitResult.StartHandle -> h.boneId
+                      is RigHitResult.EndHandle -> h.boneId
+                      is RigHitResult.BoneBody -> h.boneId
+                    }
+                    val sb = latestSolved[bId]
+                    if (sb != null) {
+                      val wCur = toWorld(curPos)
+                      val curAng = atan2(wCur.y - sb.worldStartY, wCur.x - sb.worldStartX) * (180f / PI.toFloat())
+                      val restDeg = sb.restAngleRad * (180f / PI.toFloat())
+                      val targetDeg = CustomRigEngine.wrapDeg(curAng - restDeg).coerceIn(-150f, 150f)
+                      testRotOffsets = latestTestRotOffsets + (bId to targetDeg)
+                    }
+                    ev.changes.forEach { it.consume() }
+                  } else if (latestTransformTarget == RigTransformTarget.PNG) {
+                    val bId = latestSelectedBoneId
+                    val curBone = latestRigDef.bones.firstOrNull { it.id == bId }
+                    val sb = if (bId != null) latestSolved[bId] else null
+                    if (curBone != null && curBone.hasPartPng() && sb != null) {
                       if (!undoSaved) {
                         undoSaved = true
                         if (undoStack.size >= 30) undoStack.removeAt(0)
                         undoStack.add(latestRigDef)
                         redoStack.clear()
                       }
-                      val dnx = (delta.x / z) / fw
-                      val dny = (delta.y / z) / fh
-                      when (h) {
-                        is RigHitResult.StartHandle -> {
-                          updateBone(h.boneId, recordUndo = false) { b ->
-                            b.copy(
-                              startXNorm = (b.startXNorm + dnx).coerceIn(0.01f, 0.99f),
-                              startYNorm = (b.startYNorm + dny).coerceIn(0.01f, 0.99f),
-                            )
-                          }
+                      val dxWorld = delta.x / z
+                      val dyWorld = delta.y / z
+                      val isUpwardRest = curBone.endYNorm < curBone.startYNorm
+                      val angleDeg = sb.worldAngleRad * (180f / PI.toFloat())
+                      val baseRotDeg = if (isUpwardRest) angleDeg + 90f else angleDeg - 90f
+                      val negRad = -baseRotDeg * (PI.toFloat() / 180f)
+                      val localDx = dxWorld * cos(negRad) - dyWorld * sin(negRad)
+                      val localDy = dxWorld * sin(negRad) + dyWorld * cos(negRad)
+                      val denom = (latestCanvasHeight * 0.80f * 0.45f).coerceAtLeast(30f)
+                      updateBone(curBone.id, recordUndo = false, syncChildren = false) { b ->
+                        b.copy(
+                          partOffsetXNorm = (b.partOffsetXNorm + localDx / denom).coerceIn(-2.5f, 2.5f),
+                          partOffsetYNorm = (b.partOffsetYNorm + localDy / denom).coerceIn(-2.5f, 2.5f),
+                        )
+                      }
+                      ev.changes.forEach { it.consume() }
+                    } else if (delta != Offset.Zero) {
+                      viewPan = Offset(
+                        x = (latestViewPan.x + delta.x).coerceIn(-900f, 900f),
+                        y = (latestViewPan.y + delta.y).coerceIn(-900f, 900f),
+                      )
+                      ev.changes.forEach { it.consume() }
+                    }
+                  } else if (dragHit != null) {
+                    val h = dragHit!!
+                    val f = latestFrame
+                    val fw = f.width().coerceAtLeast(16f)
+                    val fh = f.height().coerceAtLeast(16f)
+                    if (!undoSaved) {
+                      undoSaved = true
+                      if (undoStack.size >= 30) undoStack.removeAt(0)
+                      undoStack.add(latestRigDef)
+                      redoStack.clear()
+                    }
+                    val dnx = (delta.x / z) / fw
+                    val dny = (delta.y / z) / fh
+                    when (h) {
+                      is RigHitResult.StartHandle -> {
+                        updateBone(h.boneId, recordUndo = false) { b ->
+                          b.copy(
+                            startXNorm = (b.startXNorm + dnx).coerceIn(0.01f, 0.99f),
+                            startYNorm = (b.startYNorm + dny).coerceIn(0.01f, 0.99f),
+                          )
                         }
-                        is RigHitResult.EndHandle -> {
-                          updateBone(h.boneId, recordUndo = false) { b ->
-                            b.copy(
-                              endXNorm = (b.endXNorm + dnx).coerceIn(0.01f, 0.99f),
-                              endYNorm = (b.endYNorm + dny).coerceIn(0.01f, 0.99f),
-                            )
-                          }
+                      }
+                      is RigHitResult.EndHandle -> {
+                        updateBone(h.boneId, recordUndo = false) { b ->
+                          b.copy(
+                            endXNorm = (b.endXNorm + dnx).coerceIn(0.01f, 0.99f),
+                            endYNorm = (b.endYNorm + dny).coerceIn(0.01f, 0.99f),
+                          )
                         }
-                        is RigHitResult.BoneBody -> {
-                          updateBone(h.boneId, recordUndo = false) { b ->
-                            b.copy(
-                              startXNorm = (b.startXNorm + dnx).coerceIn(0.01f, 0.99f),
-                              startYNorm = (b.startYNorm + dny).coerceIn(0.01f, 0.99f),
-                              endXNorm = (b.endXNorm + dnx).coerceIn(0.01f, 0.99f),
-                              endYNorm = (b.endYNorm + dny).coerceIn(0.01f, 0.99f),
-                            )
-                          }
+                      }
+                      is RigHitResult.BoneBody -> {
+                        updateBone(h.boneId, recordUndo = false) { b ->
+                          b.copy(
+                            startXNorm = (b.startXNorm + dnx).coerceIn(0.01f, 0.99f),
+                            startYNorm = (b.startYNorm + dny).coerceIn(0.01f, 0.99f),
+                            endXNorm = (b.endXNorm + dnx).coerceIn(0.01f, 0.99f),
+                            endYNorm = (b.endYNorm + dny).coerceIn(0.01f, 0.99f),
+                          )
                         }
                       }
                     }
@@ -653,8 +778,6 @@ fun CustomRigEditorScreen(
                     )
                     ev.changes.forEach { it.consume() }
                   }
-                } else {
-                  // Tap selection check on lift handled cleanly
                 }
               }
             }
@@ -684,9 +807,9 @@ fun CustomRigEditorScreen(
 
         val activePose: SkeletonPose? = when (testPose) {
           RigTestPose.REST -> null
-          RigTestPose.WALK -> ChromaToonsRigEngine.evaluateProceduralPose(CharacterAction.WALK, animTimeMs, 0f, true)
-          RigTestPose.WAVE -> ChromaToonsRigEngine.evaluateProceduralPose(CharacterAction.WAVE, animTimeMs, 0f, true)
-          RigTestPose.TALK -> ChromaToonsRigEngine.evaluateProceduralPose(CharacterAction.TALKING, animTimeMs, 0.5f, true)
+          RigTestPose.WALK -> ChromaToonsRigEngine.evaluateProceduralPose(CharacterAction.WALK, animTimeMs, 0f, activeIsFront)
+          RigTestPose.WAVE -> ChromaToonsRigEngine.evaluateProceduralPose(CharacterAction.WAVE, animTimeMs, 0f, activeIsFront)
+          RigTestPose.TALK -> ChromaToonsRigEngine.evaluateProceduralPose(CharacterAction.TALKING, animTimeMs, 0.5f, activeIsFront)
           RigTestPose.PALTHI -> ChromaToonsRigEngine.evaluateDualBodyPose(
             fullAction = CharacterAction.IDLE,
             fullElapsedMs = animTimeMs,
@@ -694,7 +817,7 @@ fun CustomRigEditorScreen(
             upperElapsedMs = animTimeMs,
             lowerAction = LowerBodyAction.SIT_PALTHI,
             lowerElapsedMs = animTimeMs,
-            isFrontView = true,
+            isFrontView = activeIsFront,
           )
         }
 
@@ -737,7 +860,7 @@ fun CustomRigEditorScreen(
           modifier = Modifier.align(Alignment.Center).padding(16.dp),
         ) {
           Text(
-            "Upload Body PNG (or switch to Multi-Part)\nthen drag cyan/amber dots onto joints",
+            "Upload Body PNG or attach Part PNG\nthen tap bone & switch Bone / PNG",
             color = TextSecondary,
             fontSize = 11.sp,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -745,21 +868,39 @@ fun CustomRigEditorScreen(
         }
       }
 
+      // Slim top X & right Y sliders on preview canvas (bound to Bone OR PNG based on active target!)
       selectedBone?.let { sb ->
-        CanvasPositionControlsOverlay(
-          xValue = sb.startXNorm,
-          yValue = sb.startYNorm,
-          xRange = 0.01f..0.99f,
-          yRange = 0.01f..0.99f,
-          accentColor = if (activeTab == RigEditorTab.RIG) VioletRig else CyanElectric,
-          testTagPrefix = "rig_canvas",
-          onSetX = { nx ->
-            updateBone(sb.id, recordUndo = false) { CustomRigEngine.translateBone(it, nx - it.startXNorm, 0f) }
-          },
-          onSetY = { ny ->
-            updateBone(sb.id, recordUndo = false) { CustomRigEngine.translateBone(it, 0f, ny - it.startYNorm) }
-          },
-        )
+        if (transformTarget == RigTransformTarget.PNG && sb.hasPartPng()) {
+          CanvasPositionControlsOverlay(
+            xValue = sb.partOffsetXNorm,
+            yValue = sb.partOffsetYNorm,
+            xRange = -1.5f..1.5f,
+            yRange = -1.5f..1.5f,
+            accentColor = EmeraldAudio,
+            testTagPrefix = "rig_png_canvas",
+            onSetX = { nx ->
+              updateBone(sb.id, recordUndo = false, syncChildren = false) { it.copy(partOffsetXNorm = nx) }
+            },
+            onSetY = { ny ->
+              updateBone(sb.id, recordUndo = false, syncChildren = false) { it.copy(partOffsetYNorm = ny) }
+            },
+          )
+        } else {
+          CanvasPositionControlsOverlay(
+            xValue = sb.startXNorm,
+            yValue = sb.startYNorm,
+            xRange = 0.01f..0.99f,
+            yRange = 0.01f..0.99f,
+            accentColor = if (activeTab == RigEditorTab.RIG) VioletRig else CyanElectric,
+            testTagPrefix = "rig_canvas",
+            onSetX = { nx ->
+              updateBone(sb.id, recordUndo = false) { CustomRigEngine.translateBone(it, nx - it.startXNorm, 0f) }
+            },
+            onSetY = { ny ->
+              updateBone(sb.id, recordUndo = false) { CustomRigEngine.translateBone(it, 0f, ny - it.startYNorm) }
+            },
+          )
+        }
       }
 
       toastMsg?.let { msg ->
@@ -771,25 +912,31 @@ fun CustomRigEditorScreen(
             .padding(top = 34.dp)
             .border(1.dp, CyanElectric.copy(alpha = 0.6f), RoundedCornerShape(99.dp)),
         ) {
-          Text(msg, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+          Text(
+            msg,
+            color = TextPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+          )
         }
       }
     }
 
-    // 4. Compact Bottom Control Panel (One active function at a time + collapsible for max canvas space)
+    // 3. Compact 2-Toolbar Bottom Panel (Matches Character Creator spacing & density)
     HorizontalDivider(color = StudioBorder)
     Column(
       modifier = Modifier
         .fillMaxWidth()
         .background(StudioSurface)
-        .padding(horizontal = 8.dp, vertical = 4.dp),
+        .padding(horizontal = 6.dp, vertical = 3.dp),
       verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-      // Single compact header bar: Bone selector pill + Function tabs + Collapse chevron
+      // Toolbar Row 1: Bone selector + Bone/PNG toggle + Mode + Starter + Tap-Add + Upload PNG
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
       ) {
         Box {
           FilterChip(
@@ -816,7 +963,7 @@ fun CustomRigEditorScreen(
               DropdownMenuItem(
                 text = {
                   Text(
-                    b.name,
+                    if (b.hasPartPng()) "${b.name} • PNG" else b.name,
                     color = if (b.id == selectedBoneId) CyanElectric else TextPrimary,
                     fontSize = 12.sp,
                     fontWeight = if (b.id == selectedBoneId) FontWeight.Bold else FontWeight.Normal,
@@ -831,9 +978,111 @@ fun CustomRigEditorScreen(
           }
         }
 
+        RigTransformTarget.entries.forEach { tgt ->
+          val active = transformTarget == tgt
+          FilterChip(
+            selected = active,
+            onClick = {
+              transformTarget = tgt
+              if (tgt == RigTransformTarget.PNG && selectedBone?.hasPartPng() != true) {
+                toastMsg = "Attach a Part PNG to move/scale it separately"
+              }
+            },
+            label = { Text(tgt.label, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = if (tgt == RigTransformTarget.PNG) EmeraldAudio else CyanElectric,
+              selectedLabelColor = StudioVoid,
+            ),
+            modifier = Modifier.testTag("rig_target_${tgt.name.lowercase()}"),
+          )
+        }
+
+        CustomRigMode.entries.forEach { mode ->
+          FilterChip(
+            selected = rigDef.mode == mode,
+            onClick = { commitRig(rigDef.copy(mode = mode), recordUndo = true) },
+            label = { Text(mode.label, fontSize = 10.sp, maxLines = 1) },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = VioletRig,
+              selectedLabelColor = TextPrimary,
+            ),
+            modifier = Modifier.testTag("rig_mode_${mode.name.lowercase()}"),
+          )
+        }
+
+        Box {
+          FilterChip(
+            selected = false,
+            onClick = { showStarterMenu = true },
+            label = { Text("Starter ▾", fontSize = 10.sp, maxLines = 1) },
+            modifier = Modifier.testTag("rig_starter_menu"),
+          )
+          DropdownMenu(
+            expanded = showStarterMenu,
+            onDismissRequest = { showStarterMenu = false },
+            containerColor = StudioSurfaceElevated,
+          ) {
+            RigStarterKind.entries.forEach { starter ->
+              DropdownMenuItem(
+                text = { Text("${starter.label} Rig", color = TextPrimary, fontSize = 12.sp) },
+                onClick = {
+                  showStarterMenu = false
+                  val bones = when (starter) {
+                    RigStarterKind.HUMAN -> CustomRigEngine.defaultHumanRigNodes()
+                    RigStarterKind.HUMAN_SIDE -> CustomRigEngine.defaultHumanSideRigNodes()
+                    RigStarterKind.ANIMAL -> CustomRigEngine.defaultAnimalRigNodes()
+                    RigStarterKind.BIRD -> CustomRigEngine.defaultBirdRigNodes()
+                    RigStarterKind.BLANK -> CustomRigEngine.defaultBlankRigNodes()
+                  }
+                  testRotOffsets = emptyMap()
+                  commitRig(rigDef.copy(bones = bones), recordUndo = true)
+                  selectedBoneId = bones.firstOrNull()?.id
+                  toastMsg = "${starter.label} skeleton loaded"
+                },
+              )
+            }
+          }
+        }
+
+        FilterChip(
+          selected = isAddTapMode,
+          onClick = { isAddTapMode = !isAddTapMode },
+          leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp)) },
+          label = { Text(if (isAddTapMode) "Tap..." else "Add", fontSize = 10.sp, maxLines = 1) },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = AmberKeyframe.copy(alpha = 0.25f),
+            selectedLabelColor = AmberKeyframe,
+            selectedLeadingIconColor = AmberKeyframe,
+          ),
+          modifier = Modifier.testTag("rig_tap_add_toggle"),
+        )
+
+        FilterChip(
+          selected = true,
+          onClick = {
+            val req = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            if (rigDef.mode == CustomRigMode.FULL_BODY) fullBodyPicker.launch(req) else partPngPicker.launch(req)
+          },
+          leadingIcon = { Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(14.dp)) },
+          label = { Text(if (rigDef.mode == CustomRigMode.FULL_BODY) "Body PNG" else "Part PNG", fontSize = 10.sp, maxLines = 1) },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = CyanElectric.copy(alpha = 0.22f),
+            selectedLabelColor = CyanElectric,
+            selectedLeadingIconColor = CyanElectric,
+          ),
+          modifier = Modifier.testTag("rig_upload_png"),
+        )
+      }
+
+      // Toolbar Row 2: Function tabs + Collapse chevron + quick Part PNG button
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+      ) {
         Row(
           modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          horizontalArrangement = Arrangement.spacedBy(2.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
           RigEditorTab.entries.forEach { tab ->
@@ -852,7 +1101,17 @@ fun CustomRigEditorScreen(
             )
           }
         }
-
+        IconButton(
+          onClick = { partPngPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+          modifier = Modifier.testTag("rig_quick_attach_part"),
+        ) {
+          Icon(
+            Icons.Default.AddPhotoAlternate,
+            contentDescription = "Attach part PNG to selected bone",
+            tint = EmeraldAudio,
+            modifier = Modifier.size(20.dp),
+          )
+        }
         IconButton(
           onClick = { isPanelExpanded = !isPanelExpanded },
           modifier = Modifier.testTag("rig_panel_toggle"),
@@ -866,303 +1125,429 @@ fun CustomRigEditorScreen(
         }
       }
 
+      // Active Function Controls (Single-line Move arrows — NO redundant bottom X/Y sliders!)
       if (isPanelExpanded && selectedBone != null) {
+        val isPngMode = transformTarget == RigTransformTarget.PNG && selectedBone.hasPartPng()
         when (activeTab) {
           RigEditorTab.MOVE -> {
-            val step = 0.015f
+            val boneStep = 0.01f
+            val pngStep = 0.025f
             Row(
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-              IconButton(
-                onClick = { updateBone(selectedBone.id, recordUndo = true) { CustomRigEngine.translateBone(it, -step, 0f) } },
-                modifier = Modifier.testTag("rig_move_left"),
-              ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Move bone left", tint = CyanElectric, modifier = Modifier.size(18.dp))
-              }
-              IconButton(
-                onClick = { updateBone(selectedBone.id, recordUndo = true) { CustomRigEngine.translateBone(it, 0f, -step) } },
-                modifier = Modifier.testTag("rig_move_up"),
-              ) {
-                Icon(Icons.Default.ArrowUpward, contentDescription = "Move bone up", tint = CyanElectric, modifier = Modifier.size(18.dp))
-              }
-              IconButton(
-                onClick = { updateBone(selectedBone.id, recordUndo = true) { CustomRigEngine.translateBone(it, 0f, step) } },
-                modifier = Modifier.testTag("rig_move_down"),
-              ) {
-                Icon(Icons.Default.ArrowDownward, contentDescription = "Move bone down", tint = CyanElectric, modifier = Modifier.size(18.dp))
-              }
-              IconButton(
-                onClick = { updateBone(selectedBone.id, recordUndo = true) { CustomRigEngine.translateBone(it, step, 0f) } },
-                modifier = Modifier.testTag("rig_move_right"),
-              ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Move bone right", tint = CyanElectric, modifier = Modifier.size(18.dp))
-              }
-              FilterChip(
-                selected = !moveAxisIsY,
-                onClick = { moveAxisIsY = false },
-                label = { Text("X", fontSize = 10.sp) },
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = VioletRig, selectedLabelColor = TextPrimary),
+              Text(
+                if (isPngMode) "PNG" else "Bone",
+                color = if (isPngMode) EmeraldAudio else CyanElectric,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 4.dp),
               )
-              FilterChip(
-                selected = moveAxisIsY,
-                onClick = { moveAxisIsY = true },
-                label = { Text("Y", fontSize = 10.sp) },
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = VioletRig, selectedLabelColor = TextPrimary),
-              )
-              val axisVal = if (moveAxisIsY) selectedBone.startYNorm else selectedBone.startXNorm
-              Slider(
-                value = axisVal.coerceIn(0.01f, 0.99f),
-                onValueChange = { next ->
-                  val delta = next - axisVal
-                  updateBone(selectedBone.id, recordUndo = false) {
-                    if (moveAxisIsY) CustomRigEngine.translateBone(it, 0f, delta)
-                    else CustomRigEngine.translateBone(it, delta, 0f)
+              IconButton(
+                onClick = {
+                  if (isPngMode) {
+                    updateBone(selectedBone.id, recordUndo = true, syncChildren = false) {
+                      it.copy(partOffsetXNorm = (it.partOffsetXNorm - pngStep).coerceIn(-2.5f, 2.5f))
+                    }
+                  } else {
+                    updateBone(selectedBone.id, recordUndo = true) { CustomRigEngine.translateBone(it, -boneStep, 0f) }
                   }
                 },
-                valueRange = 0.01f..0.99f,
-                colors = SliderDefaults.colors(thumbColor = CyanElectric, activeTrackColor = CyanElectric),
-                modifier = Modifier.weight(1f),
-              )
+                modifier = Modifier.testTag("rig_move_left"),
+              ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Move left", tint = if (isPngMode) EmeraldAudio else CyanElectric, modifier = Modifier.size(20.dp))
+              }
+              IconButton(
+                onClick = {
+                  if (isPngMode) {
+                    updateBone(selectedBone.id, recordUndo = true, syncChildren = false) {
+                      it.copy(partOffsetYNorm = (it.partOffsetYNorm - pngStep).coerceIn(-2.5f, 2.5f))
+                    }
+                  } else {
+                    updateBone(selectedBone.id, recordUndo = true) { CustomRigEngine.translateBone(it, 0f, -boneStep) }
+                  }
+                },
+                modifier = Modifier.testTag("rig_move_up"),
+              ) {
+                Icon(Icons.Default.ArrowUpward, contentDescription = "Move up", tint = if (isPngMode) EmeraldAudio else CyanElectric, modifier = Modifier.size(20.dp))
+              }
+              IconButton(
+                onClick = {
+                  if (isPngMode) {
+                    updateBone(selectedBone.id, recordUndo = true, syncChildren = false) {
+                      it.copy(partOffsetYNorm = (it.partOffsetYNorm + pngStep).coerceIn(-2.5f, 2.5f))
+                    }
+                  } else {
+                    updateBone(selectedBone.id, recordUndo = true) { CustomRigEngine.translateBone(it, 0f, boneStep) }
+                  }
+                },
+                modifier = Modifier.testTag("rig_move_down"),
+              ) {
+                Icon(Icons.Default.ArrowDownward, contentDescription = "Move down", tint = if (isPngMode) EmeraldAudio else CyanElectric, modifier = Modifier.size(20.dp))
+              }
+              IconButton(
+                onClick = {
+                  if (isPngMode) {
+                    updateBone(selectedBone.id, recordUndo = true, syncChildren = false) {
+                      it.copy(partOffsetXNorm = (it.partOffsetXNorm + pngStep).coerceIn(-2.5f, 2.5f))
+                    }
+                  } else {
+                    updateBone(selectedBone.id, recordUndo = true) { CustomRigEngine.translateBone(it, boneStep, 0f) }
+                  }
+                },
+                modifier = Modifier.testTag("rig_move_right"),
+              ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Move right", tint = if (isPngMode) EmeraldAudio else CyanElectric, modifier = Modifier.size(20.dp))
+              }
+              IconButton(
+                onClick = {
+                  if (isPngMode) {
+                    updateBone(selectedBone.id, recordUndo = true, syncChildren = false) {
+                      it.copy(partOffsetXNorm = 0f, partOffsetYNorm = 0f)
+                    }
+                    toastMsg = "PNG offset reset"
+                  } else {
+                    val starter = if (activeIsFront) CustomRigEngine.defaultHumanRigNodes() else CustomRigEngine.defaultHumanSideRigNodes()
+                    val ref = starter.firstOrNull { it.id == selectedBone.id }
+                    if (ref != null) {
+                      updateBone(selectedBone.id, recordUndo = true) {
+                        it.copy(startXNorm = ref.startXNorm, startYNorm = ref.startYNorm, endXNorm = ref.endXNorm, endYNorm = ref.endYNorm)
+                      }
+                      toastMsg = "Bone position reset"
+                    }
+                  }
+                },
+                modifier = Modifier.testTag("rig_move_reset"),
+              ) {
+                Icon(Icons.Default.RestartAlt, contentDescription = "Reset position", tint = AmberKeyframe, modifier = Modifier.size(20.dp))
+              }
+              if (viewZoom != 1f || viewPan != Offset.Zero) {
+                TextButton(onClick = { viewZoom = 1f; viewPan = Offset.Zero }) {
+                  Text("Fit", color = TextSecondary, fontSize = 11.sp)
+                }
+              }
+            }
+          }
+
+          RigEditorTab.SIZE -> {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                if (selectedBone.hasPartPng()) {
+                  IconButton(onClick = { updateBone(selectedBone.id, recordUndo = true, syncChildren = false) { it.copy(partFlipH = !it.partFlipH) } }) {
+                    Icon(Icons.Default.Flip, contentDescription = "Flip part PNG", tint = if (selectedBone.partFlipH) CyanElectric else TextSecondary)
+                  }
+                  IconButton(onClick = { updateBone(selectedBone.id, recordUndo = true, syncChildren = false) { it.copy(visible = !it.visible) } }) {
+                    Icon(if (selectedBone.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff, contentDescription = "Toggle visibility", tint = TextPrimary)
+                  }
+                  IconButton(onClick = { updateBone(selectedBone.id, recordUndo = true, syncChildren = false) { it.copy(partImagePath = null) } }) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = "Remove part PNG", tint = RoseAlert)
+                  }
+                }
+                Text(
+                  if (isPngMode) "PNG Size & Layer" else "Bone Length & Layer",
+                  color = if (isPngMode) EmeraldAudio else CyanElectric,
+                  fontSize = 10.sp,
+                  fontWeight = FontWeight.Bold,
+                  modifier = Modifier.padding(horizontal = 6.dp),
+                )
+              }
+              if (isPngMode) {
+                RigCompactSlider(
+                  label = "Scale",
+                  valueText = "${"%.2f".format(selectedBone.partScale)}x",
+                  value = selectedBone.partScale,
+                  range = 0.15f..12.0f,
+                ) { v ->
+                  updateBone(selectedBone.id, recordUndo = false, syncChildren = false) { it.copy(partScale = v) }
+                }
+              } else {
+                val curLen = hypot(selectedBone.endXNorm - selectedBone.startXNorm, selectedBone.endYNorm - selectedBone.startYNorm)
+                RigCompactSlider(
+                  label = "Length",
+                  valueText = "${(curLen * 100).roundToInt()}%",
+                  value = curLen,
+                  range = 0.03f..0.70f,
+                ) { v ->
+                  updateBone(selectedBone.id, recordUndo = false) { setBoneLength(it, v) }
+                }
+              }
+              RigCompactSlider(
+                label = "Layer",
+                valueText = "${selectedBone.layerOrder}",
+                value = selectedBone.layerOrder.toFloat(),
+                range = -5f..8f,
+              ) { v ->
+                updateBone(selectedBone.id, recordUndo = false, syncChildren = false) { it.copy(layerOrder = v.roundToInt()) }
+              }
             }
           }
 
           RigEditorTab.ROTATE -> {
-            val curDeg = CustomRigEngine.boneAngleDeg(selectedBone)
+            val curDeg = if (isPngMode) selectedBone.partRotationDeg else CustomRigEngine.boneAngleDeg(selectedBone)
             Row(
               modifier = Modifier.fillMaxWidth(),
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
               TextButton(
-                onClick = { updateBone(selectedBone.id, recordUndo = true) { CustomRigEngine.rotateBoneBy(it, -15f) } },
+                onClick = {
+                  if (isPngMode) {
+                    updateBone(selectedBone.id, recordUndo = true, syncChildren = false) {
+                      it.copy(partRotationDeg = CustomRigEngine.wrapDeg(it.partRotationDeg - 15f))
+                    }
+                  } else {
+                    updateBone(selectedBone.id, recordUndo = true) { CustomRigEngine.rotateBoneBy(it, -15f) }
+                  }
+                },
                 modifier = Modifier.testTag("rig_rot_m15"),
-              ) { Text("-15°", color = CyanElectric, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+              ) { Text("-15°", color = if (isPngMode) EmeraldAudio else CyanElectric, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
               TextButton(
-                onClick = { updateBone(selectedBone.id, recordUndo = true) { CustomRigEngine.rotateBoneBy(it, -1f) } },
+                onClick = {
+                  if (isPngMode) {
+                    updateBone(selectedBone.id, recordUndo = true, syncChildren = false) {
+                      it.copy(partRotationDeg = CustomRigEngine.wrapDeg(it.partRotationDeg - 1f))
+                    }
+                  } else {
+                    updateBone(selectedBone.id, recordUndo = true) { CustomRigEngine.rotateBoneBy(it, -1f) }
+                  }
+                },
                 modifier = Modifier.testTag("rig_rot_m1"),
-              ) { Text("-1°", color = TextPrimary, fontSize = 11.sp) }
+              ) { Text("-1°", color = TextPrimary, fontSize = 10.sp) }
               Slider(
                 value = curDeg.coerceIn(-180f, 180f),
                 onValueChange = { target ->
-                  updateBone(selectedBone.id, recordUndo = false) { CustomRigEngine.rotateBoneToAngle(it, target) }
+                  if (isPngMode) {
+                    updateBone(selectedBone.id, recordUndo = false, syncChildren = false) { it.copy(partRotationDeg = target) }
+                  } else {
+                    updateBone(selectedBone.id, recordUndo = false) { CustomRigEngine.rotateBoneToAngle(it, target) }
+                  }
                 },
                 valueRange = -180f..180f,
-                colors = SliderDefaults.colors(thumbColor = AmberKeyframe, activeTrackColor = AmberKeyframe),
+                colors = SliderDefaults.colors(
+                  thumbColor = if (isPngMode) EmeraldAudio else AmberKeyframe,
+                  activeTrackColor = if (isPngMode) EmeraldAudio else AmberKeyframe,
+                ),
                 modifier = Modifier.weight(1f),
               )
               TextButton(
-                onClick = { updateBone(selectedBone.id, recordUndo = true) { CustomRigEngine.rotateBoneBy(it, 1f) } },
+                onClick = {
+                  if (isPngMode) {
+                    updateBone(selectedBone.id, recordUndo = true, syncChildren = false) {
+                      it.copy(partRotationDeg = CustomRigEngine.wrapDeg(it.partRotationDeg + 1f))
+                    }
+                  } else {
+                    updateBone(selectedBone.id, recordUndo = true) { CustomRigEngine.rotateBoneBy(it, 1f) }
+                  }
+                },
                 modifier = Modifier.testTag("rig_rot_p1"),
-              ) { Text("+1°", color = TextPrimary, fontSize = 11.sp) }
+              ) { Text("+1°", color = TextPrimary, fontSize = 10.sp) }
               TextButton(
-                onClick = { updateBone(selectedBone.id, recordUndo = true) { CustomRigEngine.rotateBoneBy(it, 15f) } },
+                onClick = {
+                  if (isPngMode) {
+                    updateBone(selectedBone.id, recordUndo = true, syncChildren = false) {
+                      it.copy(partRotationDeg = CustomRigEngine.wrapDeg(it.partRotationDeg + 15f))
+                    }
+                  } else {
+                    updateBone(selectedBone.id, recordUndo = true) { CustomRigEngine.rotateBoneBy(it, 15f) }
+                  }
+                },
                 modifier = Modifier.testTag("rig_rot_p15"),
-              ) { Text("+15°", color = CyanElectric, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+              ) { Text("+15°", color = if (isPngMode) EmeraldAudio else CyanElectric, fontSize = 10.sp, fontWeight = FontWeight.Bold) }
+              if (isPngMode) {
+                IconButton(
+                  onClick = { updateBone(selectedBone.id, recordUndo = true, syncChildren = false) { it.copy(partRotationDeg = 0f) } },
+                ) {
+                  Icon(Icons.Default.RestartAlt, contentDescription = "Reset PNG rotation", tint = AmberKeyframe, modifier = Modifier.size(18.dp))
+                }
+              }
+            }
+          }
+
+          RigEditorTab.PIVOT -> {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              RigCompactSlider(
+                label = "Pivot X",
+                valueText = "${(selectedBone.partPivotX * 100).roundToInt()}%",
+                value = selectedBone.partPivotX,
+                range = 0f..1f,
+              ) { v ->
+                updateBone(selectedBone.id, recordUndo = false, syncChildren = false) { it.copy(partPivotX = v) }
+              }
+              RigCompactSlider(
+                label = "Pivot Y",
+                valueText = "${(selectedBone.partPivotY * 100).roundToInt()}%",
+                value = selectedBone.partPivotY,
+                range = 0f..1f,
+              ) { v ->
+                updateBone(selectedBone.id, recordUndo = false, syncChildren = false) { it.copy(partPivotY = v) }
+              }
             }
           }
 
           RigEditorTab.RIG -> {
-            Row(
-              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-              horizontalArrangement = Arrangement.spacedBy(2.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              IconButton(
-                onClick = {
-                  val p = selectedBone
-                  val newId = "b_${UUID.randomUUID().toString().take(6)}"
-                  val newNode = CustomRigEngine.createConnectedChildBone(
-                    parent = p,
-                    id = newId,
-                    name = "Bone ${rigDef.bones.size + 1}",
-                    lengthNorm = 0.14f,
-                    layerOrder = p.layerOrder,
-                    connectedToParent = true,
-                  )
-                  commitRig(rigDef.copy(bones = rigDef.bones + newNode), recordUndo = true)
-                  selectedBoneId = newId
-                },
-                modifier = Modifier.testTag("rig_add_bone"),
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
               ) {
-                Icon(Icons.Default.Add, contentDescription = "Add connected child bone", tint = EmeraldAudio)
-              }
-              IconButton(onClick = { renameText = selectedBone.name; showRenameDialog = true }) {
-                Icon(Icons.Default.DriveFileRenameOutline, contentDescription = "Rename bone", tint = CyanElectric, modifier = Modifier.size(18.dp))
-              }
-              IconButton(
-                enabled = rigDef.bones.size > 1,
-                onClick = {
-                  val delId = selectedBone.id
-                  val remapped = rigDef.bones
-                    .filterNot { it.id == delId }
-                    .map { if (it.parentId == delId) it.copy(parentId = selectedBone.parentId) else it }
-                  commitRig(rigDef.copy(bones = remapped), recordUndo = true)
-                  selectedBoneId = remapped.firstOrNull()?.id
-                },
-                modifier = Modifier.testTag("rig_delete_bone"),
-              ) {
-                Icon(Icons.Default.DeleteOutline, contentDescription = "Delete bone", tint = if (rigDef.bones.size > 1) RoseAlert else TextSecondary)
-              }
-              Box {
-                TextButton(onClick = { showParentMenu = true }) {
-                  val pName = rigDef.bones.firstOrNull { it.id == selectedBone.parentId }?.name ?: "Root"
-                  Text("P: $pName ▾", fontSize = 11.sp, color = TextPrimary, maxLines = 1)
-                }
-                DropdownMenu(expanded = showParentMenu, onDismissRequest = { showParentMenu = false }, containerColor = StudioSurfaceElevated) {
-                  DropdownMenuItem(
-                    text = { Text("None (Root)", color = TextPrimary, fontSize = 12.sp) },
-                    onClick = { showParentMenu = false; updateBone(selectedBone.id, recordUndo = true) { it.copy(parentId = null) } },
-                  )
-                  rigDef.bones.filter { it.id != selectedBone.id }.forEach { cand ->
-                    DropdownMenuItem(
-                      text = { Text(cand.name, color = TextPrimary, fontSize = 12.sp) },
-                      onClick = { showParentMenu = false; updateBone(selectedBone.id, recordUndo = true) { it.copy(parentId = cand.id) } },
+                IconButton(
+                  onClick = {
+                    val p = selectedBone
+                    val newId = "b_${UUID.randomUUID().toString().take(6)}"
+                    val newNode = CustomRigEngine.createConnectedChildBone(
+                      parent = p,
+                      id = newId,
+                      name = "Bone ${rigDef.bones.size + 1}",
+                      lengthNorm = 0.14f,
+                      layerOrder = p.layerOrder,
+                      connectedToParent = true,
                     )
+                    commitRig(rigDef.copy(bones = rigDef.bones + newNode), recordUndo = true)
+                    selectedBoneId = newId
+                  },
+                  modifier = Modifier.testTag("rig_add_bone"),
+                ) {
+                  Icon(Icons.Default.Add, contentDescription = "Add connected child bone", tint = EmeraldAudio)
+                }
+                IconButton(onClick = { renameText = selectedBone.name; showRenameDialog = true }) {
+                  Icon(Icons.Default.DriveFileRenameOutline, contentDescription = "Rename bone", tint = CyanElectric, modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                  enabled = rigDef.bones.size > 1,
+                  onClick = {
+                    val delId = selectedBone.id
+                    val remapped = rigDef.bones
+                      .filterNot { it.id == delId }
+                      .map { if (it.parentId == delId) it.copy(parentId = selectedBone.parentId) else it }
+                    commitRig(rigDef.copy(bones = remapped), recordUndo = true)
+                    selectedBoneId = remapped.firstOrNull()?.id
+                  },
+                  modifier = Modifier.testTag("rig_delete_bone"),
+                ) {
+                  Icon(Icons.Default.DeleteOutline, contentDescription = "Delete bone", tint = if (rigDef.bones.size > 1) RoseAlert else TextSecondary)
+                }
+                Box {
+                  TextButton(onClick = { showParentMenu = true }) {
+                    val pName = rigDef.bones.firstOrNull { it.id == selectedBone.parentId }?.name ?: "Root"
+                    Text("P: $pName ▾", fontSize = 11.sp, color = TextPrimary, maxLines = 1)
                   }
-                }
-              }
-              Box {
-                TextButton(onClick = { showRoleMenu = true }) {
-                  Text("Role: ${selectedBone.standardRole?.label ?: "Free"} ▾", fontSize = 11.sp, color = VioletRig, maxLines = 1)
-                }
-                DropdownMenu(expanded = showRoleMenu, onDismissRequest = { showRoleMenu = false }, containerColor = StudioSurfaceElevated) {
-                  DropdownMenuItem(
-                    text = { Text("Free (Custom Sway)", color = TextPrimary, fontSize = 12.sp) },
-                    onClick = { showRoleMenu = false; updateBone(selectedBone.id, recordUndo = true) { it.copy(standardRole = null) } },
-                  )
-                  BoneId.entries.forEach { role ->
+                  DropdownMenu(expanded = showParentMenu, onDismissRequest = { showParentMenu = false }, containerColor = StudioSurfaceElevated) {
                     DropdownMenuItem(
-                      text = { Text(role.label, color = TextPrimary, fontSize = 12.sp) },
-                      onClick = { showRoleMenu = false; updateBone(selectedBone.id, recordUndo = true) { it.copy(standardRole = role) } },
+                      text = { Text("None (Root)", color = TextPrimary, fontSize = 12.sp) },
+                      onClick = { showParentMenu = false; updateBone(selectedBone.id, recordUndo = true) { it.copy(parentId = null) } },
                     )
+                    rigDef.bones.filter { it.id != selectedBone.id }.forEach { cand ->
+                      DropdownMenuItem(
+                        text = { Text(cand.name, color = TextPrimary, fontSize = 12.sp) },
+                        onClick = { showParentMenu = false; updateBone(selectedBone.id, recordUndo = true) { it.copy(parentId = cand.id) } },
+                      )
+                    }
                   }
                 }
-              }
-            }
-            if (selectedBone.parentId != null) {
-              FilterChip(
-                selected = selectedBone.connectedToParent,
-                onClick = {
-                  updateBone(selectedBone.id, recordUndo = true, syncChildren = false) {
-                    it.copy(connectedToParent = !it.connectedToParent)
+                Box {
+                  TextButton(onClick = { showRoleMenu = true }) {
+                    Text("Role: ${selectedBone.standardRole?.label ?: "Free"} ▾", fontSize = 11.sp, color = VioletRig, maxLines = 1)
                   }
-                },
-                label = {
-                  Text(if (selectedBone.connectedToParent) "Connected (1-Pt)" else "Keep Offset", fontSize = 10.sp)
-                },
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = EmeraldAudio.copy(alpha = 0.3f), selectedLabelColor = TextPrimary),
-                modifier = Modifier.testTag("rig_connected_toggle"),
-              )
-            }
-            RigCompactSlider(
-              label = "Influence",
-              valueText = "${(selectedBone.influenceNorm * 100).roundToInt()}%",
-              value = selectedBone.influenceNorm,
-              range = 0.02f..0.70f,
-            ) { v ->
-              updateBone(selectedBone.id, recordUndo = false, syncChildren = false) { it.copy(influenceNorm = v) }
-            }
-            if (selectedBone.parentId != null && selectedBone.standardRole == null) {
-              RigCompactSlider(
-                label = "Sway°",
-                valueText = "${selectedBone.swayAmountDeg.roundToInt()}°",
-                value = selectedBone.swayAmountDeg,
-                range = 0f..35f,
-              ) { v ->
-                updateBone(selectedBone.id, recordUndo = false, syncChildren = false) { it.copy(swayAmountDeg = v) }
+                  DropdownMenu(expanded = showRoleMenu, onDismissRequest = { showRoleMenu = false }, containerColor = StudioSurfaceElevated) {
+                    DropdownMenuItem(
+                      text = { Text("Free (Custom Sway)", color = TextPrimary, fontSize = 12.sp) },
+                      onClick = { showRoleMenu = false; updateBone(selectedBone.id, recordUndo = true) { it.copy(standardRole = null) } },
+                    )
+                    BoneId.entries.forEach { role ->
+                      DropdownMenuItem(
+                        text = { Text(role.label, color = TextPrimary, fontSize = 12.sp) },
+                        onClick = { showRoleMenu = false; updateBone(selectedBone.id, recordUndo = true) { it.copy(standardRole = role) } },
+                      )
+                    }
+                  }
+                }
+                if (selectedBone.parentId != null) {
+                  FilterChip(
+                    selected = selectedBone.connectedToParent,
+                    onClick = {
+                      updateBone(selectedBone.id, recordUndo = true, syncChildren = false) {
+                        it.copy(connectedToParent = !it.connectedToParent)
+                      }
+                    },
+                    label = {
+                      Text(if (selectedBone.connectedToParent) "Connected" else "Offset", fontSize = 10.sp)
+                    },
+                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = EmeraldAudio.copy(alpha = 0.3f), selectedLabelColor = TextPrimary),
+                    modifier = Modifier.testTag("rig_connected_toggle"),
+                  )
+                }
               }
               RigCompactSlider(
-                label = "Sway Spd",
-                valueText = "${"%.1f".format(selectedBone.swaySpeed)}x",
-                value = selectedBone.swaySpeed,
-                range = 0f..3f,
+                label = "Influence",
+                valueText = "${(selectedBone.influenceNorm * 100).roundToInt()}%",
+                value = selectedBone.influenceNorm,
+                range = 0.02f..0.70f,
               ) { v ->
-                updateBone(selectedBone.id, recordUndo = false, syncChildren = false) { it.copy(swaySpeed = v) }
+                updateBone(selectedBone.id, recordUndo = false, syncChildren = false) { it.copy(influenceNorm = v) }
               }
-            }
-          }
-
-          RigEditorTab.PART -> {
-            Row(
-              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              IconButton(
-                onClick = { partPngPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                modifier = Modifier.testTag("rig_attach_part_png"),
-              ) {
-                Icon(Icons.Default.AddPhotoAlternate, contentDescription = "Attach or replace part PNG", tint = EmeraldAudio)
-              }
-              IconButton(onClick = { updateBone(selectedBone.id, recordUndo = true) { it.copy(partFlipH = !it.partFlipH) } }) {
-                Icon(Icons.Default.Flip, contentDescription = "Flip part", tint = if (selectedBone.partFlipH) CyanElectric else TextSecondary)
-              }
-              IconButton(onClick = { updateBone(selectedBone.id, recordUndo = true) { it.copy(visible = !it.visible) } }) {
-                Icon(if (selectedBone.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff, contentDescription = "Toggle visibility", tint = TextPrimary)
-              }
-              if (selectedBone.hasPartPng()) {
-                IconButton(onClick = { updateBone(selectedBone.id, recordUndo = true) { it.copy(partImagePath = null) } }) {
-                  Icon(Icons.Default.DeleteOutline, contentDescription = "Remove part PNG", tint = RoseAlert)
+              if (selectedBone.parentId != null && selectedBone.standardRole == null) {
+                RigCompactSlider(
+                  label = "Sway°",
+                  valueText = "${selectedBone.swayAmountDeg.roundToInt()}°",
+                  value = selectedBone.swayAmountDeg,
+                  range = 0f..35f,
+                ) { v ->
+                  updateBone(selectedBone.id, recordUndo = false, syncChildren = false) { it.copy(swayAmountDeg = v) }
                 }
-              }
-              RigPartSliderMode.entries.forEach { sm ->
-                FilterChip(
-                  selected = partSliderMode == sm,
-                  onClick = { partSliderMode = sm },
-                  label = { Text(sm.label, fontSize = 10.sp) },
-                  colors = FilterChipDefaults.filterChipColors(selectedContainerColor = VioletRig, selectedLabelColor = TextPrimary),
-                )
-              }
-            }
-            when (partSliderMode) {
-              RigPartSliderMode.SCALE -> RigCompactSlider("Scale", "${"%.2f".format(selectedBone.partScale)}x", selectedBone.partScale, 0.15f..12.0f) { v ->
-                updateBone(selectedBone.id, recordUndo = false) { it.copy(partScale = v) }
-              }
-              RigPartSliderMode.ROT -> RigCompactSlider("Rot", "${selectedBone.partRotationDeg.roundToInt()}°", selectedBone.partRotationDeg, -180f..180f) { v ->
-                updateBone(selectedBone.id, recordUndo = false) { it.copy(partRotationDeg = v) }
-              }
-              RigPartSliderMode.LAYER -> RigCompactSlider("Layer", "${selectedBone.layerOrder}", selectedBone.layerOrder.toFloat(), -5f..8f) { v ->
-                updateBone(selectedBone.id, recordUndo = false) { it.copy(layerOrder = v.roundToInt()) }
+                RigCompactSlider(
+                  label = "Sway Spd",
+                  valueText = "${"%.1f".format(selectedBone.swaySpeed)}x",
+                  value = selectedBone.swaySpeed,
+                  range = 0f..3f,
+                ) { v ->
+                  updateBone(selectedBone.id, recordUndo = false, syncChildren = false) { it.copy(swaySpeed = v) }
+                }
               }
             }
           }
 
           RigEditorTab.POSE -> {
-            Row(
-              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              RigTestPose.entries.forEach { p ->
-                FilterChip(
-                  selected = testPose == p,
-                  onClick = { testPose = p },
-                  label = { Text(p.label, fontSize = 10.sp) },
-                  colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = EmeraldAudio.copy(alpha = 0.25f),
-                    selectedLabelColor = EmeraldAudio,
-                  ),
-                )
-              }
-              TextButton(onClick = { testRotOffsets = emptyMap(); testPose = RigTestPose.REST }) {
-                Text("Reset", color = AmberKeyframe, fontSize = 11.sp)
-              }
-              if (viewZoom != 1f || viewPan != Offset.Zero) {
-                IconButton(onClick = { viewZoom = 1f; viewPan = Offset.Zero }) {
-                  Icon(Icons.Default.RestartAlt, contentDescription = "Reset zoom", tint = CyanElectric, modifier = Modifier.size(18.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                RigTestPose.entries.forEach { p ->
+                  FilterChip(
+                    selected = testPose == p,
+                    onClick = { testPose = p },
+                    label = { Text(p.label, fontSize = 10.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                      selectedContainerColor = EmeraldAudio.copy(alpha = 0.25f),
+                      selectedLabelColor = EmeraldAudio,
+                    ),
+                  )
+                }
+                TextButton(onClick = { testRotOffsets = emptyMap(); testPose = RigTestPose.REST }) {
+                  Text("Reset", color = AmberKeyframe, fontSize = 11.sp)
+                }
+                if (viewZoom != 1f || viewPan != Offset.Zero) {
+                  IconButton(onClick = { viewZoom = 1f; viewPan = Offset.Zero }) {
+                    Icon(Icons.Default.RestartAlt, contentDescription = "Reset zoom", tint = CyanElectric, modifier = Modifier.size(18.dp))
+                  }
                 }
               }
-            }
-            val curAng = testRotOffsets[selectedBone.id] ?: 0f
-            RigCompactSlider(
-              label = "Bend",
-              valueText = "${curAng.roundToInt()}°",
-              value = curAng,
-              range = -150f..150f,
-            ) { v ->
-              testRotOffsets = testRotOffsets + (selectedBone.id to v)
+              val curAng = testRotOffsets[selectedBone.id] ?: 0f
+              RigCompactSlider(
+                label = "Bend",
+                valueText = "${curAng.roundToInt()}°",
+                value = curAng,
+                range = -150f..150f,
+              ) { v ->
+                testRotOffsets = testRotOffsets + (selectedBone.id to v)
+              }
             }
           }
         }
@@ -1197,14 +1582,59 @@ fun CustomRigEditorScreen(
   }
 
   if (showSaveDialog) {
+    val trimmed = saveName.trim()
+    val hasConflict = trimmed.isNotEmpty() && CustomCharacterRepository.hasNameConflict(
+      list = existingCharacters,
+      name = trimmed,
+      excludeId = initialTemplate?.id,
+    )
+    val canSave = trimmed.isNotEmpty() && !hasConflict && (saveIncludeSide || saveIncludeFront)
     AlertDialog(
       onDismissRequest = { showSaveDialog = false },
       containerColor = StudioSurfaceElevated,
-      title = { Text("Save Custom Rig", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+      title = { Text("Save Custom Rig (Dual-View)", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedTextField(value = saveName, onValueChange = { saveName = it }, singleLine = true, label = { Text("Character Name") })
-          OutlinedTextField(value = saveRole, onValueChange = { saveRole = it }, singleLine = true, label = { Text("Role / Tag") })
+          OutlinedTextField(
+            value = saveName,
+            onValueChange = { saveName = it },
+            singleLine = true,
+            isError = hasConflict,
+            label = { Text("Unique Character Name") },
+            supportingText = if (hasConflict) {
+              { Text("Name already used — choose a unique name", color = RoseAlert, fontSize = 10.sp) }
+            } else null,
+          )
+          OutlinedTextField(
+            value = saveRole,
+            onValueChange = { saveRole = it },
+            singleLine = true,
+            label = { Text("Role / Tag") },
+          )
+          Text("Include Views:", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(
+              selected = saveIncludeSide,
+              onClick = { saveIncludeSide = !saveIncludeSide },
+              label = { Text("Side / 3/4", fontSize = 11.sp) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = CyanElectric,
+                selectedLabelColor = StudioVoid,
+              ),
+            )
+            FilterChip(
+              selected = saveIncludeFront,
+              onClick = { saveIncludeFront = !saveIncludeFront },
+              label = { Text("Front View", fontSize = 11.sp) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = VioletRig,
+                selectedLabelColor = TextPrimary,
+              ),
+            )
+          }
+          if (!saveIncludeSide && !saveIncludeFront) {
+            Text("Select at least one view to save", color = RoseAlert, fontSize = 10.sp)
+          }
           Text(
             if (rigDef.isActive()) "Ready to animate on Stage, Timeline & Export!" else "Tip: Upload a Body PNG or attach a Part PNG before adding to stage.",
             color = if (rigDef.isActive()) EmeraldAudio else AmberKeyframe,
@@ -1214,15 +1644,9 @@ fun CustomRigEditorScreen(
       },
       confirmButton = {
         Button(
+          enabled = canSave,
           onClick = {
-            val tpl = (initialTemplate ?: CustomCharacterTemplate(name = saveName)).copy(
-              name = saveName.trim().ifBlank { "My Custom Rig" },
-              roleTag = saveRole.trim().ifBlank { "Custom Rig" },
-              categoryKind = initialTemplate?.categoryKind ?: CustomCreatorKind.HUMAN,
-              baseTemplateId = null,
-              customRig = rigDef,
-              defaultFrontView = true,
-            )
+            val tpl = buildFinalTemplate(saveName, saveRole, saveIncludeSide, saveIncludeFront)
             showSaveDialog = false
             onSaveAndImport(tpl, true)
           },
@@ -1231,18 +1655,14 @@ fun CustomRigEditorScreen(
       },
       dismissButton = {
         Row {
-          TextButton(onClick = {
-            val tpl = (initialTemplate ?: CustomCharacterTemplate(name = saveName)).copy(
-              name = saveName.trim().ifBlank { "My Custom Rig" },
-              roleTag = saveRole.trim().ifBlank { "Custom Rig" },
-              categoryKind = initialTemplate?.categoryKind ?: CustomCreatorKind.HUMAN,
-              baseTemplateId = null,
-              customRig = rigDef,
-              defaultFrontView = true,
-            )
-            showSaveDialog = false
-            onSaveAndImport(tpl, false)
-          }) { Text("Save Only", color = CyanElectric) }
+          TextButton(
+            enabled = canSave,
+            onClick = {
+              val tpl = buildFinalTemplate(saveName, saveRole, saveIncludeSide, saveIncludeFront)
+              showSaveDialog = false
+              onSaveAndImport(tpl, false)
+            },
+          ) { Text("Save Only", color = if (canSave) CyanElectric else TextSecondary) }
           TextButton(onClick = { showSaveDialog = false }) { Text("Cancel", color = TextSecondary) }
         }
       },

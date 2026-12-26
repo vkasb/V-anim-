@@ -446,6 +446,8 @@ data class RigBoneNode(
   val partImagePath: String? = null,
   val partScale: Float = 1.0f,
   val partRotationDeg: Float = 0f,
+  val partOffsetXNorm: Float = 0f,
+  val partOffsetYNorm: Float = 0f,
   val partPivotX: Float = 0.5f,
   val partPivotY: Float = 0.12f,
   val partFlipH: Boolean = false,
@@ -472,6 +474,24 @@ data class CustomRigDefinition(
 }
 
 @Immutable
+data class CharacterViewData(
+  val baseTemplateId: String? = "aadmi",
+  val parts: List<CustomPartAttachment> = emptyList(),
+  val boneXOffsets: Map<BoneId, Float> = emptyMap(),
+  val boneYOffsets: Map<BoneId, Float> = emptyMap(),
+  val boneScales: Map<BoneId, Float> = emptyMap(),
+  val boneRotations: Map<BoneId, Float> = emptyMap(),
+  val customBones: List<CustomBoneAttachment> = emptyList(),
+  val customRig: CustomRigDefinition? = null,
+) {
+  fun allImagePaths(): List<String> =
+    parts.mapNotNull { it.imagePath } +
+      customBones.mapNotNull { it.imagePath } +
+      listOfNotNull(customRig?.fullBodyImagePath) +
+      customRig?.bones?.mapNotNull { it.partImagePath }.orEmpty()
+}
+
+@Immutable
 data class CustomCharacterTemplate(
   val id: String = UUID.randomUUID().toString(),
   val name: String,
@@ -481,8 +501,12 @@ data class CustomCharacterTemplate(
   val parts: List<CustomPartAttachment> = emptyList(),
   val boneXOffsets: Map<BoneId, Float> = emptyMap(),
   val boneYOffsets: Map<BoneId, Float> = emptyMap(),
+  val boneScales: Map<BoneId, Float> = emptyMap(),
+  val boneRotations: Map<BoneId, Float> = emptyMap(),
   val customBones: List<CustomBoneAttachment> = emptyList(),
   val customRig: CustomRigDefinition? = null,
+  val frontViewData: CharacterViewData? = null,
+  val sideViewData: CharacterViewData? = null,
   val skinColorHex: Long = 0xFFE2AB83,
   val shirtColorHex: Long = 0xFF3B82F6,
   val pantsColorHex: Long = 0xFF1E293B,
@@ -490,9 +514,76 @@ data class CustomCharacterTemplate(
   val defaultFrontView: Boolean = false,
   val createdAtMs: Long = System.currentTimeMillis(),
 ) {
-  fun toRigStyle(): CharacterRigStyle {
-    val base = if (!baseTemplateId.isNullOrBlank()) {
-      com.example.studio.rig.CharacterPresetCatalog.byId(baseTemplateId).style
+  fun hasExplicitDualViews(): Boolean = frontViewData != null || sideViewData != null
+
+  fun supportsView(front: Boolean): Boolean = if (hasExplicitDualViews()) {
+    if (front) frontViewData != null else sideViewData != null
+  } else {
+    front == defaultFrontView
+  }
+
+  fun availableViewLabel(): String = when {
+    supportsView(true) && supportsView(false) -> "Front + Side"
+    supportsView(true) -> "Front"
+    else -> "Side / 3/4"
+  }
+
+  fun viewDataFor(front: Boolean): CharacterViewData {
+    val explicit = if (front) frontViewData else sideViewData
+    if (explicit != null) return explicit
+    return CharacterViewData(
+      baseTemplateId = baseTemplateId,
+      parts = parts,
+      boneXOffsets = boneXOffsets,
+      boneYOffsets = boneYOffsets,
+      boneScales = boneScales,
+      boneRotations = boneRotations,
+      customBones = customBones,
+      customRig = customRig,
+    )
+  }
+
+  fun withViewData(front: Boolean, data: CharacterViewData, makeDefault: Boolean = false): CustomCharacterTemplate {
+    val nextFront = if (front) data else frontViewData
+    val nextSide = if (!front) data else sideViewData
+    val useAsPrimary = makeDefault || (!front && nextFront == null) || (front && nextSide == null) || defaultFrontView == front
+    return if (useAsPrimary) {
+      copy(
+        baseTemplateId = data.baseTemplateId,
+        parts = data.parts,
+        boneXOffsets = data.boneXOffsets,
+        boneYOffsets = data.boneYOffsets,
+        boneScales = data.boneScales,
+        boneRotations = data.boneRotations,
+        customBones = data.customBones,
+        customRig = data.customRig,
+        frontViewData = nextFront,
+        sideViewData = nextSide,
+        defaultFrontView = front,
+      )
+    } else {
+      copy(frontViewData = nextFront, sideViewData = nextSide)
+    }
+  }
+
+  fun allImagePaths(): Set<String> = buildSet {
+    addAll(parts.mapNotNull { it.imagePath })
+    addAll(customBones.mapNotNull { it.imagePath })
+    customRig?.fullBodyImagePath?.let { add(it) }
+    customRig?.bones?.mapNotNull { it.partImagePath }?.let { addAll(it) }
+    frontViewData?.allImagePaths()?.let { addAll(it) }
+    sideViewData?.allImagePaths()?.let { addAll(it) }
+  }
+
+  fun toRigStyle(isFront: Boolean = defaultFrontView): CharacterRigStyle {
+    val resolvedFront = if (supportsView(isFront)) isFront else supportsView(true)
+    val vd = if (hasExplicitDualViews()) {
+      (if (resolvedFront) frontViewData else sideViewData) ?: viewDataFor(defaultFrontView)
+    } else {
+      viewDataFor(defaultFrontView)
+    }
+    val base = if (!vd.baseTemplateId.isNullOrBlank()) {
+      com.example.studio.rig.CharacterPresetCatalog.byId(vd.baseTemplateId).style
     } else {
       CharacterRigStyle(
         presetId = "custom_blank",
@@ -503,16 +594,18 @@ data class CustomCharacterTemplate(
     return base.copy(
       presetId = "custom_$id",
       customCharacterId = id,
-      customParts = parts,
-      customBoneXOffsets = boneXOffsets,
-      customBoneYOffsets = boneYOffsets,
-      customBones = customBones,
-      customRig = customRig,
-      customHideUnassignedBase = baseTemplateId.isNullOrBlank() || (customRig?.isActive() == true),
+      customParts = vd.parts,
+      customBoneXOffsets = vd.boneXOffsets,
+      customBoneYOffsets = vd.boneYOffsets,
+      customBoneScales = vd.boneScales,
+      customBoneRotations = vd.boneRotations,
+      customBones = vd.customBones,
+      customRig = vd.customRig,
+      customHideUnassignedBase = vd.baseTemplateId.isNullOrBlank() || (vd.customRig?.isActive() == true),
       customSpriteSheetPath = null,
       customPngAsSingleBody = false,
       customSpriteCrops = emptyList(),
-      isFrontView = defaultFrontView,
+      isFrontView = resolvedFront,
     )
   }
 }
@@ -1360,6 +1453,8 @@ data class CharacterRigStyle(
   val customParts: List<CustomPartAttachment> = emptyList(),
   val customBoneXOffsets: Map<BoneId, Float> = emptyMap(),
   val customBoneYOffsets: Map<BoneId, Float> = emptyMap(),
+  val customBoneScales: Map<BoneId, Float> = emptyMap(),
+  val customBoneRotations: Map<BoneId, Float> = emptyMap(),
   val customBones: List<CustomBoneAttachment> = emptyList(),
   val customRig: CustomRigDefinition? = null,
   val customHideUnassignedBase: Boolean = false,

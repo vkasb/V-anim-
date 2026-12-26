@@ -1296,12 +1296,16 @@ object ChromaToonsRigEngine {
     widthFactor: Float = 1.0f,
     enableSecondarySway: Boolean = true,
     isSeatedPalthi: Boolean = false,
+    boneScales: Map<BoneId, Float> = emptyMap(),
+    boneRotations: Map<BoneId, Float> = emptyMap(),
   ): EvaluatedRigWorld {
     val sx = if (flipX) -1f else 1f
     val sy = if (flipY) -1f else 1f
     val h = charHeightPx
     fun bx(id: BoneId): Float = (boneXOffsets[id] ?: 0f) * h
     fun by(id: BoneId): Float = (boneYOffsets[id] ?: 0f) * h
+    fun bs(id: BoneId): Float = (boneScales[id] ?: 1f).coerceIn(0.35f, 3.0f)
+    fun br(id: BoneId): Float = boneRotations[id] ?: 0f
 
     fun toWorld(localX: Float, localY: Float): Pair<Float, Float> {
       val fx = localX * sx
@@ -1339,16 +1343,16 @@ object ChromaToonsRigEngine {
 
       val torsoStartX = hipLocalX + bx(BoneId.TORSO)
       val torsoStartY = hipLocalY + by(BoneId.TORSO)
-      val (shX, shY, torsoA) = step(torsoStartX, torsoStartY, pose.torsoAngleDeg + elderTorsoAdd, dims.torsoLen, upIsNegativeY = true)
+      val (shX, shY, torsoA) = step(torsoStartX, torsoStartY, pose.torsoAngleDeg + elderTorsoAdd + br(BoneId.TORSO), dims.torsoLen * bs(BoneId.TORSO), upIsNegativeY = true)
       recordBone(BoneId.TORSO, torsoStartX, torsoStartY, shX, shY)
 
       val neckStartX = shX + bx(BoneId.NECK)
       val neckStartY = shY + by(BoneId.NECK)
-      val (nkX, nkY, neckA) = step(neckStartX, neckStartY, torsoA + pose.neckAngleDeg, dims.neckLen, upIsNegativeY = true)
+      val (nkX, nkY, neckA) = step(neckStartX, neckStartY, torsoA + pose.neckAngleDeg + br(BoneId.NECK), dims.neckLen * bs(BoneId.NECK), upIsNegativeY = true)
       recordBone(BoneId.NECK, neckStartX, neckStartY, nkX, nkY)
       val headStartX = nkX + bx(BoneId.HEAD)
       val headStartY = nkY + by(BoneId.HEAD)
-      val (hdX, hdY, _) = step(headStartX, headStartY, neckA + pose.headAngleDeg + elderHeadCounter, dims.headLen, upIsNegativeY = true)
+      val (hdX, hdY, _) = step(headStartX, headStartY, neckA + pose.headAngleDeg + elderHeadCounter + br(BoneId.HEAD), dims.headLen * bs(BoneId.HEAD), upIsNegativeY = true)
       recordBone(BoneId.HEAD, headStartX, headStartY, hdX, hdY)
 
       val torsoRad = torsoA * (PI.toFloat() / 180f)
@@ -1379,15 +1383,15 @@ object ChromaToonsRigEngine {
       } else {
         shY + (sinT * 0.004f + cosT * 0.024f) * h
       }) + by(BoneId.UPPER_ARM_L)
-      val (lElX, lElY, lUaA) = step(lShX, lShY, pose.upperArmLDeg + torsoA * 0.35f, dims.uArmLen, upIsNegativeY = false)
+      val (lElX, lElY, lUaA) = step(lShX, lShY, pose.upperArmLDeg + torsoA * 0.35f + br(BoneId.UPPER_ARM_L), dims.uArmLen * bs(BoneId.UPPER_ARM_L), upIsNegativeY = false)
       recordBone(BoneId.UPPER_ARM_L, lShX, lShY, lElX, lElY)
       val lLoStartX = lElX + bx(BoneId.LOWER_ARM_L)
       val lLoStartY = lElY + by(BoneId.LOWER_ARM_L)
-      val (lWrX, lWrY, lLaA) = step(lLoStartX, lLoStartY, lUaA + pose.lowerArmLDeg, dims.lArmLen, upIsNegativeY = false)
+      val (lWrX, lWrY, lLaA) = step(lLoStartX, lLoStartY, lUaA + pose.lowerArmLDeg + br(BoneId.LOWER_ARM_L), dims.lArmLen * bs(BoneId.LOWER_ARM_L), upIsNegativeY = false)
       recordBone(BoneId.LOWER_ARM_L, lLoStartX, lLoStartY, lWrX, lWrY)
       val lHnStartX = lWrX + bx(BoneId.HAND_L)
       val lHnStartY = lWrY + by(BoneId.HAND_L)
-      val (lHnX, lHnY, _) = step(lHnStartX, lHnStartY, lLaA + pose.handLDeg, dims.handLen, upIsNegativeY = false)
+      val (lHnX, lHnY, _) = step(lHnStartX, lHnStartY, lLaA + pose.handLDeg + br(BoneId.HAND_L), dims.handLen * bs(BoneId.HAND_L), upIsNegativeY = false)
       recordBone(BoneId.HAND_L, lHnStartX, lHnStartY, lHnX, lHnY)
 
       val rShX = if (isFrontView) {
@@ -1400,42 +1404,42 @@ object ChromaToonsRigEngine {
       } else {
         shY + (sinT * 0.004f + cosT * 0.025f) * h
       }) + by(BoneId.UPPER_ARM_R)
-      val (rElX, rElY, rUaA) = step(rShX, rShY, pose.upperArmRDeg + torsoA * 0.35f, dims.uArmLen, upIsNegativeY = false)
+      val (rElX, rElY, rUaA) = step(rShX, rShY, pose.upperArmRDeg + torsoA * 0.35f + br(BoneId.UPPER_ARM_R), dims.uArmLen * bs(BoneId.UPPER_ARM_R), upIsNegativeY = false)
       recordBone(BoneId.UPPER_ARM_R, rShX, rShY, rElX, rElY)
       val rLoStartX = rElX + bx(BoneId.LOWER_ARM_R)
       val rLoStartY = rElY + by(BoneId.LOWER_ARM_R)
-      val (rWrX, rWrY, rLaA) = step(rLoStartX, rLoStartY, rUaA + pose.lowerArmRDeg, dims.lArmLen, upIsNegativeY = false)
+      val (rWrX, rWrY, rLaA) = step(rLoStartX, rLoStartY, rUaA + pose.lowerArmRDeg + br(BoneId.LOWER_ARM_R), dims.lArmLen * bs(BoneId.LOWER_ARM_R), upIsNegativeY = false)
       recordBone(BoneId.LOWER_ARM_R, rLoStartX, rLoStartY, rWrX, rWrY)
       val rHnStartX = rWrX + bx(BoneId.HAND_R)
       val rHnStartY = rWrY + by(BoneId.HAND_R)
-      val (rHnX, rHnY, _) = step(rHnStartX, rHnStartY, rLaA + pose.handRDeg, dims.handLen, upIsNegativeY = false)
+      val (rHnX, rHnY, _) = step(rHnStartX, rHnStartY, rLaA + pose.handRDeg + br(BoneId.HAND_R), dims.handLen * bs(BoneId.HAND_R), upIsNegativeY = false)
       recordBone(BoneId.HAND_R, rHnStartX, rHnStartY, rHnX, rHnY)
 
       val hipSpread = if (isFrontView) (0.044f * wf).coerceIn(0.028f, 0.072f) else 0.007f
       val lHipX = hipLocalX - hipSpread * h + bx(BoneId.UPPER_LEG_L)
       val lHipY = hipLocalY + 0.01f * h + by(BoneId.UPPER_LEG_L)
-      val (lKnX, lKnY, lUlA) = step(lHipX, lHipY, pose.upperLegLDeg, dims.uLegLen, upIsNegativeY = false)
+      val (lKnX, lKnY, lUlA) = step(lHipX, lHipY, pose.upperLegLDeg + br(BoneId.UPPER_LEG_L), dims.uLegLen * bs(BoneId.UPPER_LEG_L), upIsNegativeY = false)
       recordBone(BoneId.UPPER_LEG_L, lHipX, lHipY, lKnX, lKnY)
       val lLlStartX = lKnX + bx(BoneId.LOWER_LEG_L)
       val lLlStartY = lKnY + by(BoneId.LOWER_LEG_L)
-      val (lAnX, lAnY, _) = step(lLlStartX, lLlStartY, lUlA + pose.lowerLegLDeg, dims.lLegLen, upIsNegativeY = false)
+      val (lAnX, lAnY, _) = step(lLlStartX, lLlStartY, lUlA + pose.lowerLegLDeg + br(BoneId.LOWER_LEG_L), dims.lLegLen * bs(BoneId.LOWER_LEG_L), upIsNegativeY = false)
       recordBone(BoneId.LOWER_LEG_L, lLlStartX, lLlStartY, lAnX, lAnY)
       val lFtStartX = lAnX + bx(BoneId.FOOT_L)
       val lFtStartY = lAnY + by(BoneId.FOOT_L)
-      val (lFtX, lFtY, _) = step(lFtStartX, lFtStartY, 90f + pose.footLDeg, dims.footLen, upIsNegativeY = false)
+      val (lFtX, lFtY, _) = step(lFtStartX, lFtStartY, 90f + pose.footLDeg + br(BoneId.FOOT_L), dims.footLen * bs(BoneId.FOOT_L), upIsNegativeY = false)
       recordBone(BoneId.FOOT_L, lFtStartX, lFtStartY, lFtX, lFtY)
 
       val rHipX = hipLocalX + hipSpread * h + bx(BoneId.UPPER_LEG_R)
       val rHipY = hipLocalY + 0.01f * h + by(BoneId.UPPER_LEG_R)
-      val (rKnX, rKnY, rUlA) = step(rHipX, rHipY, pose.upperLegRDeg, dims.uLegLen, upIsNegativeY = false)
+      val (rKnX, rKnY, rUlA) = step(rHipX, rHipY, pose.upperLegRDeg + br(BoneId.UPPER_LEG_R), dims.uLegLen * bs(BoneId.UPPER_LEG_R), upIsNegativeY = false)
       recordBone(BoneId.UPPER_LEG_R, rHipX, rHipY, rKnX, rKnY)
       val rLlStartX = rKnX + bx(BoneId.LOWER_LEG_R)
       val rLlStartY = rKnY + by(BoneId.LOWER_LEG_R)
-      val (rAnX, rAnY, _) = step(rLlStartX, rLlStartY, rUlA + pose.lowerLegRDeg, dims.lLegLen, upIsNegativeY = false)
+      val (rAnX, rAnY, _) = step(rLlStartX, rLlStartY, rUlA + pose.lowerLegRDeg + br(BoneId.LOWER_LEG_R), dims.lLegLen * bs(BoneId.LOWER_LEG_R), upIsNegativeY = false)
       recordBone(BoneId.LOWER_LEG_R, rLlStartX, rLlStartY, rAnX, rAnY)
       val rFtStartX = rAnX + bx(BoneId.FOOT_R)
       val rFtStartY = rAnY + by(BoneId.FOOT_R)
-      val (rFtX, rFtY, _) = step(rFtStartX, rFtStartY, 90f + pose.footRDeg, dims.footLen, upIsNegativeY = false)
+      val (rFtX, rFtY, _) = step(rFtStartX, rFtStartY, 90f + pose.footRDeg + br(BoneId.FOOT_R), dims.footLen * bs(BoneId.FOOT_R), upIsNegativeY = false)
       recordBone(BoneId.FOOT_R, rFtStartX, rFtStartY, rFtX, rFtY)
     } else if (isFrontView) {
       val baseHipY = when (bodyForm) {
