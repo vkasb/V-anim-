@@ -749,17 +749,132 @@ fun CustomCharacterCreatorScreen(
               }
             }
 
-            // Minimal View Pill + Active PNG Status
+            // Minimal View Pill + Active PNG Status (positioned below top X slider)
             Surface(
               color = StudioVoid.copy(alpha = 0.72f),
               shape = RoundedCornerShape(8.dp),
-              modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+              modifier = Modifier.align(Alignment.TopEnd).padding(top = 48.dp, end = 8.dp),
             ) {
               Text(
                 if (draft.defaultFrontView) "Front" else "3/4 View",
                 fontSize = 10.sp,
                 color = CyanElectric,
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+              )
+            }
+
+            // Stage-style Collapsible 4-Way Move D-Pad + Top X & Side Y Sliders
+            run {
+              val cb = if (isBoneEditMode) activeCustomBone else null
+              val isCustomBoneTarget = cb != null
+              val isStdBoneTarget = isBoneEditMode && cb == null
+              val isPivotTarget = !isBoneEditMode && activeTab == CreatorControlTab.PIVOT
+
+              val targetLabel = when {
+                cb != null -> cb.name
+                isStdBoneTarget -> selectedBoneId.label
+                isPivotTarget -> "${activeSlot.label} Pivot"
+                else -> activeSlot.label
+              }
+              val curX = when {
+                cb != null -> cb.offsetXNorm
+                isStdBoneTarget -> draft.boneXOffsets[selectedBoneId] ?: 0f
+                isPivotTarget -> activePart.pivotX
+                else -> activePart.offsetXNorm
+              }
+              val curY = when {
+                cb != null -> cb.offsetYNorm
+                isStdBoneTarget -> draft.boneYOffsets[selectedBoneId] ?: 0f
+                isPivotTarget -> activePart.pivotY
+                else -> activePart.offsetYNorm
+              }
+              val xRange = when {
+                cb != null -> -0.6f..0.6f
+                isStdBoneTarget -> -0.45f..0.45f
+                isPivotTarget -> 0f..1f
+                else -> -2.5f..2.5f
+              }
+              val yRange = xRange
+              val accent = if (isCustomBoneTarget) AmberKeyframe else if (isStdBoneTarget) VioletRig else CyanElectric
+
+              CanvasPositionControlsOverlay(
+                targetLabel = targetLabel,
+                xValue = curX,
+                yValue = curY,
+                xRange = xRange,
+                yRange = yRange,
+                accentColor = accent,
+                stepPresets = if (isPivotTarget || isStdBoneTarget || isCustomBoneTarget) {
+                  listOf("S" to 0.005f, "M" to 0.015f, "L" to 0.04f)
+                } else {
+                  listOf("S" to 0.005f, "M" to 0.02f, "L" to 0.06f)
+                },
+                testTagPrefix = "creator_canvas",
+                onSetX = { nx ->
+                  when {
+                    cb != null -> updateCustomBone(cb.id, recordUndo = false) { b ->
+                      b.copy(offsetXNorm = nx.coerceIn(xRange.start, xRange.endInclusive))
+                    }
+                    isStdBoneTarget -> updateStandardBoneOffset(selectedBoneId, dx = nx - curX, recordUndo = false)
+                    isPivotTarget -> updatePart(activeSlot, recordUndo = false) { p ->
+                      p.copy(pivotX = nx.coerceIn(0f, 1f))
+                    }
+                    else -> updatePart(activeSlot, recordUndo = false) { p ->
+                      p.copy(offsetXNorm = nx.coerceIn(-2.5f, 2.5f))
+                    }
+                  }
+                },
+                onSetY = { ny ->
+                  when {
+                    cb != null -> updateCustomBone(cb.id, recordUndo = false) { b ->
+                      b.copy(offsetYNorm = ny.coerceIn(yRange.start, yRange.endInclusive))
+                    }
+                    isStdBoneTarget -> updateStandardBoneOffset(selectedBoneId, dy = ny - curY, recordUndo = false)
+                    isPivotTarget -> updatePart(activeSlot, recordUndo = false) { p ->
+                      p.copy(pivotY = ny.coerceIn(0f, 1f))
+                    }
+                    else -> updatePart(activeSlot, recordUndo = false) { p ->
+                      p.copy(offsetYNorm = ny.coerceIn(-2.5f, 2.5f))
+                    }
+                  }
+                },
+                onNudge = { dx, dy ->
+                  when {
+                    cb != null -> updateCustomBone(cb.id, recordUndo = true) { b ->
+                      b.copy(
+                        offsetXNorm = (b.offsetXNorm + dx).coerceIn(xRange.start, xRange.endInclusive),
+                        offsetYNorm = (b.offsetYNorm + dy).coerceIn(yRange.start, yRange.endInclusive),
+                      )
+                    }
+                    isStdBoneTarget -> updateStandardBoneOffset(selectedBoneId, dx = dx, dy = dy, recordUndo = true)
+                    isPivotTarget -> updatePart(activeSlot, recordUndo = true) { p ->
+                      p.copy(
+                        pivotX = (p.pivotX + dx).coerceIn(0f, 1f),
+                        pivotY = (p.pivotY + dy).coerceIn(0f, 1f),
+                      )
+                    }
+                    else -> updatePart(activeSlot, recordUndo = true) { p ->
+                      p.copy(
+                        offsetXNorm = (p.offsetXNorm + dx).coerceIn(-2.5f, 2.5f),
+                        offsetYNorm = (p.offsetYNorm + dy).coerceIn(-2.5f, 2.5f),
+                      )
+                    }
+                  }
+                },
+                onReset = {
+                  when {
+                    cb != null -> updateCustomBone(cb.id, recordUndo = true) { b ->
+                      b.copy(offsetXNorm = 0f, offsetYNorm = 0f)
+                    }
+                    isStdBoneTarget -> resetStandardBoneOffset(selectedBoneId)
+                    isPivotTarget -> updatePart(activeSlot, recordUndo = true) { p ->
+                      p.copy(pivotX = 0.5f, pivotY = 0.5f)
+                    }
+                    else -> updatePart(activeSlot, recordUndo = true) { p ->
+                      p.copy(offsetXNorm = 0f, offsetYNorm = 0f)
+                    }
+                  }
+                },
               )
             }
 

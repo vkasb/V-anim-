@@ -1,5 +1,11 @@
 package com.example.studio.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -9,26 +15,34 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Diamond
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -57,6 +71,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -81,6 +96,7 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 @Composable
@@ -764,5 +780,266 @@ internal fun AddImportGridTile(
   }
 }
 
+/**
+ * Reusable canvas overlay matching the Stage Preview collapsible 4-way "Move" D-pad button,
+ * paired with a full-width top horizontal X slider and a side vertical Y slider for smooth
+ * up/down/left/right positioning of any selected part, bone, wheel, rotor, or scene image.
+ */
+@Composable
+internal fun CanvasPositionControlsOverlay(
+  targetLabel: String,
+  xValue: Float,
+  yValue: Float,
+  xRange: ClosedFloatingPointRange<Float>,
+  yRange: ClosedFloatingPointRange<Float>,
+  onSetX: (Float) -> Unit,
+  onSetY: (Float) -> Unit,
+  onNudge: (dx: Float, dy: Float) -> Unit,
+  onReset: (() -> Unit)? = null,
+  accentColor: Color = CyanElectric,
+  stepPresets: List<Pair<String, Float>> = listOf("S" to 0.005f, "M" to 0.02f, "L" to 0.05f),
+  testTagPrefix: String = "canvas_pos",
+  modifier: Modifier = Modifier,
+) {
+  var isPadOpen by remember { mutableStateOf(false) }
+  var stepIdx by remember { mutableStateOf(1.coerceAtMost(stepPresets.lastIndex.coerceAtLeast(0))) }
+  val activeStep = stepPresets.getOrElse(stepIdx) { "M" to 0.02f }
+  val xReadout = (xValue * 100f).roundToInt()
+  val yReadout = (yValue * 100f).roundToInt()
 
+  Box(modifier = modifier.fillMaxSize()) {
+    // Top Horizontal Slider (Left <-> Right / X Axis)
+    Surface(
+      shape = RoundedCornerShape(99.dp),
+      color = StudioSurfaceElevated.copy(alpha = 0.88f),
+      modifier = Modifier
+        .align(Alignment.TopCenter)
+        .fillMaxWidth()
+        .padding(start = 6.dp, end = 6.dp, top = 6.dp)
+        .border(0.9.dp, StudioBorder, RoundedCornerShape(99.dp))
+        .testTag("${testTagPrefix}_x_slider_bar"),
+    ) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(34.dp)
+          .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Text(
+          text = "X",
+          fontSize = 10.sp,
+          fontWeight = FontWeight.Bold,
+          color = accentColor,
+        )
+        Slider(
+          value = xValue.coerceIn(xRange.start, xRange.endInclusive),
+          onValueChange = { onSetX(it.coerceIn(xRange.start, xRange.endInclusive)) },
+          valueRange = xRange,
+          colors = SliderDefaults.colors(
+            thumbColor = accentColor,
+            activeTrackColor = accentColor,
+            inactiveTrackColor = StudioSurfaceHighest,
+          ),
+          modifier = Modifier
+            .weight(1f)
+            .testTag("${testTagPrefix}_x_slider"),
+        )
+        Text(
+          text = if (xReadout >= 0) "+$xReadout" else "$xReadout",
+          fontSize = 10.sp,
+          fontWeight = FontWeight.SemiBold,
+          color = TextPrimary,
+          textAlign = TextAlign.End,
+          modifier = Modifier.width(30.dp),
+        )
+      }
+    }
 
+    // Left Side Vertical Slider (Up <-> Down / Y Axis; top = up/smaller Y, bottom = down/larger Y)
+    Surface(
+      shape = RoundedCornerShape(99.dp),
+      color = StudioSurfaceElevated.copy(alpha = 0.88f),
+      modifier = Modifier
+        .align(Alignment.CenterStart)
+        .fillMaxHeight()
+        .padding(start = 6.dp, top = 46.dp, bottom = 10.dp)
+        .width(36.dp)
+        .border(0.9.dp, StudioBorder, RoundedCornerShape(99.dp))
+        .testTag("${testTagPrefix}_y_slider_bar"),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
+        Text(
+          text = "Y",
+          fontSize = 10.sp,
+          fontWeight = FontWeight.Bold,
+          color = accentColor,
+        )
+        BoxWithConstraints(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth(),
+          contentAlignment = Alignment.Center,
+        ) {
+          val trackLen = maxHeight.coerceAtLeast(60.dp)
+          Slider(
+            value = yValue.coerceIn(yRange.start, yRange.endInclusive),
+            onValueChange = { onSetY(it.coerceIn(yRange.start, yRange.endInclusive)) },
+            valueRange = yRange,
+            colors = SliderDefaults.colors(
+              thumbColor = accentColor,
+              activeTrackColor = accentColor,
+              inactiveTrackColor = StudioSurfaceHighest,
+            ),
+            modifier = Modifier
+              .requiredSize(width = trackLen, height = 36.dp)
+              .graphicsLayer { rotationZ = 90f }
+              .testTag("${testTagPrefix}_y_slider"),
+          )
+        }
+        Text(
+          text = if (yReadout >= 0) "+$yReadout" else "$yReadout",
+          fontSize = 9.sp,
+          fontWeight = FontWeight.SemiBold,
+          color = TextPrimary,
+          maxLines = 1,
+        )
+      }
+    }
+
+    // Bottom-End Stage-Style Collapsible "Move" Button + 4-Way D-Pad
+    Column(
+      modifier = Modifier
+        .align(Alignment.BottomEnd)
+        .padding(8.dp),
+      horizontalAlignment = Alignment.End,
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      AnimatedVisibility(
+        visible = isPadOpen,
+        enter = fadeIn(spring()) + scaleIn(spring(), initialScale = 0.85f),
+        exit = fadeOut(spring()) + scaleOut(spring(), targetScale = 0.85f),
+      ) {
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = StudioSurfaceElevated.copy(alpha = 0.94f),
+          modifier = Modifier
+            .border(1.dp, StudioBorder, RoundedCornerShape(12.dp))
+            .testTag("${testTagPrefix}_nudge_pad"),
+        ) {
+          Column(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+              modifier = Modifier.padding(horizontal = 4.dp),
+            ) {
+              Text(
+                text = targetLabel,
+                color = accentColor,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = StudioSurfaceHighest,
+                modifier = Modifier
+                  .minimumInteractiveComponentSize()
+                  .clip(RoundedCornerShape(6.dp))
+                  .testTag("${testTagPrefix}_step_chip")
+                  .clickable { stepIdx = (stepIdx + 1) % stepPresets.size },
+              ) {
+                Text(
+                  text = activeStep.first,
+                  color = accentColor,
+                  fontSize = 9.sp,
+                  fontWeight = FontWeight.Bold,
+                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                )
+              }
+              if (onReset != null) {
+                IconButton(
+                  onClick = onReset,
+                  modifier = Modifier.testTag("${testTagPrefix}_reset"),
+                ) {
+                  Icon(
+                    Icons.Default.Refresh,
+                    contentDescription = "Reset position",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(16.dp),
+                  )
+                }
+              }
+            }
+            IconButton(
+              onClick = { onNudge(0f, -activeStep.second) },
+              modifier = Modifier.testTag("${testTagPrefix}_up"),
+            ) {
+              Icon(Icons.Default.ArrowUpward, contentDescription = "Move up", tint = accentColor, modifier = Modifier.size(18.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              IconButton(
+                onClick = { onNudge(-activeStep.second, 0f) },
+                modifier = Modifier.testTag("${testTagPrefix}_left"),
+              ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Move left", tint = accentColor, modifier = Modifier.size(18.dp))
+              }
+              IconButton(
+                onClick = { onNudge(0f, activeStep.second) },
+                modifier = Modifier.testTag("${testTagPrefix}_down"),
+              ) {
+                Icon(Icons.Default.ArrowDownward, contentDescription = "Move down", tint = accentColor, modifier = Modifier.size(18.dp))
+              }
+              IconButton(
+                onClick = { onNudge(activeStep.second, 0f) },
+                modifier = Modifier.testTag("${testTagPrefix}_right"),
+              ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Move right", tint = accentColor, modifier = Modifier.size(18.dp))
+              }
+            }
+          }
+        }
+      }
+
+      Surface(
+        shape = RoundedCornerShape(99.dp),
+        color = if (isPadOpen) accentColor.copy(alpha = 0.28f) else StudioSurfaceElevated.copy(alpha = 0.88f),
+        modifier = Modifier
+          .minimumInteractiveComponentSize()
+          .border(1.dp, if (isPadOpen) accentColor else StudioBorder, RoundedCornerShape(99.dp))
+          .clip(RoundedCornerShape(99.dp))
+          .testTag("${testTagPrefix}_toggle_move")
+          .clickable { isPadOpen = !isPadOpen },
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Icon(
+            Icons.Default.OpenWith,
+            contentDescription = "Toggle 4-way move controls",
+            tint = accentColor,
+            modifier = Modifier.size(15.dp),
+          )
+          Text(
+            text = if (isPadOpen) "Hide" else "Move",
+            fontSize = 10.sp,
+            color = TextPrimary,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+      }
+    }
+  }
+}

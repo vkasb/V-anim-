@@ -745,11 +745,39 @@ fun CustomRigEditorScreen(
         }
       }
 
+      selectedBone?.let { sb ->
+        CanvasPositionControlsOverlay(
+          targetLabel = if (activeTab == RigEditorTab.PART && sb.hasPartPng()) "${sb.name} (Part)" else sb.name,
+          xValue = sb.startXNorm,
+          yValue = sb.startYNorm,
+          xRange = 0.01f..0.99f,
+          yRange = 0.01f..0.99f,
+          accentColor = if (activeTab == RigEditorTab.RIG) VioletRig else CyanElectric,
+          stepPresets = listOf("S" to 0.005f, "M" to 0.015f, "L" to 0.04f),
+          testTagPrefix = "rig_canvas",
+          onSetX = { nx ->
+            updateBone(sb.id, recordUndo = false) { CustomRigEngine.translateBone(it, nx - it.startXNorm, 0f) }
+          },
+          onSetY = { ny ->
+            updateBone(sb.id, recordUndo = false) { CustomRigEngine.translateBone(it, 0f, ny - it.startYNorm) }
+          },
+          onNudge = { dx, dy ->
+            updateBone(sb.id, recordUndo = true) { CustomRigEngine.translateBone(it, dx, dy) }
+          },
+          onReset = {
+            updateBone(sb.id, recordUndo = true) { CustomRigEngine.translateBone(it, 0.50f - it.startXNorm, 0.50f - it.startYNorm) }
+          },
+        )
+      }
+
       toastMsg?.let { msg ->
         Surface(
           color = StudioSurfaceElevated.copy(alpha = 0.94f),
           shape = RoundedCornerShape(99.dp),
-          modifier = Modifier.align(Alignment.TopCenter).padding(8.dp).border(1.dp, CyanElectric.copy(alpha = 0.6f), RoundedCornerShape(99.dp)),
+          modifier = Modifier
+            .align(Alignment.TopCenter)
+            .padding(top = 48.dp)
+            .border(1.dp, CyanElectric.copy(alpha = 0.6f), RoundedCornerShape(99.dp)),
         ) {
           Text(msg, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
         }

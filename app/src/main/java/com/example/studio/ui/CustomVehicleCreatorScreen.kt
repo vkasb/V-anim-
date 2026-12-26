@@ -313,11 +313,78 @@ fun CustomVehicleCreatorScreen(
           )
         }
       }
+      // Stage-style Collapsible 4-Way Move D-Pad + Top X & Side Y Sliders for Wheel / Rotor
+      run {
+        val isRotorTarget = activeTab == VehicleEditorTab.ROTOR && !vehicle.rotorImagePath.isNullOrBlank()
+        val targetWheel = if (!isRotorTarget) selectedWheel else null
+        if (isRotorTarget) {
+          CanvasPositionControlsOverlay(
+            targetLabel = "Rotor",
+            xValue = vehicle.rotorXNorm,
+            yValue = vehicle.rotorYNorm,
+            xRange = 0f..1f,
+            yRange = -0.4f..1f,
+            accentColor = VioletRig,
+            stepPresets = listOf("S" to 0.01f, "M" to 0.03f, "L" to 0.06f),
+            testTagPrefix = "veh_canvas",
+            onSetX = { nx -> vehicle = vehicle.copy(rotorXNorm = nx.coerceIn(0f, 1f)) },
+            onSetY = { ny -> vehicle = vehicle.copy(rotorYNorm = ny.coerceIn(-0.4f, 1f)) },
+            onNudge = { dx, dy ->
+              vehicle = vehicle.copy(
+                rotorXNorm = (vehicle.rotorXNorm + dx).coerceIn(0f, 1f),
+                rotorYNorm = (vehicle.rotorYNorm + dy).coerceIn(-0.4f, 1f),
+              )
+            },
+            onReset = { vehicle = vehicle.copy(rotorXNorm = 0.50f, rotorYNorm = 0.14f) },
+          )
+        } else if (targetWheel != null) {
+          CanvasPositionControlsOverlay(
+            targetLabel = targetWheel.label,
+            xValue = targetWheel.xNorm,
+            yValue = targetWheel.yNorm,
+            xRange = -0.2f..1.2f,
+            yRange = 0.1f..1.2f,
+            accentColor = AmberKeyframe,
+            stepPresets = listOf("S" to 0.005f, "M" to 0.02f, "L" to 0.05f),
+            testTagPrefix = "veh_canvas",
+            onSetX = { nx ->
+              vehicle = vehicle.copy(
+                wheels = vehicle.wheels.map { if (it.id == targetWheel.id) it.copy(xNorm = nx.coerceIn(-0.2f, 1.2f)) else it },
+              )
+            },
+            onSetY = { ny ->
+              vehicle = vehicle.copy(
+                wheels = vehicle.wheels.map { if (it.id == targetWheel.id) it.copy(yNorm = ny.coerceIn(0.1f, 1.2f)) else it },
+              )
+            },
+            onNudge = { dx, dy ->
+              vehicle = vehicle.copy(
+                wheels = vehicle.wheels.map {
+                  if (it.id == targetWheel.id) {
+                    it.copy(
+                      xNorm = (it.xNorm + dx).coerceIn(-0.2f, 1.2f),
+                      yNorm = (it.yNorm + dy).coerceIn(0.1f, 1.2f),
+                    )
+                  } else it
+                },
+              )
+            },
+            onReset = {
+              vehicle = vehicle.copy(
+                wheels = vehicle.wheels.map {
+                  if (it.id == targetWheel.id) it.copy(xNorm = 0.50f, yNorm = 0.86f) else it
+                },
+              )
+            },
+          )
+        }
+      }
+
       toastMsg?.let { msg ->
         Surface(
           color = StudioSurfaceElevated.copy(alpha = 0.94f),
           shape = RoundedCornerShape(8.dp),
-          modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+          modifier = Modifier.align(Alignment.TopCenter).padding(top = 48.dp),
         ) {
           Text(msg, color = CyanElectric, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
         }
