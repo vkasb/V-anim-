@@ -457,6 +457,9 @@ data class RigBoneNode(
   val connectedToParent: Boolean = true,
   val swayAmountDeg: Float = 0f,
   val swaySpeed: Float = 1.0f,
+  val pngAnchorXNorm: Float? = null,
+  val pngAnchorYNorm: Float? = null,
+  val pngBaseAngleDeg: Float? = null,
 ) {
   fun hasPartPng(): Boolean = !partImagePath.isNullOrBlank()
 }

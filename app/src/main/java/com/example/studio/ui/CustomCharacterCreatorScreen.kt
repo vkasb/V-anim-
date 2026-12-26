@@ -995,11 +995,42 @@ fun CustomCharacterCreatorScreen(
             boneScales = draft.boneScales,
             boneRotations = draft.boneRotations,
           )
+          // In Rest/IDLE edit mode, draw PNGs strictly on the unmodified rest skeleton so moving,
+          // scaling, stretching, or rotating ANY bone NEVER stretches or pulls the PNG artwork!
+          val renderRig = if (previewPose == CreatorPreviewPose.IDLE) {
+            ChromaToonsRigEngine.computeWorldSkeleton(
+              pose = pose,
+              anchorX = anchorX,
+              anchorY = anchorY,
+              charHeightPx = charH,
+              rootRotationDeg = 0f,
+              flipX = false,
+              flipY = false,
+              expression = FacialExpression.HAPPY,
+              mouthShape = mouthShape,
+              isBlinking = false,
+              bodyForm = style.bodyForm,
+              creatureSpecies = style.creatureSpecies,
+              bodyBuild = style.bodyBuild,
+              isElder = false,
+              timeMs = animTimeMs,
+              boneXOffsets = emptyMap(),
+              boneYOffsets = emptyMap(),
+              isFrontView = activeIsFront,
+              widthFactor = style.widthFactor,
+              enableSecondarySway = false,
+              isSeatedPalthi = false,
+              boneScales = emptyMap(),
+              boneRotations = emptyMap(),
+            )
+          } else {
+            rig
+          }
           lastRigWorld = rig
 
           VectorCharacterRenderer.drawCharacter(
             canvas = nc,
-            rig = rig,
+            rig = renderRig,
             style = style,
             charHeightPx = charH,
             opacity = 1f,
@@ -1154,13 +1185,34 @@ fun CustomCharacterCreatorScreen(
                 )
               }
             } else {
-              SpriteSlot.entries.forEach { slot ->
+              val coreSlots = listOf(
+                SpriteSlot.HEAD,
+                SpriteSlot.EYES,
+                SpriteSlot.MOUTH,
+                SpriteSlot.TORSO,
+                SpriteSlot.FULL_ARM_L,
+                SpriteSlot.FULL_ARM_R,
+                SpriteSlot.FULL_LEG_L,
+                SpriteSlot.FULL_LEG_R,
+              )
+              coreSlots.forEach { slot ->
                 val p = partFor(slot)
                 val isSel = !isBoneEditMode && activeSlot == slot
                 val dotColor = when {
                   !p.visible -> RoseAlert
                   p.hasCustomPng() -> EmeraldAudio
                   else -> null
+                }
+                val displayLabel = when (slot) {
+                  SpriteSlot.HEAD -> "Head"
+                  SpriteSlot.EYES -> "Eyes"
+                  SpriteSlot.MOUTH -> "Lip / Mouth"
+                  SpriteSlot.TORSO -> "Torso / Dhad"
+                  SpriteSlot.FULL_ARM_L -> "Full Arm L"
+                  SpriteSlot.FULL_ARM_R -> "Full Arm R"
+                  SpriteSlot.FULL_LEG_L -> "Full Leg L"
+                  SpriteSlot.FULL_LEG_R -> "Full Leg R"
+                  else -> slot.label
                 }
                 FilterChip(
                   selected = isSel,
@@ -1171,7 +1223,7 @@ fun CustomCharacterCreatorScreen(
                   leadingIcon = if (dotColor != null) {
                     { Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dotColor)) }
                   } else null,
-                  label = { Text(slot.label, fontSize = 10.sp, maxLines = 1) },
+                  label = { Text(displayLabel, fontSize = 10.sp, maxLines = 1) },
                   colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = CyanElectric,
                     selectedLabelColor = StudioVoid,

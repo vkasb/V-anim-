@@ -2731,4 +2731,74 @@ class StudioEngineUnitTest {
     assertEquals(1, restored.savedSceneGroups.size)
     assertEquals("Reusable Intro", restored.savedSceneGroups.first().name)
   }
+
+  @Test
+  fun testCycleSafeHierarchyAndFrozenPngAnchorsRoundTrip() {
+    val root = com.example.studio.model.RigBoneNode(
+      id = "root",
+      name = "Root",
+      parentId = null,
+      startXNorm = 0.50f,
+      startYNorm = 0.60f,
+      endXNorm = 0.50f,
+      endYNorm = 0.35f,
+      partImagePath = "/tmp/torso.png",
+      pngAnchorXNorm = 0.48f,
+      pngAnchorYNorm = 0.62f,
+      pngBaseAngleDeg = -90f,
+    )
+    val child = com.example.studio.model.RigBoneNode(
+      id = "child",
+      name = "Child",
+      parentId = "root",
+      startXNorm = 0.50f,
+      startYNorm = 0.35f,
+      endXNorm = 0.50f,
+      endYNorm = 0.20f,
+    )
+    val grandChild = com.example.studio.model.RigBoneNode(
+      id = "grand",
+      name = "GrandChild",
+      parentId = "child",
+      startXNorm = 0.50f,
+      startYNorm = 0.20f,
+      endXNorm = 0.50f,
+      endYNorm = 0.10f,
+    )
+    val bones = listOf(root, child, grandChild)
+    val desc = com.example.studio.rig.CustomRigEngine.collectDescendantIds(bones, "root")
+    assertEquals(setOf("child", "grand"), desc)
+    assertEquals(setOf("grand"), com.example.studio.rig.CustomRigEngine.collectDescendantIds(bones, "child"))
+    assertTrue(com.example.studio.rig.CustomRigEngine.collectDescendantIds(bones, "grand").isEmpty())
+
+    // Round-trip frozen PNG anchors through project serialization
+    val customRig = com.example.studio.model.CustomRigDefinition(
+      mode = com.example.studio.model.CustomRigMode.MULTI_PART,
+      bones = bones,
+    )
+    val tpl = CustomCharacterTemplate(
+      id = "tpl_anchor",
+      name = "Frozen Anchor Rig",
+      customRig = customRig,
+    )
+    val proj = StudioProject(
+      elements = listOf(
+        StageElement(
+          id = "el_anchor",
+          name = "Frozen Anchor Rig",
+          type = StageElementType.CHARACTER,
+          rigStyle = CharacterRigStyle(customCharacterId = tpl.id, customRig = customRig),
+        ),
+      ),
+    )
+    val restored = LocalProjectRepository.deserializeProjectFromString(
+      LocalProjectRepository.serializeProjectToString(proj),
+    )
+    val rRoot = restored.elements.first().rigStyle.customRig!!.bones.first { it.id == "root" }
+    assertEquals(0.48f, rRoot.pngAnchorXNorm!!, 0.001f)
+    assertEquals(0.62f, rRoot.pngAnchorYNorm!!, 0.001f)
+    assertEquals(-90f, rRoot.pngBaseAngleDeg!!, 0.001f)
+    val rChild = restored.elements.first().rigStyle.customRig!!.bones.first { it.id == "child" }
+    assertNull(rChild.pngAnchorXNorm)
+  }
 }

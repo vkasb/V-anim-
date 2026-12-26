@@ -380,9 +380,10 @@ object VectorCharacterRenderer {
         val upward = cb.parentBone == BoneId.TORSO || cb.parentBone == BoneId.NECK || cb.parentBone == BoneId.HEAD
         val shiftX = cb.offsetXNorm * charHeightPx * 0.45f
         val shiftY = cb.offsetYNorm * charHeightPx * 0.45f
-        val boneLenPx = (cb.lengthNorm * charHeightPx).coerceAtLeast(10f)
+        // Decouple attached PNG size from live bone lengthNorm so resizing the bone never stretches artwork.
+        val refSizePx = (charHeightPx * 0.22f).coerceAtLeast(16f)
         val bmpAspect = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.15f, 6.0f)
-        val drawH = boneLenPx * cb.scale.coerceIn(0.15f, 12.0f)
+        val drawH = refSizePx * cb.scale.coerceIn(0.15f, 12.0f)
         val drawW = drawH * bmpAspect
         val swayDeg = if (cb.swayAmountDeg > 0.05f && cb.swaySpeed > 0.01f) {
           val seed = (cb.id.hashCode() and 0xFF) * 0.05f

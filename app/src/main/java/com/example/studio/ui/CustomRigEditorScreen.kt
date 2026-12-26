@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -287,7 +288,17 @@ fun CustomRigEditorScreen(
     transform: (RigBoneNode) -> RigBoneNode,
   ) {
     val cur = rigDefState.value
-    val updated = cur.bones.map { if (it.id == boneId) transform(it) else it }
+    val updated = cur.bones.map { bone ->
+      // Freeze legacy attached PNG anchors BEFORE any bone edit or connected-chain sync
+      val frozen = if (bone.hasPartPng() && bone.pngAnchorXNorm == null) {
+        bone.copy(
+          pngAnchorXNorm = bone.startXNorm,
+          pngAnchorYNorm = bone.startYNorm,
+          pngBaseAngleDeg = CustomRigEngine.boneAngleDeg(bone),
+        )
+      } else bone
+      if (bone.id == boneId) transform(frozen) else frozen
+    }
     val finalBones = if (syncChildren) CustomRigEngine.syncConnectedBoneChain(updated, boneId) else updated
     commitRig(cur.copy(bones = finalBones), recordUndo = recordUndo)
   }
@@ -393,6 +404,9 @@ fun CustomRigEditorScreen(
                 partOffsetXNorm = 0f,
                 partOffsetYNorm = 0f,
                 partRotationDeg = 0f,
+                pngAnchorXNorm = bone.startXNorm,
+                pngAnchorYNorm = bone.startYNorm,
+                pngBaseAngleDeg = CustomRigEngine.boneAngleDeg(bone),
               )
             } else bone
           }
@@ -723,8 +737,13 @@ fun CustomRigEditorScreen(
                       }
                       val dxWorld = delta.x / z
                       val dyWorld = delta.y / z
-                      val isUpwardRest = curBone.endYNorm < curBone.startYNorm
-                      val angleDeg = sb.worldAngleRad * (180f / PI.toFloat())
+                      val rawRestDeg = curBone.pngBaseAngleDeg ?: (sb.restAngleRad * (180f / PI.toFloat()))
+                      val isUpwardRest = if (curBone.pngBaseAngleDeg != null) {
+                        rawRestDeg in -175f..-5f
+                      } else {
+                        curBone.endYNorm < curBone.startYNorm
+                      }
+                      val angleDeg = rawRestDeg + (sb.deltaAngleRad * (180f / PI.toFloat()))
                       val baseRotDeg = if (isUpwardRest) angleDeg + 90f else angleDeg - 90f
                       val negRad = -baseRotDeg * (PI.toFloat() / 180f)
                       val localDx = dxWorld * cos(negRad) - dyWorld * sin(negRad)
@@ -1089,6 +1108,97 @@ fun CustomRigEditorScreen(
         )
       }
 
+      // Multi-Part Quick Strip: quick bone chips (emerald dot if PNG attached), + PNG, and Full Arm/Leg presets
+      if (rigDef.mode == CustomRigMode.MULTI_PART) {
+        Row(
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          FilterChip(
+            selected = false,
+            onClick = {
+              partPngPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            leadingIcon = {
+              Icon(
+                Icons.Default.AddPhotoAlternate,
+                contentDescription = "Attach PNG to selected part",
+                tint = EmeraldAudio,
+                modifier = Modifier.size(14.dp),
+              )
+            },
+            label = { Text("+ PNG", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = EmeraldAudio, maxLines = 1) },
+            modifier = Modifier.testTag("rig_multipart_attach_png"),
+          )
+          rigDef.bones.forEach { b ->
+            val isSel = b.id == selectedBoneId
+            val hasPng = b.hasPartPng()
+            FilterChip(
+              selected = isSel,
+              onClick = {
+                selectedBoneId = b.id
+                if (hasPng) transformTarget = RigTransformTarget.PNG
+              },
+              leadingIcon = if (hasPng) {
+                {
+                  Box(
+                    modifier = Modifier
+                      .size(7.dp)
+                      .clip(CircleShape)
+                      .background(if (isSel) StudioVoid else EmeraldAudio),
+                  )
+                }
+              } else null,
+              label = { Text(b.name, fontSize = 10.sp, maxLines = 1) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = if (hasPng) EmeraldAudio else CyanElectric,
+                selectedLabelColor = StudioVoid,
+              ),
+              modifier = Modifier.testTag("rig_part_chip_${b.id}"),
+            )
+          }
+          val presets = listOf(
+            Triple("Full Arm L", BoneId.UPPER_ARM_L, floatArrayOf(0.36f, 0.36f, 0.24f, 0.58f, -1f)),
+            Triple("Full Arm R", BoneId.UPPER_ARM_R, floatArrayOf(0.64f, 0.36f, 0.76f, 0.58f, 2f)),
+            Triple("Full Leg L", BoneId.UPPER_LEG_L, floatArrayOf(0.43f, 0.58f, 0.41f, 0.90f, 0f)),
+            Triple("Full Leg R", BoneId.UPPER_LEG_R, floatArrayOf(0.57f, 0.58f, 0.59f, 0.90f, 1f)),
+          )
+          presets.forEach { (presetLabel, role, coords) ->
+            FilterChip(
+              selected = false,
+              onClick = {
+                val cur = rigDefState.value
+                val parentId = cur.bones.firstOrNull { it.standardRole == BoneId.TORSO }?.id
+                  ?: cur.bones.firstOrNull { it.parentId == null }?.id
+                val newId = "limb_${role.name.lowercase()}_${UUID.randomUUID().toString().take(4)}"
+                val node = RigBoneNode(
+                  id = newId,
+                  name = presetLabel,
+                  parentId = parentId,
+                  startXNorm = coords[0],
+                  startYNorm = coords[1],
+                  endXNorm = coords[2],
+                  endYNorm = coords[3],
+                  influenceNorm = 0.22f,
+                  layerOrder = coords[4].toInt(),
+                  standardRole = role,
+                  connectedToParent = false,
+                  visible = true,
+                )
+                commitRig(cur.copy(bones = cur.bones + node), recordUndo = true)
+                selectedBoneId = newId
+                transformTarget = RigTransformTarget.BONE
+                toastMsg = "$presetLabel added — tap + PNG to attach"
+              },
+              leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(13.dp)) },
+              label = { Text(presetLabel, fontSize = 10.sp, maxLines = 1) },
+              modifier = Modifier.testTag("rig_preset_${role.name.lowercase()}"),
+            )
+          }
+        }
+      }
+
       // Toolbar Row 2: Function tabs + Collapse chevron + quick Part PNG button
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1259,7 +1369,18 @@ fun CustomRigEditorScreen(
                   IconButton(onClick = { updateBone(selectedBone.id, recordUndo = true, syncChildren = false) { it.copy(visible = !it.visible) } }) {
                     Icon(if (selectedBone.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff, contentDescription = "Toggle visibility", tint = TextPrimary)
                   }
-                  IconButton(onClick = { updateBone(selectedBone.id, recordUndo = true, syncChildren = false) { it.copy(partImagePath = null) } }) {
+                  IconButton(
+                    onClick = {
+                      updateBone(selectedBone.id, recordUndo = true, syncChildren = false) {
+                        it.copy(
+                          partImagePath = null,
+                          pngAnchorXNorm = null,
+                          pngAnchorYNorm = null,
+                          pngBaseAngleDeg = null,
+                        )
+                      }
+                    },
+                  ) {
                     Icon(Icons.Default.DeleteOutline, contentDescription = "Remove part PNG", tint = RoseAlert)
                   }
                 }
@@ -1457,7 +1578,8 @@ fun CustomRigEditorScreen(
                       text = { Text("None (Root)", color = TextPrimary, fontSize = 12.sp) },
                       onClick = { showParentMenu = false; updateBone(selectedBone.id, recordUndo = true) { it.copy(parentId = null) } },
                     )
-                    rigDef.bones.filter { it.id != selectedBone.id }.forEach { cand ->
+                    val blockedIds = CustomRigEngine.collectDescendantIds(rigDef.bones, selectedBone.id) + selectedBone.id
+                    rigDef.bones.filterNot { it.id in blockedIds }.forEach { cand ->
                       DropdownMenuItem(
                         text = { Text(cand.name, color = TextPrimary, fontSize = 12.sp) },
                         onClick = { showParentMenu = false; updateBone(selectedBone.id, recordUndo = true) { it.copy(parentId = cand.id) } },

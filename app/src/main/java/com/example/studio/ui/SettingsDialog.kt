@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Info
@@ -174,6 +175,7 @@ fun StudioSettingsDialog(
               secretPasswordInput = ""
               secretPasswordError = null
               subPage = SettingsSubPage.NONE
+              onUpdateSettings(settings.copy(isCreatorUnlocked = true))
               onDismiss()
               onSecretCreatorUnlock()
             } else {
@@ -294,9 +296,15 @@ fun StudioSettingsDialog(
                     lastSecretTapMs = now
                     if (secretTapCount >= SECRET_REQUIRED_TAPS) {
                       secretTapCount = 0
-                      secretPasswordInput = ""
-                      secretPasswordError = null
-                      showSecretPasswordDialog = true
+                      if (settings.isCreatorUnlocked) {
+                        subPage = SettingsSubPage.NONE
+                        onDismiss()
+                        onSecretCreatorUnlock()
+                      } else {
+                        secretPasswordInput = ""
+                        secretPasswordError = null
+                        showSecretPasswordDialog = true
+                      }
                     }
                   }
                   .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -502,6 +510,18 @@ fun StudioSettingsDialog(
           accent = EmeraldAudio,
           testTag = "settings_contact_row",
         ) { subPage = SettingsSubPage.CONTACT }
+        if (settings.isCreatorUnlocked) {
+          SettingsRowItem(
+            title = "Character Creator",
+            subtitle = "Create, Custom Rig, Edit & Import",
+            icon = Icons.Default.AccessibilityNew,
+            accent = VioletRig,
+            testTag = "settings_creator_row",
+          ) {
+            onDismiss()
+            onSecretCreatorUnlock()
+          }
+        }
       }
     },
     confirmButton = {

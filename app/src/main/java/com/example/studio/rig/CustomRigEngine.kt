@@ -100,6 +100,25 @@ object CustomRigEngine {
   fun rotateBoneBy(node: RigBoneNode, deltaDeg: Float): RigBoneNode =
     rotateBoneToAngle(node, boneAngleDeg(node) + deltaDeg)
 
+  /** Collects all descendant bone IDs under [rootId] to prevent parent-child cycles. */
+  fun collectDescendantIds(bones: List<RigBoneNode>, rootId: String): Set<String> {
+    val children = HashMap<String, MutableList<String>>()
+    bones.forEach { b ->
+      val pid = b.parentId ?: return@forEach
+      children.getOrPut(pid) { mutableListOf() }.add(b.id)
+    }
+    val result = HashSet<String>()
+    val stack = ArrayDeque<String>()
+    children[rootId]?.forEach { stack.addLast(it) }
+    while (stack.isNotEmpty()) {
+      val id = stack.removeLast()
+      if (result.add(id)) {
+        children[id]?.forEach { stack.addLast(it) }
+      }
+    }
+    return result
+  }
+
   /**
    * Synchronizes every connected child bone's [startXNorm]/[startYNorm] to match its parent's
    * [endXNorm]/[endYNorm] while keeping the child's direction & length (or translating it cleanly).
@@ -470,7 +489,7 @@ object CustomRigEngine {
       .filter { it.visible && it.hasPartPng() && it.layerOrder < 0 }
       .sortedBy { it.layerOrder }
       .forEach { node ->
-        solved[node.id]?.let { sb -> drawBoneAttachedPart(canvas, sb, charHeightPx, flipX, paint) }
+        solved[node.id]?.let { sb -> drawBoneAttachedPart(canvas, frame, sb, charHeightPx, flipX, paint) }
       }
 
     // 2. Draw Full-Body smooth skinned mesh PNG
@@ -516,7 +535,7 @@ object CustomRigEngine {
       .filter { it.visible && it.hasPartPng() && it.layerOrder >= 0 }
       .sortedBy { it.layerOrder }
       .forEach { node ->
-        solved[node.id]?.let { sb -> drawBoneAttachedPart(canvas, sb, charHeightPx, flipX, paint) }
+        solved[node.id]?.let { sb -> drawBoneAttachedPart(canvas, frame, sb, charHeightPx, flipX, paint) }
       }
 
     return frame to solved
@@ -524,6 +543,7 @@ object CustomRigEngine {
 
   private fun drawBoneAttachedPart(
     canvas: Canvas,
+    frame: RectF,
     sb: SolvedRigBone,
     charHeightPx: Float,
     flipX: Boolean,
@@ -531,19 +551,49 @@ object CustomRigEngine {
   ) {
     val node = sb.node
     val bmp = CustomSpriteSheetCache.loadPartBitmap(node.partImagePath) ?: return
-    val boneLen = hypot(sb.worldEndX - sb.worldStartX, sb.worldEndY - sb.worldStartY).coerceAtLeast(12f)
     val bmpAspect = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.18f, 4.0f)
-    val drawH = boneLen * 1.25f * node.partScale.coerceIn(0.15f, 12.0f)
+    // Fixed character-proportional base size: bone length/stretch edits NEVER resize or stretch the PNG!
+    val basePartH = (charHeightPx * 0.28f).coerceAtLeast(24f)
+    val drawH = basePartH * node.partScale.coerceIn(0.15f, 12.0f)
     val drawW = drawH * bmpAspect
-    val angleDeg = sb.worldAngleRad * RAD_TO_DEG
-    // Upward-pointing rest bones (e.g., Torso, Neck, Head) have restEndY < restStartY (-90°).
+
+    val hasFrozenAnchor = node.pngAnchorXNorm != null && node.pngAnchorYNorm != null
+    val animShiftX = sb.worldStartX - sb.restStartX
+    val animShiftY = sb.worldStartY - sb.restStartY
+    val anchorX = if (hasFrozenAnchor) {
+      val axNorm = node.pngAnchorXNorm!!
+      val rx = frame.left + axNorm * frame.width()
+      val mirrored = if (flipX) frame.centerX() - (rx - frame.centerX()) else rx
+      mirrored + animShiftX
+    } else {
+      sb.worldStartX
+    }
+    val anchorY = if (hasFrozenAnchor) {
+      val ayNorm = node.pngAnchorYNorm!!
+      frame.top + ayNorm * frame.height() + animShiftY
+    } else {
+      sb.worldStartY
+    }
+
+    val rawRestDeg = node.pngBaseAngleDeg ?: (sb.restAngleRad * RAD_TO_DEG)
+    val mirroredRestDeg = if (node.pngBaseAngleDeg != null && flipX) {
+      wrapDeg(180f - rawRestDeg)
+    } else {
+      rawRestDeg
+    }
+    val angleDeg = mirroredRestDeg + (sb.deltaAngleRad * RAD_TO_DEG)
+    // Upward-pointing rest bones (e.g., Torso, Neck, Head) have angle around -90° (-175°..-5°).
     // Align them with +90° offset so imported PNGs stand UPRIGHT at 0° rotation instead of flipping 180°!
-    val isUpwardRest = node.endYNorm < node.startYNorm
+    val isUpwardRest = if (node.pngBaseAngleDeg != null) {
+      rawRestDeg in -175f..-5f
+    } else {
+      node.endYNorm < node.startYNorm
+    }
     val shiftX = node.partOffsetXNorm * charHeightPx * 0.45f
     val shiftY = node.partOffsetYNorm * charHeightPx * 0.45f
 
     canvas.save()
-    canvas.translate(sb.worldStartX, sb.worldStartY)
+    canvas.translate(anchorX, anchorY)
     canvas.rotate(if (isUpwardRest) angleDeg + 90f else angleDeg - 90f)
     if (flipX) canvas.scale(-1f, 1f)
     canvas.translate(shiftX, shiftY)

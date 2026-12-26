@@ -482,6 +482,9 @@ object CustomCharacterRepository {
           put("partFlipH", b.partFlipH)
           put("layerOrder", b.layerOrder)
           put("visible", b.visible)
+          b.pngAnchorXNorm?.let { put("pngAnchorXNorm", it.toDouble()) }
+          b.pngAnchorYNorm?.let { put("pngAnchorYNorm", it.toDouble()) }
+          b.pngBaseAngleDeg?.let { put("pngBaseAngleDeg", it.toDouble()) }
           put("standardRole", b.standardRole?.name ?: "")
           put("connectedToParent", b.connectedToParent)
           put("swayAmountDeg", b.swayAmountDeg.toDouble())
@@ -519,6 +522,9 @@ object CustomCharacterRepository {
         partFlipH = b.optBoolean("partFlipH", false),
         layerOrder = b.optInt("layerOrder", 0),
         visible = b.optBoolean("visible", true),
+        pngAnchorXNorm = if (b.has("pngAnchorXNorm") && !b.isNull("pngAnchorXNorm")) b.optDouble("pngAnchorXNorm").toFloat() else null,
+        pngAnchorYNorm = if (b.has("pngAnchorYNorm") && !b.isNull("pngAnchorYNorm")) b.optDouble("pngAnchorYNorm").toFloat() else null,
+        pngBaseAngleDeg = if (b.has("pngBaseAngleDeg") && !b.isNull("pngBaseAngleDeg")) b.optDouble("pngBaseAngleDeg").toFloat() else null,
         standardRole = if (roleStr.isBlank()) null else runCatching { BoneId.valueOf(roleStr) }.getOrNull(),
         connectedToParent = b.optBoolean("connectedToParent", false),
         swayAmountDeg = b.optDouble("swayAmountDeg", 0.0).toFloat(),
