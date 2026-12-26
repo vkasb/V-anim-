@@ -40,13 +40,13 @@ object CustomVehicleRenderer {
     val alphaInt = (opacity * 255f).toInt().coerceIn(0, 255)
     if (alphaInt == 0) return
 
-    val bodyBmp = if (isAnimatedGifPath(vehicle.bodyImagePath)) {
+    val bodyBmp = (if (isAnimatedGifPath(vehicle.bodyImagePath)) {
       AnimatedGifCache.getFrame(vehicle.bodyImagePath, timeMs)
     } else {
       CustomSpriteSheetCache.loadPartBitmap(vehicle.bodyImagePath)
-    }
+    })?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
 
-    val aspect = if (bodyBmp != null && bodyBmp.height > 0) {
+    val aspect = if (bodyBmp != null) {
       (bodyBmp.width.toFloat() / bodyBmp.height.toFloat()).coerceIn(0.4f, 3.2f)
     } else 1.8f
     val bodyH = (baseUnitPx * 1.45f * vehicle.bodyScale.coerceIn(0.35f, 3.0f)).coerceAtLeast(36f)
@@ -72,11 +72,11 @@ object CustomVehicleRenderer {
 
     // 3. Optional spinning rotor/fan PNG
     if (!vehicle.rotorImagePath.isNullOrBlank()) {
-      val rotorBmp = if (isAnimatedGifPath(vehicle.rotorImagePath)) {
+      val rotorBmp = (if (isAnimatedGifPath(vehicle.rotorImagePath)) {
         AnimatedGifCache.getFrame(vehicle.rotorImagePath, timeMs)
       } else {
         CustomSpriteSheetCache.loadPartBitmap(vehicle.rotorImagePath)
-      }
+      })?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
       if (rotorBmp != null) {
         val rx = bodyRect.left + bodyRect.width() * vehicle.rotorXNorm
         val ry = bodyRect.top + bodyRect.height() * vehicle.rotorYNorm
@@ -122,11 +122,11 @@ object CustomVehicleRenderer {
     canvas.rotate(spinDeg)
 
     val customBmp = if (wheel.style == BuiltInWheelStyle.CUSTOM_PNG && !wheel.customImagePath.isNullOrBlank()) {
-      if (isAnimatedGifPath(wheel.customImagePath)) {
+      (if (isAnimatedGifPath(wheel.customImagePath)) {
         AnimatedGifCache.getFrame(wheel.customImagePath, timeMs)
       } else {
         CustomSpriteSheetCache.loadPartBitmap(wheel.customImagePath)
-      }
+      })?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
     } else null
 
     if (customBmp != null) {

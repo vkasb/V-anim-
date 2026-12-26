@@ -20,9 +20,10 @@ import java.util.LinkedHashMap
  */
 object AnimatedGifCache {
 
-  private const val MAX_CACHED_GIFS = 10
-  private const val MAX_FRAMES_PER_GIF = 120
-  private const val MAX_DIM_PX = 512
+  private const val MAX_CACHED_GIFS = 6
+  private const val MAX_FRAMES_PER_GIF = 60
+  private const val MAX_DIM_PX = 384
+  private const val MAX_FRAME_PIXELS = 1_048_576L
 
   data class DecodedGif(
     val frames: List<Bitmap>,
@@ -31,16 +32,24 @@ object AnimatedGifCache {
     val width: Int,
     val height: Int,
   ) {
-    fun frameAt(timeMs: Long): Bitmap {
-      if (frames.isEmpty()) throw IllegalStateException("Empty GIF frames")
-      if (frames.size == 1 || totalDurationMs <= 0L) return frames.first()
-      val mod = ((timeMs % totalDurationMs) + totalDurationMs) % totalDurationMs
-      var acc = 0L
-      for (i in frames.indices) {
-        acc += delaysMs[i]
-        if (mod < acc) return frames[i]
+    fun frameAt(timeMs: Long): Bitmap? {
+      if (frames.isEmpty()) return null
+      val candidate = if (frames.size == 1 || totalDurationMs <= 0L) {
+        frames.first()
+      } else {
+        val mod = ((timeMs % totalDurationMs) + totalDurationMs) % totalDurationMs
+        var acc = 0L
+        var picked: Bitmap? = null
+        for (i in frames.indices) {
+          acc += delaysMs[i]
+          if (mod < acc) {
+            picked = frames[i]
+            break
+          }
+        }
+        picked ?: frames.last()
       }
-      return frames.last()
+      return candidate.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
     }
   }
 
@@ -82,17 +91,36 @@ object AnimatedGifCache {
       synchronized(this) { failedPaths.add(safePath) }
       return null
     }
-    val decoded = runCatching {
-      val bytes = file.readBytes()
-      decodeGifBytes(bytes, maxFrames = MAX_FRAMES_PER_GIF, maxDimPx = MAX_DIM_PX)
-    }.getOrNull()
+    val decoded = try {
+      val bytes = if (file.length() <= 24L * 1024L * 1024L) file.readBytes() else null
+      if (bytes != null) {
+        decodeGifBytes(bytes, maxFrames = MAX_FRAMES_PER_GIF, maxDimPx = MAX_DIM_PX)
+      } else null
+    } catch (_: OutOfMemoryError) {
+      clear()
+      null
+    } catch (_: Throwable) {
+      null
+    }
 
     return if (decoded != null && decoded.frames.isNotEmpty()) {
       synchronized(this) { cache[safePath] = decoded }
       decoded.frameAt(timeMs)
     } else {
-      val fallback = runCatching { BitmapFactory.decodeFile(safePath) }.getOrNull()
-      if (fallback != null) {
+      val fallback = try {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(safePath, opts)
+        var sample = 1
+        val largest = maxOf(opts.outWidth, opts.outHeight)
+        while (largest / sample > MAX_DIM_PX * 2 && sample < 16) sample *= 2
+        BitmapFactory.decodeFile(safePath, BitmapFactory.Options().apply { inSampleSize = sample })
+      } catch (_: OutOfMemoryError) {
+        clear()
+        null
+      } catch (_: Throwable) {
+        null
+      }
+      if (fallback != null && !fallback.isRecycled && fallback.width > 0 && fallback.height > 0) {
         val single = DecodedGif(
           frames = listOf(fallback),
           delaysMs = longArrayOf(100L),
@@ -161,7 +189,6 @@ object AnimatedGifCache {
     val delays = LongArray(parsed.frames.size)
     var totalMs = 0L
 
-    val scratchBmp = Bitmap.createBitmap(parsed.width, parsed.height, Bitmap.Config.ARGB_8888)
     for ((idx, frame) in parsed.frames.withIndex()) {
       if (frame.disposal == 3) {
         prevBackup = master.copy(Bitmap.Config.ARGB_8888, true)
@@ -211,7 +238,6 @@ object AnimatedGifCache {
         }
       }
     }
-    scratchBmp.recycle()
     prevBackup?.recycle()
     master.recycle()
 
@@ -273,7 +299,7 @@ object AnimatedGifCache {
 
     val canvasW = readU16()
     val canvasH = readU16()
-    if (canvasW <= 0 || canvasH <= 0 || canvasW > 4096 || canvasH > 4096) return null
+    if (canvasW <= 0 || canvasH <= 0 || canvasW > 2048 || canvasH > 2048 || canvasW.toLong() * canvasH.toLong() > MAX_FRAME_PIXELS * 2L) return null
     val packed = readU8()
     val hasGct = (packed and 0x80) != 0
     val gctSize = 1 shl ((packed and 0x07) + 1)
@@ -325,7 +351,7 @@ object AnimatedGifCache {
           val lzwMinCodeSize = readU8()
           val compressed = readSubBlocksData()
 
-          if (iw > 0 && ih > 0 && lzwMinCodeSize in 2..12) {
+          if (iw > 0 && ih > 0 && iw <= canvasW && ih <= canvasH && iw.toLong() * ih.toLong() <= MAX_FRAME_PIXELS && lzwMinCodeSize in 2..8) {
             val indices = decodeLzw(compressed, lzwMinCodeSize, iw * ih)
             val pixels = IntArray(iw * ih)
             if (interlaced) {
@@ -414,7 +440,7 @@ object AnimatedGifCache {
         datum = datum shr codeSize
         bits -= codeSize
 
-        if (code > available || code == endCode) break
+        if (code < 0 || code > available || code >= maxStack || code == endCode) break
         if (code == clearCode) {
           codeSize = minCodeSize + 1
           codeMask = (1 shl codeSize) - 1
@@ -425,26 +451,27 @@ object AnimatedGifCache {
         if (oldCode == -1) {
           pixelStack[top++] = suffix[code]
           oldCode = code
-          first = code
+          first = suffix[code].toInt() and 0xFF
           continue
         }
         val inCode = code
         if (code == available) {
-          pixelStack[top++] = first.toByte()
+          if (top < maxStack) pixelStack[top++] = first.toByte()
           code = oldCode
         }
-        while (code > clearCode && top < maxStack) {
+        while (code > clearCode && code < maxStack && top < maxStack) {
           pixelStack[top++] = suffix[code]
           code = prefix[code]
         }
+        if (code < 0 || code >= maxStack) break
         first = suffix[code].toInt() and 0xFF
-        pixelStack[top++] = first.toByte()
+        if (top < maxStack) pixelStack[top++] = first.toByte()
 
-        if (available < maxStack) {
+        if (available < maxStack && oldCode in 0 until maxStack) {
           prefix[available] = oldCode
           suffix[available] = first.toByte()
           available++
-          if ((available and codeMask) == 0 && available < maxStack) {
+          if ((available and codeMask) == 0 && available < maxStack && codeSize < 12) {
             codeSize++
             codeMask += available
           }

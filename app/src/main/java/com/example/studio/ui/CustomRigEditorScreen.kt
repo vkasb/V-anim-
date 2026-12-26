@@ -548,8 +548,8 @@ fun CustomRigEditorScreen(
                 val z = ev.calculateZoom()
                 val pan = ev.calculatePan()
                 val rot = ev.calculateRotation()
-                if (latestActiveTab == RigEditorTab.PART && latestSelectedBoneId != null && (rot != 0f || abs(z - 1f) > 0.005f)) {
-                  val targetId = latestSelectedBoneId!!
+                val targetId = latestSelectedBoneId
+                if (latestActiveTab == RigEditorTab.PART && targetId != null && (rot != 0f || abs(z - 1f) > 0.005f)) {
                   updateBone(targetId, recordUndo = false) { b ->
                     b.copy(
                       partScale = (b.partScale * z).coerceIn(0.15f, 12.0f),

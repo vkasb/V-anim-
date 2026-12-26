@@ -382,4 +382,98 @@ class ExampleRobolectricTest {
     vm.ungroupTimelineGroup(grp.id)
     assertTrue(vm.uiState.value.project.timelineGroups.none { it.id == grp.id })
   }
+
+  @Test
+  fun `timeline group duplicates and inserts cleanly at playhead with zOrder and lane safety and invalid gif guards`() {
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    val vm = com.example.studio.ui.StudioViewModel(app)
+
+    // Group the existing scene (Background + Character + Props)
+    val origElements = vm.uiState.value.project.elements
+    val origBg = origElements.firstOrNull { it.type == com.example.studio.model.StageElementType.BACKGROUND }
+    val origChar = origElements.first { it.type == com.example.studio.model.StageElementType.CHARACTER }
+    val origMinStart = origElements.minOf { it.startMs }
+    val origCharOffset = origChar.startMs - origMinStart
+
+    vm.selectAllForTimelineGroup()
+    vm.createTimelineGroupFromSelection("Village Beat", saveToShelf = true)
+    val srcGroup = vm.uiState.value.project.timelineGroups.first { it.name == "Village Beat" }
+    val savedGroup = vm.uiState.value.project.savedSceneGroups.first { it.name == "Village Beat" }
+
+    // 1. Duplicate at 7000ms playhead
+    vm.seekTo(7000L)
+    vm.duplicateTimelineGroupAtPlayhead(srcGroup.id)
+    val afterDupProj = vm.uiState.value.project
+    assertEquals("Playhead must stay at insertion target", 7000L, vm.uiState.value.playheadMs)
+    val dupGroup = afterDupProj.timelineGroups.first { it.name == "Village Beat Copy" }
+    val dupElements = afterDupProj.elements.filter { it.id in dupGroup.elementIds }
+    assertEquals(origElements.size, dupElements.size)
+    assertEquals("Earliest cloned clip must start exactly at 7000ms", 7000L, dupElements.minOf { it.startMs })
+    val dupChar = dupElements.first { it.type == com.example.studio.model.StageElementType.CHARACTER }
+    assertEquals(
+      "Relative offset inside group must be preserved",
+      origCharOffset,
+      dupChar.startMs - dupElements.minOf { it.startMs },
+    )
+    if (origBg != null) {
+      val dupBg = dupElements.first { it.type == com.example.studio.model.StageElementType.BACKGROUND }
+      assertTrue("Cloned background zOrder must stay below character", dupBg.zOrder < dupChar.zOrder)
+    }
+
+    // Verify no two elements share an overlapping time interval on the same resolved lane
+    val resolvedLanes = com.example.studio.timeline.TimelineLanePlanner.resolveElementLanes(afterDupProj.elements)
+    afterDupProj.elements.groupBy { resolvedLanes[it.id] ?: 0 }.values.forEach { laneClips ->
+      val sorted = laneClips.sortedBy { it.startMs }
+      for (i in 0 until sorted.lastIndex) {
+        assertTrue(
+          "Lane clips must not overlap: ${sorted[i].name} (${sorted[i].startMs}..${sorted[i].endMs}) vs ${sorted[i + 1].name} (${sorted[i + 1].startMs}..${sorted[i + 1].endMs})",
+          sorted[i].endMs <= sorted[i + 1].startMs,
+        )
+      }
+    }
+
+    // 2. Insert saved scene group at 12000ms playhead
+    vm.seekTo(12000L)
+    vm.insertSavedSceneGroupAtPlayhead(savedGroup.id)
+    val afterInsertProj = vm.uiState.value.project
+    val insertedGroup = afterInsertProj.timelineGroups.last()
+    val insertedElements = afterInsertProj.elements.filter { it.id in insertedGroup.elementIds }
+    assertEquals(12000L, vm.uiState.value.playheadMs)
+    assertEquals("Saved group insert must start exactly at 12000ms", 12000L, insertedElements.minOf { it.startMs })
+
+    // 3. Deleting a visual lane removes stale element IDs from timelineGroups
+    val laneToDelete = resolvedLanes[dupChar.id] ?: dupChar.timelineLane
+    val deletedIds = afterInsertProj.elements.filter {
+      (com.example.studio.timeline.TimelineLanePlanner.resolveElementLanes(afterInsertProj.elements)[it.id] ?: it.timelineLane) == laneToDelete
+    }.map { it.id }.toSet()
+    assertTrue(deletedIds.isNotEmpty())
+    vm.deleteTimelineVisualLane(laneToDelete)
+    val remainingGroupIds = vm.uiState.value.project.timelineGroups.flatMap { it.elementIds }.toSet()
+    assertTrue(
+      "Deleted lane element IDs must be pruned from timelineGroups",
+      deletedIds.none { it in remainingGroupIds },
+    )
+
+    // 4. Malformed GIF with invalid lzwMinCodeSize = 12 must NOT crash
+    val badLzwGif = byteArrayOf(
+      'G'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(),
+      '8'.code.toByte(), '9'.code.toByte(), 'a'.code.toByte(),
+      4, 0, 4, 0, 0x00, 0, 0, // 4x4 canvas, no GCT
+      0x2C, 0, 0, 0, 0, 4, 0, 4, 0, 0x00, // 4x4 image descriptor
+      12, // INVALID lzwMinCodeSize (must be rejected safely)
+      2, 0x01, 0x02, 0x00, // sub-block + terminator
+      0x3B, // trailer
+    )
+    val parsedBadLzw = com.example.studio.render.AnimatedGifCache.parseGifFrames(badLzwGif)
+    assertTrue("Invalid LZW minCodeSize=12 must yield zero decoded frames without throwing", parsedBadLzw == null || parsedBadLzw.frames.isEmpty())
+
+    // 5. Oversized GIF canvas (4096x4096) must be rejected safely
+    val hugeCanvasGif = byteArrayOf(
+      'G'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(),
+      '8'.code.toByte(), '9'.code.toByte(), 'a'.code.toByte(),
+      0x00, 0x10, 0x00, 0x10, 0x00, 0, 0, // 4096x4096
+      0x3B,
+    )
+    assertNull("Oversized GIF canvas must be rejected to prevent OOM", com.example.studio.render.AnimatedGifCache.parseGifFrames(hugeCanvasGif))
+  }
 }

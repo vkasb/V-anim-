@@ -108,7 +108,11 @@ object CustomRigEngine {
   fun syncConnectedBoneChain(bones: List<RigBoneNode>, changedId: String? = null): List<RigBoneNode> {
     if (bones.size <= 1) return bones
     val mutable = bones.associateBy { it.id }.toMutableMap()
-    val childrenMap = bones.filter { it.parentId != null }.groupBy { it.parentId!! }
+    val childrenMap = HashMap<String, MutableList<RigBoneNode>>()
+    bones.forEach { b ->
+      val pid = b.parentId ?: return@forEach
+      childrenMap.getOrPut(pid) { mutableListOf() }.add(b)
+    }
     val visited = HashSet<String>()
 
     fun propagate(parentId: String) {
@@ -448,7 +452,7 @@ object CustomRigEngine {
     speedMultiplier: Float = 1.0f,
   ): Pair<RectF, Map<String, SolvedRigBone>> {
     val fullBmp: Bitmap? = if (!def.fullBodyImagePath.isNullOrBlank()) {
-      CustomSpriteSheetCache.loadPartBitmap(def.fullBodyImagePath)
+      CustomSpriteSheetCache.loadPartBitmap(def.fullBodyImagePath)?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
     } else null
 
     val aspect = if (fullBmp != null) {
@@ -489,7 +493,12 @@ object CustomRigEngine {
             }
           }
         }
-        canvas.drawBitmapMesh(fullBmp, cols, rows, verts, 0, null, 0, paint)
+        val meshDrawn = runCatching {
+          canvas.drawBitmapMesh(fullBmp, cols, rows, verts, 0, null, 0, paint)
+        }.isSuccess
+        if (!meshDrawn) {
+          canvas.drawBitmap(fullBmp, null, frame, paint)
+        }
       } else {
         canvas.save()
         if (flipX) {

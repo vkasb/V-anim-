@@ -1792,7 +1792,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
               )
             } else if (el.transformKeyframes.isNotEmpty()) {
               // Manual mode: shift the nearest existing keyframe only (no auto-keyframe inserted at playhead)
-              val nearest = el.transformKeyframes.minByOrNull { abs(it.timeMs - t) }!!
+              val nearest = el.transformKeyframes.minByOrNull { abs(it.timeMs - t) } ?: return@map el
               el.copy(
                 transformKeyframes = el.transformKeyframes.map {
                   if (it.id == nearest.id) it.copy(x = (it.x + dxNorm).coerceIn(-0.65f, 1.65f), y = (it.y + dyNorm).coerceIn(minY, maxY)) else it
@@ -1839,7 +1839,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
               val filtered = el.transformKeyframes.filterNot { abs(it.timeMs - kf.timeMs) < 40L }
               el.copy(transformKeyframes = (filtered + kf).sortedBy { it.timeMs })
             } else {
-              val nearest = el.transformKeyframes.minByOrNull { abs(it.timeMs - t) }!!
+              val nearest = el.transformKeyframes.minByOrNull { abs(it.timeMs - t) } ?: return@map el
               el.copy(
                 transformKeyframes = el.transformKeyframes.map {
                   if (it.id == nearest.id) {
@@ -1887,7 +1887,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
               val filtered = el.transformKeyframes.filterNot { abs(it.timeMs - updatedKf.timeMs) < 40L }
               el.copy(transformKeyframes = (filtered + updatedKf).sortedBy { it.timeMs })
             } else {
-              val nearest = el.transformKeyframes.minByOrNull { abs(it.timeMs - t) }!!
+              val nearest = el.transformKeyframes.minByOrNull { abs(it.timeMs - t) } ?: return@map el
               el.copy(
                 transformKeyframes = el.transformKeyframes.map {
                   if (it.id == nearest.id) it.copy(
@@ -2967,7 +2967,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
           else -> el
         }
       }
-      proj.copy(elements = remaining)
+      val removedSet = proj.elements.filter { (resolved[it.id] ?: 0) == laneIdx }.map { it.id }.toSet()
+      val cleanedGroups = proj.timelineGroups.mapNotNull { g ->
+        val nextE = g.elementIds.filterNot { it in removedSet }
+        if (nextE.isEmpty() && g.audioTrackIds.isEmpty()) null else g.copy(elementIds = nextE)
+      }
+      proj.copy(elements = remaining, timelineGroups = cleanedGroups)
     }
 
     _uiState.update { state ->
@@ -3446,7 +3451,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
           else -> tr
         }
       }
-      proj.copy(audioTracks = remaining)
+      val removedSet = proj.audioTracks.filter { (resolved[it.id] ?: 0) == audioLaneIdx }.map { it.id }.toSet()
+      val cleanedGroups = proj.timelineGroups.mapNotNull { g ->
+        val nextA = g.audioTrackIds.filterNot { it in removedSet }
+        if (g.elementIds.isEmpty() && nextA.isEmpty()) null else g.copy(audioTrackIds = nextA)
+      }
+      proj.copy(audioTracks = remaining, timelineGroups = cleanedGroups)
     }
 
     _uiState.update { state ->
@@ -3537,7 +3547,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     vehicleRepo.importImageFromUri(uri, prefix)
 
   fun saveCustomVehicle(vehicle: CustomVehicleTemplate, addToStageNow: Boolean = true) {
-    val updated = vehicleRepo.save(vehicle)
+    val updated = runCatching { vehicleRepo.save(vehicle) }.getOrNull() ?: run {
+      _uiState.update { it.copy(statusBannerMessage = "Could not save vehicle") }
+      return
+    }
     com.example.studio.render.CustomVehicleRuntimeRegistry.replaceAll(updated)
     StudioItemPreviewCache.invalidate("custom_veh_${vehicle.id}")
     _uiState.update {
@@ -3786,15 +3799,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     accentColorHex: Long,
     targetStartMs: Long,
   ) {
+    if (sourceElements.isEmpty() && sourceAudio.isEmpty()) return
+    val safeTargetStartMs = targetStartMs.coerceIn(0L, MAX_PROJECT_DURATION_MS - 200L)
     val origStart = minOf(
       sourceElements.minOfOrNull { it.startMs } ?: Long.MAX_VALUE,
       sourceAudio.minOfOrNull { it.startMs } ?: Long.MAX_VALUE,
     ).takeIf { it != Long.MAX_VALUE } ?: 0L
-    val deltaMs = targetStartMs - origStart
+    val deltaMs = safeTargetStartMs - origStart
     val newGroupId = java.util.UUID.randomUUID().toString()
     val idMap = sourceElements.associate { it.id to java.util.UUID.randomUUID().toString() }
 
-    val clonedEls = sourceElements.map { src ->
+    val clonedElsRaw = sourceElements.map { src ->
       val newId = idMap[src.id] ?: java.util.UUID.randomUUID().toString()
       val shifted = shiftElementTime(src, deltaMs)
       shifted.copy(
@@ -3815,11 +3830,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       )
     }
 
-    val clonedAuds = sourceAudio.map { src ->
+    val clonedAudsRaw = sourceAudio.map { src ->
       src.copy(
         id = java.util.UUID.randomUUID().toString(),
         groupId = newGroupId,
-        startMs = (src.startMs + deltaMs).coerceAtLeast(0L),
+        startMs = (src.startMs + deltaMs).coerceIn(0L, MAX_PROJECT_DURATION_MS - 200L),
         boundCharacterId = src.boundCharacterId?.let { oldCid -> idMap[oldCid] ?: oldCid },
         volumeEnvelope = src.volumeEnvelope.map { it.copy(id = java.util.UUID.randomUUID().toString()) },
       )
@@ -3828,22 +3843,82 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val newGroup = TimelineGroup(
       id = newGroupId,
       name = groupName,
-      elementIds = clonedEls.map { it.id },
-      audioTrackIds = clonedAuds.map { it.id },
+      elementIds = clonedElsRaw.map { it.id },
+      audioTrackIds = clonedAudsRaw.map { it.id },
       collapsed = true,
       accentColorHex = accentColorHex,
     )
 
+    var firstFocusId: String? = null
     commitProject { proj ->
-      val maxZ = proj.elements.maxOfOrNull { it.zOrder } ?: 0
-      val zAdjusted = clonedEls.sortedBy { it.zOrder }.mapIndexed { i, el -> el.copy(zOrder = maxZ + i + 1) }
+      val maxZ = proj.elements.filter { it.type != StageElementType.BACKGROUND }.maxOfOrNull { it.zOrder } ?: 0
+      val bgMinZ = proj.elements.filter { it.type == StageElementType.BACKGROUND }.minOfOrNull { it.zOrder } ?: -10
+
+      // Assign clean non-overlapping lanes preserving internal relative order so clips land right at playheadMs
+      val existingElLanes = TimelineLanePlanner.resolveElementLanes(proj.elements)
+      val occupiedElIntervals = mutableMapOf<Int, MutableList<Pair<Long, Long>>>()
+      proj.elements.forEach { el ->
+        val lane = existingElLanes[el.id] ?: 0
+        occupiedElIntervals.getOrPut(lane) { mutableListOf() }.add(el.startMs to el.endMs)
+      }
+      val srcElLaneMap = TimelineLanePlanner.resolveElementLanes(sourceElements)
+      val orderedSrcIdByEl = sourceElements.associate { idMap.getValue(it.id) to (srcElLaneMap[it.id] ?: 0) }
+      val nonBgIdx = mutableListOf<Int>()
+      val placedEls = clonedElsRaw
+        .sortedWith(compareBy<StageElement>({ orderedSrcIdByEl[it.id] ?: 0 }, { it.startMs }, { -it.zOrder }))
+        .map { el ->
+          val prefLane = orderedSrcIdByEl[el.id] ?: 0
+          var chosenLane = prefLane
+          while (occupiedElIntervals[chosenLane]?.let { TimelineLanePlanner.hasOverlapOnLane(it, el.startMs, el.endMs) } == true) {
+            chosenLane++
+          }
+          occupiedElIntervals.getOrPut(chosenLane) { mutableListOf() }.add(el.startMs to el.endMs)
+          val nextZ = if (el.type == StageElementType.BACKGROUND) {
+            (bgMinZ - 1).coerceAtLeast(-100)
+          } else {
+            val z = maxZ + nonBgIdx.size + 1
+            nonBgIdx.add(z)
+            z
+          }
+          el.copy(timelineLane = chosenLane, zOrder = nextZ)
+        }
+
+      val existingAudLanes = TimelineLanePlanner.resolveAudioLanes(proj.audioTracks)
+      val occupiedAudIntervals = mutableMapOf<Int, MutableList<Pair<Long, Long>>>()
+      proj.audioTracks.forEach { tr ->
+        val lane = existingAudLanes[tr.id] ?: 0
+        occupiedAudIntervals.getOrPut(lane) { mutableListOf() }.add(tr.startMs to tr.endMs)
+      }
+      val srcAudLaneMap = TimelineLanePlanner.resolveAudioLanes(sourceAudio)
+      val placedAuds = clonedAudsRaw.mapIndexed { idx, tr ->
+        val prefLane = sourceAudio.getOrNull(idx)?.let { srcAudLaneMap[it.id] } ?: 0
+        var chosenLane = prefLane
+        while (occupiedAudIntervals[chosenLane]?.let { TimelineLanePlanner.hasOverlapOnLane(it, tr.startMs, tr.endMs) } == true) {
+          chosenLane++
+        }
+        occupiedAudIntervals.getOrPut(chosenLane) { mutableListOf() }.add(tr.startMs to tr.endMs)
+        tr.copy(timelineLane = chosenLane)
+      }
+
+      firstFocusId = placedEls.firstOrNull { it.type != StageElementType.BACKGROUND }?.id ?: placedEls.firstOrNull()?.id
       proj.copy(
-        elements = proj.elements + zAdjusted,
-        audioTracks = proj.audioTracks + clonedAuds,
+        elements = proj.elements + placedEls,
+        audioTracks = proj.audioTracks + placedAuds,
         timelineGroups = proj.timelineGroups + newGroup,
       )
     }
-    _uiState.update { it.copy(statusBannerMessage = "Inserted group \"$groupName\" at ${"%.1f".format(targetStartMs / 1000f)}s") }
+
+    val insertedEndMs = maxOf(
+      clonedElsRaw.maxOfOrNull { it.endMs } ?: safeTargetStartMs,
+      clonedAudsRaw.maxOfOrNull { it.endMs } ?: safeTargetStartMs,
+    )
+    _uiState.update {
+      it.copy(
+        selectedElementId = firstFocusId ?: it.selectedElementId,
+        playheadMs = safeTargetStartMs,
+        statusBannerMessage = "Inserted \"$groupName\" @ ${"%.1f".format(safeTargetStartMs / 1000f)}s–${"%.1f".format(insertedEndMs / 1000f)}s",
+      )
+    }
   }
 
   override fun onCleared() {

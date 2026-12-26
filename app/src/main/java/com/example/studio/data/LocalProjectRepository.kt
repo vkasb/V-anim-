@@ -107,9 +107,9 @@ object StudioJson {
         '{' -> readObject()
         '[' -> readArray()
         '"' -> readString()
-        't' -> { i += 4; true }
-        'f' -> { i += 5; false }
-        'n' -> { i += 4; null }
+        't' -> { i = (i + 4).coerceAtMost(s.length); true }
+        'f' -> { i = (i + 5).coerceAtMost(s.length); false }
+        'n' -> { i = (i + 4).coerceAtMost(s.length); null }
         else -> readNumber()
       }
     }
@@ -161,7 +161,7 @@ object StudioJson {
             't' -> sb.append('\t')
             'u' -> {
               if (i + 4 <= s.length) {
-                sb.append(s.substring(i, i + 4).toInt(16).toChar())
+                s.substring(i, i + 4).toIntOrNull(16)?.let { sb.append(it.toChar()) }
                 i += 4
               }
             }
@@ -423,12 +423,20 @@ object LocalProjectRepository {
   )
 
   fun saveProject(context: Context, project: StudioProject) {
-    val root = File(context.filesDir, PROJECTS_DIR).apply { mkdirs() }
-    val projDir = File(root, project.id).apply { mkdirs() }
-    val stamped = project.copy(updatedAtMs = System.currentTimeMillis())
-    File(projDir, "project.json").writeText(serializeProjectToString(stamped))
-    File(root, ACTIVE_ID_FILE).writeText(project.id)
-    File(root, SEEDED_FLAG_FILE).writeText("1")
+    runCatching {
+      val root = File(context.filesDir, PROJECTS_DIR).apply { mkdirs() }
+      val projDir = File(root, project.id).apply { mkdirs() }
+      val stamped = project.copy(updatedAtMs = System.currentTimeMillis())
+      val target = File(projDir, "project.json")
+      val tmp = File(projDir, "project.json.tmp")
+      tmp.writeText(serializeProjectToString(stamped))
+      if (!tmp.renameTo(target)) {
+        target.writeText(tmp.readText())
+        tmp.delete()
+      }
+      File(root, ACTIVE_ID_FILE).writeText(project.id)
+      File(root, SEEDED_FLAG_FILE).writeText("1")
+    }
   }
 
   fun setActiveProjectId(context: Context, projectId: String) {

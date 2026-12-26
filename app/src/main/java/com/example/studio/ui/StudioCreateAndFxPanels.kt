@@ -380,6 +380,15 @@ fun VehiclesToolPanel(uiState: StudioUiState, vm: StudioViewModel) {
     it.id == uiState.selectedElementId && it.type == StageElementType.PROP_VEHICLE && it.propCategory.isVehicle
   }
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Button(
+      onClick = { vm.openCustomVehicleCreator(null) },
+      colors = ButtonDefaults.buttonColors(containerColor = CyanElectric, contentColor = StudioVoid),
+      modifier = Modifier.fillMaxWidth().testTag("btn_create_vehicle_top"),
+    ) {
+      Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+      Spacer(Modifier.width(5.dp))
+      Text("Create Custom Vehicle (Wheels & Rotor)", fontSize = 11.sp)
+    }
     Text("${vehicles.size} Rigged Vehicles (Auto-Spinning Wheels + Rotors)", fontSize = 10.sp, color = CyanElectric)
     if (selected != null) {
       SectionCard("View, Tint, Wheel Spin & Keyframes: ${selected.name}") {

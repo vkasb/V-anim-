@@ -180,6 +180,8 @@ fun TimelineEditorPanel(
   var timeDialogMode by remember { mutableStateOf<String?>(null) } // "START" or "END"
   var manualTimeSecInput by remember { mutableStateOf("") }
   var manualTimeError by remember { mutableStateOf<String?>(null) }
+  var groupNameInput by remember { mutableStateOf("") }
+  var showSavedGroupsShelf by remember { mutableStateOf(false) }
 
   val selectedEl = project.elements.firstOrNull { it.id == uiState.selectedElementId }
   val selectedAudio = project.audioTracks.firstOrNull { it.id == uiState.selectedAudioTrackId }
@@ -449,8 +451,6 @@ fun TimelineEditorPanel(
       }
 
       // SCENE GROUPING BAR: Multi-select Characters, Backgrounds, Music, Props, GIFs, FX -> reusable Scene Group
-      var groupNameInput by remember { mutableStateOf("") }
-      var showSavedGroupsShelf by remember { mutableStateOf(false) }
 
       Row(
         modifier = Modifier
@@ -509,10 +509,21 @@ fun TimelineEditorPanel(
             }
           }
         }
-        // Active Scene Groups in timeline (Move whole group / Duplicate @ playhead / Ungroup)
+        // Active Scene Groups in timeline (Tap name -> Jump playhead / Move whole group / Copy @ Playhead / Ungroup)
         uiState.project.timelineGroups.forEach { g ->
           val accent = Color(g.accentColorHex)
-          val count = g.elementIds.size + g.audioTrackIds.size
+          val gEls = uiState.project.elements.filter { it.id in g.elementIds }
+          val gAuds = uiState.project.audioTracks.filter { it.id in g.audioTrackIds }
+          val count = gEls.size + gAuds.size
+          val gStartMs = minOf(
+            gEls.minOfOrNull { it.startMs } ?: Long.MAX_VALUE,
+            gAuds.minOfOrNull { it.startMs } ?: Long.MAX_VALUE,
+          ).takeIf { it != Long.MAX_VALUE } ?: 0L
+          val gEndMs = maxOf(
+            gEls.maxOfOrNull { it.endMs } ?: 0L,
+            gAuds.maxOfOrNull { it.endMs } ?: 0L,
+          ).coerceAtLeast(gStartMs)
+          val rangeLabel = "${"%.1f".format(gStartMs / 1000f)}–${"%.1f".format(gEndMs / 1000f)}s"
           Surface(
             shape = RoundedCornerShape(8.dp),
             color = accent.copy(alpha = 0.16f),
@@ -525,7 +536,17 @@ fun TimelineEditorPanel(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-              Text("${g.name} ($count)", fontSize = 9.5.sp, color = accent, fontWeight = FontWeight.Bold, maxLines = 1)
+              Text(
+                "${g.name} ($count) $rangeLabel",
+                fontSize = 9.5.sp,
+                color = accent,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                modifier = Modifier
+                  .clip(RoundedCornerShape(4.dp))
+                  .clickable { vm.seekTo(gStartMs) }
+                  .padding(horizontal = 2.dp),
+              )
               Text(
                 "◀",
                 fontSize = 10.sp,
@@ -544,7 +565,7 @@ fun TimelineEditorPanel(
               )
               Icon(
                 Icons.Default.ContentCopy,
-                contentDescription = "Reuse group at playhead",
+                contentDescription = "Copy group to playhead",
                 tint = EmeraldAudio,
                 modifier = Modifier
                   .size(14.dp)
@@ -622,22 +643,23 @@ fun TimelineEditorPanel(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            Text(
-              "Select items ($totalSelected):",
-              fontSize = 10.sp,
-              color = VioletRig,
-              fontWeight = FontWeight.Bold,
-              modifier = Modifier.weight(1f),
+            OutlinedTextField(
+              value = groupNameInput,
+              onValueChange = { groupNameInput = it },
+              placeholder = { Text("Scene name ($totalSelected)", fontSize = 10.sp) },
+              singleLine = true,
+              textStyle = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, color = TextPrimary),
+              modifier = Modifier.weight(1f).testTag("input_group_name"),
             )
             Text(
-              "Select All",
+              "All",
               fontSize = 10.sp,
               color = CyanElectric,
               fontWeight = FontWeight.Bold,
               modifier = Modifier
                 .clip(RoundedCornerShape(6.dp))
                 .clickable { vm.selectAllForTimelineGroup() }
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+                .padding(horizontal = 6.dp, vertical = 4.dp),
             )
             Surface(
               shape = RoundedCornerShape(6.dp),
@@ -651,11 +673,11 @@ fun TimelineEditorPanel(
                 },
             ) {
               Text(
-                "Create Group",
+                "Create",
                 fontSize = 10.sp,
                 color = if (totalSelected > 0) StudioVoid else TextMuted,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
               )
             }
           }
@@ -709,8 +731,8 @@ fun TimelineEditorPanel(
       // Col1: ←1s / 1s→ | Col2: Pose / Split | Col3: Extend / Delete | Col4: Start / End | Col5: Undo / Redo
       if (selectedEl != null || selectedAudio != null) {
         val isAudioOnly = selectedAudio != null && selectedEl == null
-        val curStartMs = if (isAudioOnly) selectedAudio!!.startMs else selectedEl!!.startMs
-        val curEndMs = if (isAudioOnly) selectedAudio!!.endMs else selectedEl!!.endMs
+        val curStartMs = if (isAudioOnly) (selectedAudio?.startMs ?: 0L) else (selectedEl?.startMs ?: 0L)
+        val curEndMs = if (isAudioOnly) (selectedAudio?.endMs ?: 0L) else (selectedEl?.endMs ?: 0L)
         val hasKfAtHead = !isAudioOnly && vm.hasDeletableKeyframeAtPlayhead(uiState)
         val canPose = selectedEl != null && selectedEl.type != StageElementType.BACKGROUND
 
@@ -743,7 +765,8 @@ fun TimelineEditorPanel(
               vm.selectSubTool(BottomSubTool.IK_POSE)
             }
             ClipPillAction("Split", Icons.Default.ContentCut, CyanElectric, "clip_split", Modifier.fillMaxWidth()) {
-              if (isAudioOnly) vm.splitAudioTrackAtPlayhead(selectedAudio!!.id)
+              val aud = selectedAudio
+              if (isAudioOnly && aud != null) vm.splitAudioTrackAtPlayhead(aud.id)
               else vm.splitSelectedAtPlayhead()
             }
           }
@@ -765,7 +788,8 @@ fun TimelineEditorPanel(
               testTag = "clip_delete",
               modifier = Modifier.fillMaxWidth(),
             ) {
-              if (isAudioOnly) vm.deleteAudioTrack(selectedAudio!!.id)
+              val aud = selectedAudio
+              if (isAudioOnly && aud != null) vm.deleteAudioTrack(aud.id)
               else vm.deleteSelectedKeyframeOrElement()
             }
           }

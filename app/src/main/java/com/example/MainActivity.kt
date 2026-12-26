@@ -663,6 +663,7 @@ fun VectorAnimStudioApp(
           onCategoryClick = vm::selectMenuCategory,
           onOpenCreate = vm::openCreateKindDialog,
           onOpenRigEditor = { vm.openCustomRigEditor(null) },
+          onOpenVehicleCreator = { vm.openCustomVehicleCreator(null) },
           onImportPack = ::launchImportCustomPack,
           onOpenEditMode = vm::openEditMode,
           onOpenHome = vm::openHomeScreen,
@@ -2018,6 +2019,7 @@ private fun StudioBottomNavBar(
   onCategoryClick: (BottomMenuCategory) -> Unit,
   onOpenCreate: () -> Unit,
   onOpenRigEditor: () -> Unit,
+  onOpenVehicleCreator: () -> Unit,
   onImportPack: () -> Unit,
   onOpenEditMode: () -> Unit,
   onOpenHome: () -> Unit,
@@ -2066,7 +2068,7 @@ private fun StudioBottomNavBar(
           containerColor = StudioSurfaceElevated,
         ) {
           DropdownMenuItem(
-            text = { Text("Create (Human / Animal / Bird / Scene)", fontSize = 12.sp, color = VioletRig, fontWeight = FontWeight.Bold) },
+            text = { Text("Create (Character / Scene / Vehicle)", fontSize = 12.sp, color = VioletRig, fontWeight = FontWeight.Bold) },
             leadingIcon = { Icon(Icons.Default.AddCircleOutline, contentDescription = null, tint = VioletRig, modifier = Modifier.size(18.dp)) },
             onClick = { showStudioMenu = false; onOpenCreate() },
             modifier = Modifier.testTag("menu_create_button"),
@@ -2078,10 +2080,10 @@ private fun StudioBottomNavBar(
             modifier = Modifier.testTag("menu_custom_rig_editor"),
           )
           DropdownMenuItem(
-            text = { Text("Custom Rig Editor (Full Body / Parts)", fontSize = 12.sp, color = AmberKeyframe, fontWeight = FontWeight.Bold) },
-            leadingIcon = { Icon(Icons.Default.AccountTree, contentDescription = null, tint = AmberKeyframe, modifier = Modifier.size(18.dp)) },
-            onClick = { showStudioMenu = false; onOpenRigEditor() },
-            modifier = Modifier.testTag("menu_custom_rig_editor"),
+            text = { Text("Custom Vehicle Creator (Wheels & Rotor)", fontSize = 12.sp, color = CyanElectric, fontWeight = FontWeight.Bold) },
+            leadingIcon = { Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = CyanElectric, modifier = Modifier.size(18.dp)) },
+            onClick = { showStudioMenu = false; onOpenVehicleCreator() },
+            modifier = Modifier.testTag("menu_custom_vehicle_creator"),
           )
           DropdownMenuItem(
             text = { Text("Import Custom Pack (.zip)", fontSize = 12.sp, color = EmeraldAudio, fontWeight = FontWeight.SemiBold) },

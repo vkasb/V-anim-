@@ -57,7 +57,11 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -127,36 +131,50 @@ fun CustomVehicleCreatorScreen(
 
   val selectedWheel = vehicle.wheels.firstOrNull { it.id == selectedWheelId } ?: vehicle.wheels.firstOrNull()
 
+  val scope = rememberCoroutineScope()
   val bodyPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
     if (uri != null) {
-      val path = onImportImage(uri, "veh_body")
-      if (path != null) {
-        vehicle = vehicle.copy(bodyImagePath = path)
-        toastMsg = "Body image loaded"
+      scope.launch {
+        val path = withContext(Dispatchers.IO) { onImportImage(uri, "veh_body") }
+        if (path != null) {
+          vehicle = vehicle.copy(bodyImagePath = path)
+          toastMsg = "Body image loaded"
+        } else {
+          toastMsg = "Could not load body image"
+        }
       }
     }
   }
 
   val wheelPngPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-    if (uri != null && selectedWheel != null) {
-      val path = onImportImage(uri, "veh_wheel")
-      if (path != null) {
-        vehicle = vehicle.copy(
-          wheels = vehicle.wheels.map {
-            if (it.id == selectedWheel.id) it.copy(style = BuiltInWheelStyle.CUSTOM_PNG, customImagePath = path) else it
-          },
-        )
-        toastMsg = "Custom wheel PNG attached"
+    val targetWheelId = selectedWheel?.id
+    if (uri != null && targetWheelId != null) {
+      scope.launch {
+        val path = withContext(Dispatchers.IO) { onImportImage(uri, "veh_wheel") }
+        if (path != null) {
+          vehicle = vehicle.copy(
+            wheels = vehicle.wheels.map {
+              if (it.id == targetWheelId) it.copy(style = BuiltInWheelStyle.CUSTOM_PNG, customImagePath = path) else it
+            },
+          )
+          toastMsg = "Custom wheel PNG attached"
+        } else {
+          toastMsg = "Could not load wheel image"
+        }
       }
     }
   }
 
   val rotorPngPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
     if (uri != null) {
-      val path = onImportImage(uri, "veh_rotor")
-      if (path != null) {
-        vehicle = vehicle.copy(rotorImagePath = path)
-        toastMsg = "Rotor PNG attached"
+      scope.launch {
+        val path = withContext(Dispatchers.IO) { onImportImage(uri, "veh_rotor") }
+        if (path != null) {
+          vehicle = vehicle.copy(rotorImagePath = path)
+          toastMsg = "Rotor PNG attached"
+        } else {
+          toastMsg = "Could not load rotor image"
+        }
       }
     }
   }
@@ -295,13 +313,13 @@ fun CustomVehicleCreatorScreen(
           )
         }
       }
-      if (toastMsg != null) {
+      toastMsg?.let { msg ->
         Surface(
           color = StudioSurfaceElevated.copy(alpha = 0.94f),
           shape = RoundedCornerShape(8.dp),
           modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
         ) {
-          Text(toastMsg!!, color = CyanElectric, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+          Text(msg, color = CyanElectric, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
         }
       }
     }
