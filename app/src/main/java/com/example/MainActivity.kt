@@ -55,6 +55,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -63,7 +65,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccessibilityNew
-import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -74,6 +75,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Diamond
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
@@ -89,6 +91,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Pets
@@ -171,6 +174,7 @@ import com.example.studio.timeline.EvaluatedCamera
 import com.example.studio.timeline.EvaluatedElementState
 import com.example.studio.timeline.TimelineAndCameraMath
 import com.example.studio.ui.CustomCharacterCreatorScreen
+import com.example.studio.ui.CustomVehicleCreatorScreen
 import com.example.studio.ui.CustomRigEditorScreen
 import com.example.studio.ui.CustomSceneCreatorScreen
 import com.example.studio.ui.ExportMp4Sheet
@@ -457,6 +461,7 @@ fun VectorAnimStudioApp(
       uiState.showCustomCharacterCreator ||
       uiState.showCustomRigEditor ||
       uiState.showCustomSceneCreator ||
+      uiState.showCustomVehicleCreator ||
       uiState.isFullscreenPreview ||
       uiState.activeCategory != null ||
       uiState.showProjectsSheet ||
@@ -468,6 +473,7 @@ fun VectorAnimStudioApp(
       uiState.showEditModeDialog -> vm.closeEditMode()
       uiState.activeSubMenuCategory != null -> vm.closeSubMenuDialog()
       uiState.isMainMenuOpen -> vm.closeMainMenu()
+      uiState.showCustomVehicleCreator -> vm.closeCustomVehicleCreator()
       uiState.showCustomSceneCreator -> vm.closeCustomSceneCreator()
       uiState.showCustomRigEditor -> vm.closeCustomRigEditor()
       uiState.showCustomCharacterCreator -> vm.closeCustomCharacterCreator()
@@ -501,6 +507,13 @@ fun VectorAnimStudioApp(
             vm.saveCustomCharacter(template, addToStage)
           },
           onDismiss = vm::closeCustomCharacterCreator,
+        )
+      } else if (uiState.showCustomVehicleCreator) {
+        CustomVehicleCreatorScreen(
+          initialVehicle = uiState.editingCustomVehicle,
+          onImportImage = { uri, prefix -> vm.importVehicleImageUri(uri, prefix) },
+          onSave = { vehicle -> vm.saveCustomVehicle(vehicle, addToStageNow = true) },
+          onClose = vm::closeCustomVehicleCreator,
         )
       } else if (uiState.showCustomSceneCreator) {
         CustomSceneCreatorScreen(
@@ -726,6 +739,7 @@ fun VectorAnimStudioApp(
           vm.openCustomCharacterCreator(template = null, kind = kind)
         }
       },
+      onPickVehicle = { vm.openCustomVehicleCreator(null) },
       onDismiss = vm::closeCreateKindDialog,
     )
   }
@@ -1133,6 +1147,101 @@ private fun StageViewport(
               .fillMaxHeight(0.90f)
               .testTag("stage_pos_y_slider"),
           )
+        }
+      }
+    }
+
+    if (!uiState.isFullscreenPreview && uiState.selectedElementId != null) {
+      var showStageNudge by remember { mutableStateOf(false) }
+      var nudgeStepIdx by remember { mutableStateOf(1) } // 0=Fine(0.008), 1=Norm(0.025), 2=Big(0.06)
+      val nudgeStep = when (nudgeStepIdx) { 0 -> 0.008f; 2 -> 0.06f; else -> 0.025f }
+      val nudgeStepLabel = when (nudgeStepIdx) { 0 -> "Fine"; 2 -> "Big"; else -> "Norm" }
+
+      Column(
+        modifier = Modifier
+          .align(Alignment.BottomStart)
+          .padding(start = 8.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        if (showStageNudge) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = StudioSurfaceElevated.copy(alpha = 0.94f),
+            modifier = Modifier
+              .border(1.dp, StudioBorder, RoundedCornerShape(12.dp))
+              .testTag("stage_nudge_pad"),
+          ) {
+            Column(
+              modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(horizontal = 4.dp),
+              ) {
+                Text(
+                  text = if (uiState.autoKeyframe) "AUTO KEY" else "MANUAL",
+                  color = if (uiState.autoKeyframe) AmberKeyframe else TextSecondary,
+                  fontSize = 9.sp,
+                  fontWeight = FontWeight.Bold,
+                )
+                Surface(
+                  shape = RoundedCornerShape(6.dp),
+                  color = StudioSurfaceHighest,
+                  modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { nudgeStepIdx = (nudgeStepIdx + 1) % 3 },
+                ) {
+                  Text(nudgeStepLabel, color = CyanElectric, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                }
+              }
+              IconButton(
+                onClick = { vm.moveSelectedElementByNormDelta(0f, -nudgeStep, recordUndo = true) },
+                modifier = Modifier.testTag("stage_nudge_up"),
+              ) {
+                Icon(Icons.Default.ArrowUpward, contentDescription = "Nudge up", tint = CyanElectric, modifier = Modifier.size(18.dp))
+              }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                  onClick = { vm.moveSelectedElementByNormDelta(-nudgeStep, 0f, recordUndo = true) },
+                  modifier = Modifier.testTag("stage_nudge_left"),
+                ) {
+                  Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Nudge left", tint = CyanElectric, modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                  onClick = { vm.moveSelectedElementByNormDelta(0f, nudgeStep, recordUndo = true) },
+                  modifier = Modifier.testTag("stage_nudge_down"),
+                ) {
+                  Icon(Icons.Default.ArrowDownward, contentDescription = "Nudge down", tint = CyanElectric, modifier = Modifier.size(18.dp))
+                }
+                IconButton(
+                  onClick = { vm.moveSelectedElementByNormDelta(nudgeStep, 0f, recordUndo = true) },
+                  modifier = Modifier.testTag("stage_nudge_right"),
+                ) {
+                  Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Nudge right", tint = CyanElectric, modifier = Modifier.size(18.dp))
+                }
+              }
+            }
+          }
+        }
+        Surface(
+          shape = RoundedCornerShape(99.dp),
+          color = if (showStageNudge) CyanElectric.copy(alpha = 0.28f) else StudioSurfaceElevated.copy(alpha = 0.88f),
+          modifier = Modifier
+            .border(1.dp, if (showStageNudge) CyanElectric else StudioBorder, RoundedCornerShape(99.dp))
+            .clip(RoundedCornerShape(99.dp))
+            .testTag("btn_toggle_stage_nudge")
+            .clickable { showStageNudge = !showStageNudge },
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Icon(Icons.Default.OpenWith, contentDescription = "Toggle 4-way nudge", tint = CyanElectric, modifier = Modifier.size(15.dp))
+            Text(if (showStageNudge) "Hide" else "Move", fontSize = 10.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+          }
         }
       }
     }
@@ -1807,6 +1916,7 @@ private fun CustomEditModeDialog(
 @Composable
 private fun CreateKindDialog(
   onPickKind: (CustomCreatorKind) -> Unit,
+  onPickVehicle: () -> Unit,
   onDismiss: () -> Unit,
 ) {
   AlertDialog(
@@ -1860,6 +1970,34 @@ private fun CreateKindDialog(
                   fontSize = 10.sp,
                 )
               }
+            }
+          }
+        }
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = StudioSurfaceHighest,
+          modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, StudioBorder, RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(10.dp))
+            .testTag("create_kind_vehicle")
+            .clickable { onPickVehicle() },
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = AmberKeyframe, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Text("Custom Vehicle", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+              Text(
+                text = "Body PNG, selectable auto-rotating wheels & rotor",
+                color = TextSecondary,
+                fontSize = 10.sp,
+              )
             }
           }
         }

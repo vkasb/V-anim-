@@ -217,7 +217,12 @@ object StudioStageRenderer {
           bg.worldScale * (if (bg.element.flipY) -1f else 1f),
         )
         canvas.translate(-widthPx * 0.5f, -heightPx * 0.5f)
-        val bmp = StageMediaBitmapCache.getImage(bg.element.mediaPath, trimTransparency = false)
+        val bgTimeMs = ((timeMs - bg.element.startMs).coerceAtLeast(0L) * bg.element.speed.coerceIn(0.25f, 4f)).toLong() + bg.element.sourceStartMs
+        val bmp = if (com.example.studio.model.isAnimatedGifPath(bg.element.mediaPath)) {
+          AnimatedGifCache.getFrame(bg.element.mediaPath, bgTimeMs)
+        } else {
+          StageMediaBitmapCache.getImage(bg.element.mediaPath, trimTransparency = false)
+        }
         drawBackgroundPreset(
           canvas = canvas,
           w = widthPx,
@@ -248,9 +253,15 @@ object StudioStageRenderer {
         )
       }
 
+      val elAnimTimeMs = ((timeMs - el.startMs).coerceAtLeast(0L) * el.speed.coerceIn(0.25f, 4f)).toLong() + el.sourceStartMs
+
       when (el.type) {
         StageElementType.IMAGE_PNG -> {
-          val bmp = StageMediaBitmapCache.getImage(el.mediaPath, trimTransparency = true)
+          val bmp = if (com.example.studio.model.isAnimatedGifPath(el.mediaPath)) {
+            AnimatedGifCache.getFrame(el.mediaPath, elAnimTimeMs)
+          } else {
+            StageMediaBitmapCache.getImage(el.mediaPath, trimTransparency = true)
+          }
           drawMediaCardOrBitmap(canvas, state, heightPx * 0.42f, bmp, el.name)
         }
         StageElementType.VIDEO_CLIP -> {
@@ -259,8 +270,30 @@ object StudioStageRenderer {
           drawMediaCardOrBitmap(canvas, state, heightPx * 0.58f, frame, el.name)
         }
         StageElementType.PROP_VEHICLE -> {
-          if (el.propCategory == PropCategory.CUSTOM_PNG) {
-            val bmp = StageMediaBitmapCache.getImage(el.mediaPath, trimTransparency = true)
+          val customVeh = el.customVehicleId?.let { CustomVehicleRuntimeRegistry.get(it) }
+          if (customVeh != null) {
+            val baseUnitPx = heightPx * 0.145f * state.worldScale
+            canvas.save()
+            canvas.translate(state.worldX, state.worldY)
+            canvas.rotate(state.worldRotationDeg)
+            if (state.flipX) canvas.scale(-1f, 1f)
+            if (el.flipY) canvas.scale(1f, -1f)
+            CustomVehicleRenderer.drawCustomVehicle(
+              canvas = canvas,
+              vehicle = customVeh,
+              baseUnitPx = baseUnitPx,
+              wheelSpinDeg = state.wheelSpinDeg,
+              rotorSpinDeg = state.rotorSpinDeg,
+              opacity = state.opacity,
+              timeMs = elAnimTimeMs,
+            )
+            canvas.restore()
+          } else if (el.propCategory == PropCategory.CUSTOM_PNG) {
+            val bmp = if (com.example.studio.model.isAnimatedGifPath(el.mediaPath)) {
+              AnimatedGifCache.getFrame(el.mediaPath, elAnimTimeMs)
+            } else {
+              StageMediaBitmapCache.getImage(el.mediaPath, trimTransparency = true)
+            }
             drawMediaCardOrBitmap(canvas, state, heightPx * 0.28f, bmp, el.name)
           } else {
             PropAndVehicleRenderer.drawPropOrVehicle(canvas, state, heightPx)
@@ -283,6 +316,7 @@ object StudioStageRenderer {
               boneZOffsets = el.boneZOffsets,
               sourcePose = state.basePose,
               timeMs = timeMs,
+              speedMultiplier = el.speed,
             )
           }
         }
@@ -290,7 +324,11 @@ object StudioStageRenderer {
           drawTextOverlay(canvas, state, heightPx)
         }
         StageElementType.PARTICLE_FX -> {
-          val customBmp = StageMediaBitmapCache.getImage(el.mediaPath, trimTransparency = true)
+          val customBmp = if (com.example.studio.model.isAnimatedGifPath(el.mediaPath)) {
+            AnimatedGifCache.getFrame(el.mediaPath, elAnimTimeMs)
+          } else {
+            StageMediaBitmapCache.getImage(el.mediaPath, trimTransparency = true)
+          }
           VideoEffectsRenderer.drawParticles(canvas, widthPx, heightPx, state, timeMs, customBmp)
         }
         StageElementType.LIVE_FX -> {

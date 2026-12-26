@@ -534,6 +534,28 @@ object LocalProjectRepository {
         )
       },
       "audioTracks" to p.audioTracks.map { serializeAudioTrack(it) },
+      "timelineGroups" to p.timelineGroups.map { g ->
+        mapOf(
+          "id" to g.id,
+          "name" to g.name,
+          "elementIds" to g.elementIds,
+          "audioTrackIds" to g.audioTrackIds,
+          "collapsed" to g.collapsed,
+          "accentColorHex" to g.accentColorHex,
+          "createdAtMs" to g.createdAtMs,
+        )
+      },
+      "savedSceneGroups" to p.savedSceneGroups.map { sg ->
+        mapOf(
+          "id" to sg.id,
+          "name" to sg.name,
+          "durationMs" to sg.durationMs,
+          "accentColorHex" to sg.accentColorHex,
+          "createdAtMs" to sg.createdAtMs,
+          "elements" to sg.elements.map { serializeElement(it) },
+          "audioTracks" to sg.audioTracks.map { serializeAudioTrack(it) },
+        )
+      },
     )
     return StudioJson.encode(map)
   }
@@ -552,8 +574,30 @@ object LocalProjectRepository {
         shakeIntensity = it.flt("shakeIntensity", 0f),
         curve = enumOrDefault(it.str("curve"), InterpolationCurve.LINEAR),
       )
-    }.ifEmpty { listOf(CameraKeyframe(timeMs = 0L)) }
+    }.let { it }
     val audioList = obj.listOfMaps("audioTracks").map { deserializeAudioTrack(it) }
+    val groupList = obj.listOfMaps("timelineGroups").map { g ->
+      com.example.studio.model.TimelineGroup(
+        id = g.str("id").ifBlank { java.util.UUID.randomUUID().toString() },
+        name = g.str("name", "Scene Group"),
+        elementIds = ((g["elementIds"] as? List<*>) ?: emptyList<Any?>()).mapNotNull { it?.toString() },
+        audioTrackIds = ((g["audioTrackIds"] as? List<*>) ?: emptyList<Any?>()).mapNotNull { it?.toString() },
+        collapsed = g.bool("collapsed", true),
+        accentColorHex = g.lng("accentColorHex", 0xFF38BDF8),
+        createdAtMs = g.lng("createdAtMs", System.currentTimeMillis()),
+      )
+    }
+    val savedGroupList = obj.listOfMaps("savedSceneGroups").map { sg ->
+      com.example.studio.model.SavedSceneGroup(
+        id = sg.str("id").ifBlank { java.util.UUID.randomUUID().toString() },
+        name = sg.str("name", "Saved Group"),
+        durationMs = sg.lng("durationMs", 3_000L),
+        accentColorHex = sg.lng("accentColorHex", 0xFF38BDF8),
+        createdAtMs = sg.lng("createdAtMs", System.currentTimeMillis()),
+        elements = sg.listOfMaps("elements").map { deserializeElement(it) },
+        audioTracks = sg.listOfMaps("audioTracks").map { deserializeAudioTrack(it) },
+      )
+    }
 
     return StudioProject(
       id = obj.str("id", "proj_1"),
@@ -567,6 +611,8 @@ object LocalProjectRepository {
       elements = elementsList,
       cameraKeyframes = camList,
       audioTracks = audioList,
+      timelineGroups = groupList,
+      savedSceneGroups = savedGroupList,
     )
   }
 
@@ -672,6 +718,8 @@ object LocalProjectRepository {
           "flipH" to b.flipH,
           "layerOffset" to b.layerOffset,
           "visible" to b.visible,
+          "swayAmountDeg" to b.swayAmountDeg,
+          "swaySpeed" to b.swaySpeed,
         )
       },
       "customRig" to e.rigStyle.customRig?.let { cr ->
@@ -699,6 +747,9 @@ object LocalProjectRepository {
               "layerOrder" to n.layerOrder,
               "visible" to n.visible,
               "standardRole" to (n.standardRole?.name ?: ""),
+              "connectedToParent" to n.connectedToParent,
+              "swayAmountDeg" to n.swayAmountDeg,
+              "swaySpeed" to n.swaySpeed,
             )
           },
         )
@@ -723,6 +774,8 @@ object LocalProjectRepository {
     "autoWheelSpinSpeed" to e.autoWheelSpinSpeed,
     "isFrontView" to e.isFrontView,
     "colorTintHex" to e.colorTintHex,
+    "customVehicleId" to (e.customVehicleId ?: ""),
+    "groupId" to (e.groupId ?: ""),
     "transformKeyframes" to e.transformKeyframes.map {
       mapOf(
         "id" to it.id, "timeMs" to it.timeMs, "x" to it.x, "y" to it.y,
@@ -864,6 +917,8 @@ object LocalProjectRepository {
             flipH = b.bool("flipH", false),
             layerOffset = b.lng("layerOffset", 1L).toInt(),
             visible = b.bool("visible", true),
+            swayAmountDeg = b.flt("swayAmountDeg", 0f),
+            swaySpeed = b.flt("swaySpeed", 1.0f),
           )
         },
         customRig = (rs["customRig"] as? Map<*, *>)?.let { crRaw ->
@@ -890,6 +945,9 @@ object LocalProjectRepository {
               layerOrder = n.lng("layerOrder", 0L).toInt(),
               visible = n.bool("visible", true),
               standardRole = if (roleStr.isBlank()) null else runCatching { BoneId.valueOf(roleStr) }.getOrNull(),
+              connectedToParent = n.bool("connectedToParent", false),
+              swayAmountDeg = n.flt("swayAmountDeg", 0f),
+              swaySpeed = n.flt("swaySpeed", 1.0f),
             )
           }
           com.example.studio.model.CustomRigDefinition(
@@ -1036,13 +1094,13 @@ object LocalProjectRepository {
       autoWheelSpinSpeed = o.flt("autoWheelSpinSpeed", 0f),
       isFrontView = o.bool("isFrontView", false),
       colorTintHex = o.lng("colorTintHex", 0L),
-      transformKeyframes = tfs.ifEmpty {
-        listOf(TransformKeyframe(timeMs = 0L, y = if (elType == StageElementType.BACKGROUND) 0.5f else 0.68f))
-      },
-      actionKeyframes = acts.ifEmpty { listOf(ActionKeyframe(timeMs = 0L, action = CharacterAction.IDLE)) },
+      customVehicleId = o.str("customVehicleId").takeIf { it.isNotBlank() },
+      groupId = o.str("groupId").takeIf { it.isNotBlank() },
+      transformKeyframes = tfs,
+      actionKeyframes = acts,
       upperActionKeyframes = uActs,
       lowerActionKeyframes = lActs,
-      expressionKeyframes = exps.ifEmpty { listOf(ExpressionKeyframe(timeMs = 0L, expression = FacialExpression.IDLE)) },
+      expressionKeyframes = exps,
       poseKeyframes = poses,
       linkKeyframes = links,
     )
@@ -1064,6 +1122,7 @@ object LocalProjectRepository {
     "volumeEnvelope" to a.volumeEnvelope.map {
       mapOf("id" to it.id, "timeMs" to it.timeMs, "volume" to it.volume)
     },
+    "groupId" to (a.groupId ?: ""),
   )
 
   private fun deserializeAudioTrack(o: Map<String, Any?>): AudioClipTrack {
@@ -1101,6 +1160,7 @@ object LocalProjectRepository {
       sourceLabel = o.str("sourceLabel", "Offline Audio"),
       amplitudeEnvelope = env,
       volumeEnvelope = vEnv,
+      groupId = o.str("groupId").takeIf { it.isNotBlank() },
     )
   }
 

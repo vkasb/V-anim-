@@ -66,6 +66,7 @@ import com.example.studio.model.CharacterCategory
 import com.example.studio.model.ColorFilterPreset
 import com.example.studio.model.CustomCharacterTemplate
 import com.example.studio.model.CustomSceneTemplate
+import com.example.studio.model.CustomVehicleTemplate
 import com.example.studio.model.OverlayEffectPreset
 import com.example.studio.model.ParticlePreset
 import com.example.studio.model.PropCategory
@@ -429,9 +430,33 @@ fun VehiclesToolPanel(uiState: StudioUiState, vm: StudioViewModel) {
           label = cat.label,
           bitmap = thumb,
           accent = CyanElectric,
-          selected = selected?.propCategory == cat,
+          selected = selected?.customVehicleId == null && selected?.propCategory == cat,
           testTag = "add_vehicle_${cat.name.lowercase()}",
           onClick = { vm.addPropOrVehicle(cat) },
+        )
+      }
+      items(uiState.customVehicles, key = { "cv_${it.id}" }) { cv ->
+        val thumb = rememberItemPreviewBitmap(
+          key = "custom_veh_${cv.id}",
+          darkBackdrop = false,
+          renderer = remember(cv) { StudioItemPreviewCache.customVehicleRenderer(cv) },
+        )
+        SquarePreviewGridTile(
+          label = cv.name,
+          bitmap = thumb,
+          accent = EmeraldAudio,
+          selected = selected?.customVehicleId == cv.id,
+          testTag = "add_custom_vehicle_${cv.id}",
+          onDelete = { vm.deleteCustomVehicle(cv.id) },
+          onClick = { vm.addCustomVehicleToStage(cv) },
+        )
+      }
+      item(key = "create_vehicle_tile") {
+        AddImportGridTile(
+          label = "Create Vehicle",
+          accent = CyanElectric,
+          testTag = "btn_create_vehicle_tile",
+          onClick = { vm.openCustomVehicleCreator(null) },
         )
       }
     }
@@ -541,9 +566,9 @@ fun DailyPropsToolPanel(
             renderer = remember(prop.imagePath) { StudioItemPreviewCache.customPropRenderer(prop.imagePath) },
           )
           SquarePreviewGridTile(
-            label = prop.name,
+            label = if (com.example.studio.model.isAnimatedGifPath(prop.imagePath)) "${prop.name} [GIF]" else prop.name,
             bitmap = thumb,
-            accent = EmeraldAudio,
+            accent = if (com.example.studio.model.isAnimatedGifPath(prop.imagePath)) VioletRig else EmeraldAudio,
             selected = selectedProp?.mediaPath == prop.imagePath,
             testTag = "add_custom_prop_${prop.id}",
             onDelete = { vm.deleteCustomProp(prop.id) },
@@ -553,7 +578,7 @@ fun DailyPropsToolPanel(
       }
       item(key = "import_prop_tile") {
         AddImportGridTile(
-          label = "Import PNG",
+          label = "Import PNG/GIF",
           accent = AmberKeyframe,
           testTag = "btn_import_prop_tile",
           onClick = {

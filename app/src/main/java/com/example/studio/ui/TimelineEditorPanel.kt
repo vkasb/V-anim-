@@ -448,6 +448,263 @@ fun TimelineEditorPanel(
         }
       }
 
+      // SCENE GROUPING BAR: Multi-select Characters, Backgrounds, Music, Props, GIFs, FX -> reusable Scene Group
+      var groupNameInput by remember { mutableStateOf("") }
+      var showSavedGroupsShelf by remember { mutableStateOf(false) }
+
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+      ) {
+        Surface(
+          shape = RoundedCornerShape(99.dp),
+          color = if (uiState.isTimelineGroupMode) VioletRig.copy(alpha = 0.32f) else StudioSurfaceHighest,
+          modifier = Modifier
+            .height(26.dp)
+            .border(1.dp, if (uiState.isTimelineGroupMode) VioletRig else StudioBorder, RoundedCornerShape(99.dp))
+            .clip(RoundedCornerShape(99.dp))
+            .testTag("btn_timeline_group_mode")
+            .clickable { vm.toggleTimelineGroupMode() },
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+          ) {
+            Icon(Icons.Default.AutoFixHigh, contentDescription = "Group items", tint = VioletRig, modifier = Modifier.size(12.dp))
+            Text(
+              if (uiState.isTimelineGroupMode) "Cancel Group" else "Group (${uiState.project.timelineGroups.size})",
+              fontSize = 9.5.sp,
+              color = TextPrimary,
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+            )
+          }
+        }
+        if (uiState.project.savedSceneGroups.isNotEmpty()) {
+          Surface(
+            shape = RoundedCornerShape(99.dp),
+            color = if (showSavedGroupsShelf) EmeraldAudio.copy(alpha = 0.28f) else StudioSurfaceHighest,
+            modifier = Modifier
+              .height(26.dp)
+              .border(1.dp, if (showSavedGroupsShelf) EmeraldAudio else StudioBorder, RoundedCornerShape(99.dp))
+              .clip(RoundedCornerShape(99.dp))
+              .testTag("btn_saved_groups_shelf")
+              .clickable { showSavedGroupsShelf = !showSavedGroupsShelf },
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                "Saved Scenes (${uiState.project.savedSceneGroups.size})",
+                fontSize = 9.5.sp,
+                color = EmeraldAudio,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+              )
+            }
+          }
+        }
+        // Active Scene Groups in timeline (Move whole group / Duplicate @ playhead / Ungroup)
+        uiState.project.timelineGroups.forEach { g ->
+          val accent = Color(g.accentColorHex)
+          val count = g.elementIds.size + g.audioTrackIds.size
+          Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = accent.copy(alpha = 0.16f),
+            modifier = Modifier
+              .height(28.dp)
+              .border(1.dp, accent.copy(alpha = 0.72f), RoundedCornerShape(8.dp)),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+              Text("${g.name} ($count)", fontSize = 9.5.sp, color = accent, fontWeight = FontWeight.Bold, maxLines = 1)
+              Text(
+                "◀",
+                fontSize = 10.sp,
+                color = CyanElectric,
+                modifier = Modifier
+                  .clickable { vm.moveTimelineGroupBy(g.id, -1000L) }
+                  .padding(horizontal = 3.dp),
+              )
+              Text(
+                "▶",
+                fontSize = 10.sp,
+                color = CyanElectric,
+                modifier = Modifier
+                  .clickable { vm.moveTimelineGroupBy(g.id, 1000L) }
+                  .padding(horizontal = 3.dp),
+              )
+              Icon(
+                Icons.Default.ContentCopy,
+                contentDescription = "Reuse group at playhead",
+                tint = EmeraldAudio,
+                modifier = Modifier
+                  .size(14.dp)
+                  .testTag("btn_dup_group_${g.id}")
+                  .clickable { vm.duplicateTimelineGroupAtPlayhead(g.id) },
+              )
+              Icon(
+                Icons.Default.Close,
+                contentDescription = "Ungroup",
+                tint = RoseAlert,
+                modifier = Modifier
+                  .size(14.dp)
+                  .testTag("btn_ungroup_${g.id}")
+                  .clickable { vm.ungroupTimelineGroup(g.id) },
+              )
+            }
+          }
+        }
+      }
+
+      if (showSavedGroupsShelf && uiState.project.savedSceneGroups.isNotEmpty()) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .background(StudioSurface.copy(alpha = 0.85f), RoundedCornerShape(7.dp))
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text("Insert @ Playhead:", fontSize = 9.5.sp, color = TextSecondary, fontWeight = FontWeight.Bold)
+          uiState.project.savedSceneGroups.forEach { sg ->
+            val accent = Color(sg.accentColorHex)
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = accent.copy(alpha = 0.18f),
+              modifier = Modifier
+                .border(1.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { vm.insertSavedSceneGroupAtPlayhead(sg.id) },
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Icon(Icons.Default.Add, contentDescription = null, tint = accent, modifier = Modifier.size(12.dp))
+                Text("${sg.name} (${"%.1f".format(sg.durationMs / 1000f)}s)", fontSize = 9.5.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                Icon(
+                  Icons.Default.DeleteOutline,
+                  contentDescription = "Delete saved group",
+                  tint = RoseAlert,
+                  modifier = Modifier
+                    .size(12.dp)
+                    .clickable { vm.deleteSavedSceneGroup(sg.id) },
+                )
+              }
+            }
+          }
+        }
+      }
+
+      if (uiState.isTimelineGroupMode) {
+        val totalSelected = uiState.timelineGroupSelectedElementIds.size + uiState.timelineGroupSelectedAudioIds.size
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(VioletRig.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+            .border(1.dp, VioletRig.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+            .padding(6.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Text(
+              "Select items ($totalSelected):",
+              fontSize = 10.sp,
+              color = VioletRig,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.weight(1f),
+            )
+            Text(
+              "Select All",
+              fontSize = 10.sp,
+              color = CyanElectric,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { vm.selectAllForTimelineGroup() }
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+            Surface(
+              shape = RoundedCornerShape(6.dp),
+              color = if (totalSelected > 0) EmeraldAudio else StudioSurfaceHighest,
+              modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .testTag("btn_confirm_create_group")
+                .clickable(enabled = totalSelected > 0) {
+                  vm.createTimelineGroupFromSelection(groupNameInput, saveToShelf = true)
+                  groupNameInput = ""
+                },
+            ) {
+              Text(
+                "Create Group",
+                fontSize = 10.sp,
+                color = if (totalSelected > 0) StudioVoid else TextMuted,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+              )
+            }
+          }
+          Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            uiState.project.elements.forEach { el ->
+              val checked = el.id in uiState.timelineGroupSelectedElementIds
+              Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = if (checked) CyanElectric.copy(alpha = 0.28f) else StudioSurfaceHighest,
+                modifier = Modifier
+                  .border(1.dp, if (checked) CyanElectric else StudioBorder, RoundedCornerShape(6.dp))
+                  .clip(RoundedCornerShape(6.dp))
+                  .clickable { vm.toggleElementInGroupSelection(el.id) },
+              ) {
+                Text(
+                  text = (if (checked) "✓ " else "") + el.name,
+                  fontSize = 9.5.sp,
+                  color = if (checked) CyanElectric else TextPrimary,
+                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                  maxLines = 1,
+                )
+              }
+            }
+            uiState.project.audioTracks.forEach { tr ->
+              val checked = tr.id in uiState.timelineGroupSelectedAudioIds
+              Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = if (checked) EmeraldAudio.copy(alpha = 0.28f) else StudioSurfaceHighest,
+                modifier = Modifier
+                  .border(1.dp, if (checked) EmeraldAudio else StudioBorder, RoundedCornerShape(6.dp))
+                  .clip(RoundedCornerShape(6.dp))
+                  .clickable { vm.toggleAudioInGroupSelection(tr.id) },
+              ) {
+                Text(
+                  text = (if (checked) "✓ ♪ " else "♪ ") + tr.name,
+                  fontSize = 9.5.sp,
+                  color = if (checked) EmeraldAudio else TextPrimary,
+                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                  maxLines = 1,
+                )
+              }
+            }
+          }
+        }
+      }
+
       // ROW 3: Exact 5-Column × 2-Row Toolbar per user sketch:
       // Col1: ←1s / 1s→ | Col2: Pose / Split | Col3: Extend / Delete | Col4: Start / End | Col5: Undo / Redo
       if (selectedEl != null || selectedAudio != null) {

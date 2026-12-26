@@ -332,6 +332,70 @@ data class CustomPropTemplate(
   val createdAtMs: Long = System.currentTimeMillis(),
 )
 
+fun isAnimatedGifPath(path: String?): Boolean =
+  !path.isNullOrBlank() && path.trim().lowercase().endsWith(".gif")
+
+enum class BuiltInWheelStyle(val label: String) {
+  CAR("Car"),
+  BIKE_SPOKE("Bike Spoke"),
+  TRUCK("Truck"),
+  TRACTOR("Tractor"),
+  AUTO_SCOOTER("Auto / Scooter"),
+  CART_WOOD("Wooden Cart"),
+  CUSTOM_PNG("Custom PNG"),
+}
+
+@Immutable
+data class CustomWheelAttachment(
+  val id: String = UUID.randomUUID().toString(),
+  val label: String = "Wheel",
+  val xNorm: Float = 0.28f, // 0..1 relative to vehicle body width
+  val yNorm: Float = 0.84f, // 0..1 relative to vehicle body height (top=0, bottom=1)
+  val radiusNorm: Float = 0.16f, // fraction of body height
+  val style: BuiltInWheelStyle = BuiltInWheelStyle.CAR,
+  val customImagePath: String? = null,
+  val inFrontOfBody: Boolean = true,
+  val spinMultiplier: Float = 1.0f,
+)
+
+@Immutable
+data class CustomVehicleTemplate(
+  val id: String = UUID.randomUUID().toString(),
+  val name: String,
+  val bodyImagePath: String,
+  val bodyScale: Float = 1.0f,
+  val defaultAutoSpinSpeed: Float = 0f,
+  val rotorImagePath: String? = null,
+  val rotorXNorm: Float = 0.50f,
+  val rotorYNorm: Float = 0.16f,
+  val rotorScale: Float = 0.45f,
+  val rotorSpinSpeed: Float = 1.4f,
+  val wheels: List<CustomWheelAttachment> = emptyList(),
+  val createdAtMs: Long = System.currentTimeMillis(),
+)
+
+@Immutable
+data class TimelineGroup(
+  val id: String = UUID.randomUUID().toString(),
+  val name: String,
+  val elementIds: List<String> = emptyList(),
+  val audioTrackIds: List<String> = emptyList(),
+  val collapsed: Boolean = true,
+  val accentColorHex: Long = 0xFF38BDF8,
+  val createdAtMs: Long = System.currentTimeMillis(),
+)
+
+@Immutable
+data class SavedSceneGroup(
+  val id: String = UUID.randomUUID().toString(),
+  val name: String,
+  val durationMs: Long = 3_000L,
+  val elements: List<StageElement> = emptyList(),
+  val audioTracks: List<AudioClipTrack> = emptyList(),
+  val accentColorHex: Long = 0xFF38BDF8,
+  val createdAtMs: Long = System.currentTimeMillis(),
+)
+
 /**
  * User-defined extra bone attached to any standard skeleton [parentBone] (e.g., tail, wing, horn,
  * extra arm, braid, ear, ribbon). Supports direct position/length/angle adjustment plus optional
@@ -353,6 +417,8 @@ data class CustomBoneAttachment(
   val flipH: Boolean = false,
   val layerOffset: Int = 1, // < 0 behind parent, >= 0 in front
   val visible: Boolean = true,
+  val swayAmountDeg: Float = 0f,
+  val swaySpeed: Float = 1.0f,
 ) {
   fun hasCustomPng(): Boolean = !imagePath.isNullOrBlank()
 }
@@ -386,6 +452,9 @@ data class RigBoneNode(
   val layerOrder: Int = 0,
   val visible: Boolean = true,
   val standardRole: BoneId? = null,
+  val connectedToParent: Boolean = true,
+  val swayAmountDeg: Float = 0f,
+  val swaySpeed: Float = 1.0f,
 ) {
   fun hasPartPng(): Boolean = !partImagePath.isNullOrBlank()
 }
@@ -1355,6 +1424,8 @@ data class StageElement(
   val autoWheelSpinSpeed: Float = 0f,
   val isFrontView: Boolean = false,
   val colorTintHex: Long = 0L,
+  val customVehicleId: String? = null,
+  val groupId: String? = null,
   val transformKeyframes: List<TransformKeyframe> = listOf(TransformKeyframe(timeMs = 0L)),
   val actionKeyframes: List<ActionKeyframe> = listOf(ActionKeyframe(timeMs = 0L, action = CharacterAction.IDLE)),
   val upperActionKeyframes: List<UpperActionKeyframe> = emptyList(),
@@ -1385,6 +1456,7 @@ data class AudioClipTrack(
   val sourceLabel: String = "Offline Audio",
   val amplitudeEnvelope: List<Float> = emptyList(),
   val volumeEnvelope: List<VolumeKeyframe> = emptyList(),
+  val groupId: String? = null,
 ) {
   val effectiveDurationMs: Long
     get() = (((trimEndMs - trimStartMs).coerceAtLeast(100L)) * dspSpeedApplied.coerceIn(0.25f, 4f) / speed.coerceIn(0.25f, 4f)).toLong().coerceAtLeast(100L)
@@ -1413,6 +1485,8 @@ data class StudioProject(
   val elements: List<StageElement> = emptyList(),
   val cameraKeyframes: List<CameraKeyframe> = listOf(CameraKeyframe(timeMs = 0L)),
   val audioTracks: List<AudioClipTrack> = emptyList(),
+  val timelineGroups: List<TimelineGroup> = emptyList(),
+  val savedSceneGroups: List<SavedSceneGroup> = emptyList(),
 ) {
   fun effectiveContentDurationMs(): Long {
     val maxElEnd = elements.maxOfOrNull { it.endMs } ?: 0L

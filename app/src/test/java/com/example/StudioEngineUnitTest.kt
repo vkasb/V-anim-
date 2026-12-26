@@ -2497,4 +2497,238 @@ class StudioEngineUnitTest {
     assertEquals("Matka", restoredProps[0].name)
     assertEquals("/files/custom_props/p2.png", restoredProps[1].imagePath)
   }
+
+  @Test
+  fun testBlenderSinglePointConnectedBonesAndKeepOffset() {
+    val root = com.example.studio.model.RigBoneNode(
+      id = "torso",
+      name = "Torso",
+      parentId = null,
+      startXNorm = 0.50f,
+      startYNorm = 0.60f,
+      endXNorm = 0.50f,
+      endYNorm = 0.40f,
+      standardRole = BoneId.TORSO,
+      connectedToParent = false,
+    )
+    val connectedChild = com.example.studio.rig.CustomRigEngine.createConnectedChildBone(
+      parent = root,
+      id = "head",
+      name = "Head",
+      lengthNorm = 0.14f,
+      swayAmountDeg = 12f,
+      swaySpeed = 1.5f,
+      connectedToParent = true,
+    )
+    assertEquals(root.endXNorm, connectedChild.startXNorm, 0.0001f)
+    assertEquals(root.endYNorm, connectedChild.startYNorm, 0.0001f)
+
+    val offsetChild = com.example.studio.model.RigBoneNode(
+      id = "detached_prop",
+      name = "Floating Halo",
+      parentId = "torso",
+      startXNorm = 0.70f,
+      startYNorm = 0.25f,
+      endXNorm = 0.70f,
+      endYNorm = 0.15f,
+      connectedToParent = false,
+    )
+
+    val moved = com.example.studio.rig.CustomRigEngine.translateBoneWithConnectedChildren(
+      bones = listOf(root, connectedChild, offsetChild),
+      boneId = "torso",
+      dxNorm = 0.08f,
+      dyNorm = -0.04f,
+    )
+    val movedRoot = moved.first { it.id == "torso" }
+    val movedConnected = moved.first { it.id == "head" }
+    val movedOffset = moved.first { it.id == "detached_prop" }
+
+    assertEquals(movedRoot.endXNorm, movedConnected.startXNorm, 0.0001f)
+    assertEquals(movedRoot.endYNorm, movedConnected.startYNorm, 0.0001f)
+    assertEquals(0.70f, movedOffset.startXNorm, 0.0001f)
+    assertEquals(0.25f, movedOffset.startYNorm, 0.0001f)
+  }
+
+  @Test
+  fun testSpeedScaledTalkingAndCustomVehicleWheelSpin() {
+    val talkingSlow = StageElement(
+      id = "talk_slow",
+      name = "Slow Speaker",
+      type = StageElementType.CHARACTER,
+      speed = 1.0f,
+      actionKeyframes = listOf(ActionKeyframe(timeMs = 0L, action = CharacterAction.TALKING)),
+    )
+    val talkingFast = StageElement(
+      id = "talk_fast",
+      name = "Fast Speaker",
+      type = StageElementType.CHARACTER,
+      speed = 2.0f,
+      actionKeyframes = listOf(ActionKeyframe(timeMs = 0L, action = CharacterAction.TALKING)),
+    )
+    val customVeh = StageElement(
+      id = "cv_el",
+      name = "My Custom Truck",
+      type = StageElementType.PROP_VEHICLE,
+      propCategory = PropCategory.CAR,
+      customVehicleId = "veh_123",
+      transformKeyframes = listOf(
+        TransformKeyframe(timeMs = 0L, x = 0.2f, y = 0.72f),
+        TransformKeyframe(timeMs = 2000L, x = 0.7f, y = 0.72f),
+      ),
+    )
+    val proj = StudioProject(durationMs = 2000L, elements = listOf(talkingSlow, talkingFast, customVeh))
+    val resolved2s = TimelineAndCameraMath.resolveStageAtTime(proj, 2000L, 1280f, 720f) { _, _ -> MouthShape.CLOSED to 0f }
+    val vehState = resolved2s.first { it.element.id == "cv_el" }
+    assertTrue("Custom vehicle wheels must auto-rotate when moving", vehState.wheelSpinDeg > 180f)
+
+    // Synthetic talking speed scaling: fast at t=300ms matches slow at t=600ms
+    val projTalk = StudioProject(durationMs = 2000L, elements = listOf(talkingSlow, talkingFast))
+    val sFast = TimelineAndCameraMath.resolveStageAtTime(projTalk, 300L, 1280f, 720f) { _, _ -> MouthShape.CLOSED to 0f }
+      .first { it.element.id == "talk_fast" }
+    val sSlow = TimelineAndCameraMath.resolveStageAtTime(projTalk, 600L, 1280f, 720f) { _, _ -> MouthShape.CLOSED to 0f }
+      .first { it.element.id == "talk_slow" }
+    assertEquals(sSlow.evaluatedRig!!.mouthShape, sFast.evaluatedRig!!.mouthShape)
+  }
+
+  @Test
+  fun testAnimatedGifParserTwoFrameDelayAndTransparency() {
+    // Build spec-compliant GIF LZW stream for minCodeSize=2 (starts at 3-bit, bumps to 4-bit after 3rd literal)
+    fun packGifCodes(codes: IntArray): ByteArray {
+      var bitBuf = 0
+      var bitCount = 0
+      var codeSize = 3
+      var available = 6
+      val out = ArrayList<Byte>()
+      var prevIsData = false
+      for (c in codes) {
+        bitBuf = bitBuf or (c shl bitCount)
+        bitCount += codeSize
+        while (bitCount >= 8) {
+          out.add((bitBuf and 0xFF).toByte())
+          bitBuf = bitBuf ushr 8
+          bitCount -= 8
+        }
+        if (c == 4) {
+          codeSize = 3
+          available = 6
+          prevIsData = false
+        } else if (c != 5) {
+          if (prevIsData) {
+            available++
+            if (available == (1 shl codeSize)) codeSize++
+          }
+          prevIsData = true
+        }
+      }
+      if (bitCount > 0) out.add((bitBuf and 0xFF).toByte())
+      return out.toByteArray()
+    }
+    val f1Codes = packGifCodes(intArrayOf(4, 0, 1, 2, 3, 5))
+    val f2Codes = packGifCodes(intArrayOf(4, 2, 2, 1, 0, 5))
+    val stream = java.io.ByteArrayOutputStream()
+    // Header "GIF89a"
+    stream.write(byteArrayOf('G'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), '8'.code.toByte(), '9'.code.toByte(), 'a'.code.toByte()))
+    // Logical screen descriptor: width=2, height=2, packed=0x91 (GCT flag, size=4), bg=0, aspect=0
+    stream.write(byteArrayOf(2, 0, 2, 0, 0x91.toByte(), 0, 0))
+    // GCT: 0=red, 1=green, 2=blue, 3=white (used as transparent)
+    stream.write(byteArrayOf(0xFF.toByte(), 0, 0, 0, 0xFF.toByte(), 0, 0, 0, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte()))
+    // Frame 1: delay 200ms, transparent idx 3
+    stream.write(byteArrayOf(0x21, 0xF9.toByte(), 4, 0x09, 20, 0, 3, 0))
+    stream.write(byteArrayOf(0x2C, 0, 0, 0, 0, 2, 0, 2, 0, 0))
+    stream.write(2)
+    stream.write(f1Codes.size)
+    stream.write(f1Codes)
+    stream.write(0)
+    // Frame 2: delay 300ms, opaque
+    stream.write(byteArrayOf(0x21, 0xF9.toByte(), 4, 0x04, 30, 0, 0, 0))
+    stream.write(byteArrayOf(0x2C, 0, 0, 0, 0, 2, 0, 2, 0, 0))
+    stream.write(2)
+    stream.write(f2Codes.size)
+    stream.write(f2Codes)
+    stream.write(0)
+    stream.write(0x3B)
+
+    val parsed = com.example.studio.render.AnimatedGifCache.parseGifFrames(stream.toByteArray())
+    assertNotNull(parsed)
+    assertEquals(2, parsed!!.width)
+    assertEquals(2, parsed.height)
+    assertEquals(2, parsed.frames.size)
+    assertEquals(200L, parsed.frames[0].delayMs)
+    assertEquals(300L, parsed.frames[1].delayMs)
+    // Frame 1 pixel colors: red, green, blue, transparent
+    assertEquals(0xFFFF0000.toInt(), parsed.frames[0].pixels[0])
+    assertEquals(0xFF00FF00.toInt(), parsed.frames[0].pixels[1])
+    assertEquals(0xFF0000FF.toInt(), parsed.frames[0].pixels[2])
+    assertEquals(0, parsed.frames[0].pixels[3]) // transparent
+    // Frame 2 pixel colors: blue, blue, green, red
+    assertEquals(0xFF0000FF.toInt(), parsed.frames[1].pixels[0])
+    assertEquals(0xFFFF0000.toInt(), parsed.frames[1].pixels[3])
+  }
+
+  @Test
+  fun testEmptyKeyframesSafetyAndTimelineGroupsRoundTrip() {
+    // 1. Deleting the starting/sole keyframe leaves empty lists; evaluators & serializer must handle safely
+    val emptyKfChar = StageElement(
+      id = "c_empty",
+      name = "Empty KF Hero",
+      type = StageElementType.CHARACTER,
+      customVehicleId = "v_truck_1",
+      groupId = "grp_1",
+      transformKeyframes = emptyList(),
+      actionKeyframes = emptyList(),
+      expressionKeyframes = emptyList(),
+    )
+    val aud = AudioClipTrack(
+      id = "aud_1",
+      name = "BGM",
+      filePath = "/tmp/bgm.wav",
+      groupId = "grp_1",
+      boundCharacterId = "c_empty",
+    )
+    val grp = com.example.studio.model.TimelineGroup(
+      id = "grp_1",
+      name = "Intro Scene",
+      elementIds = listOf("c_empty"),
+      audioTrackIds = listOf("aud_1"),
+      collapsed = true,
+      accentColorHex = 0xFF38BDF8L,
+    )
+    val saved = com.example.studio.model.SavedSceneGroup(
+      id = "sg_1",
+      name = "Reusable Intro",
+      durationMs = 5000L,
+      elements = listOf(emptyKfChar.copy(groupId = null)),
+      audioTracks = listOf(aud.copy(groupId = null)),
+      accentColorHex = 0xFFA78BFAL,
+    )
+    val proj = StudioProject(
+      durationMs = 5000L,
+      elements = listOf(emptyKfChar),
+      audioTracks = listOf(aud),
+      cameraKeyframes = emptyList(),
+      timelineGroups = listOf(grp),
+      savedSceneGroups = listOf(saved),
+    )
+
+    val evalStates = TimelineAndCameraMath.resolveStageAtTime(proj, 1500L, 1280f, 720f) { _, _ -> MouthShape.CLOSED to 0f }
+    assertEquals(1, evalStates.size)
+    assertTrue(evalStates.first().worldX.isFinite() && evalStates.first().worldY.isFinite())
+
+    val restored = LocalProjectRepository.deserializeProjectFromString(
+      LocalProjectRepository.serializeProjectToString(proj),
+    )
+    assertTrue("Empty camera keyframes must stay empty after round-trip", restored.cameraKeyframes.isEmpty())
+    val rEl = restored.elements.first()
+    assertTrue("Empty transform keyframes must stay empty after round-trip", rEl.transformKeyframes.isEmpty())
+    assertTrue("Empty action keyframes must stay empty after round-trip", rEl.actionKeyframes.isEmpty())
+    assertTrue("Empty expression keyframes must stay empty after round-trip", rEl.expressionKeyframes.isEmpty())
+    assertEquals("v_truck_1", rEl.customVehicleId)
+    assertEquals("grp_1", rEl.groupId)
+    assertEquals("grp_1", restored.audioTracks.first().groupId)
+    assertEquals(1, restored.timelineGroups.size)
+    assertEquals("Intro Scene", restored.timelineGroups.first().name)
+    assertEquals(1, restored.savedSceneGroups.size)
+    assertEquals("Reusable Intro", restored.savedSceneGroups.first().name)
+  }
 }

@@ -106,6 +106,9 @@ fun FullPresetsToolPanel(uiState: StudioUiState, vm: StudioViewModel) {
       Text("${selected.name} • ${CharacterAction.entries.size} Full Actions", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
       SmallIconChip(Icons.Default.Refresh, "Reset IK", CoralAccent, onClick = vm::clearCustomIkPoseAtPlayhead)
     }
+    LabeledSlider("Animation Speed (${"%.2f".format(selected.speed)}x)", selected.speed, 0.25f..4.0f) {
+      vm.updateSelectedSpeed(it)
+    }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
       CharacterAction.entries.forEach { action ->
         val isActive = action == activeAction
@@ -155,6 +158,9 @@ fun HandActionsToolPanel(uiState: StudioUiState, vm: StudioViewModel) {
       onNext = vm::jumpToNextKeyframe,
     )
     Text("Upper Body / Hands (Combines Live With Any Leg Action)", fontSize = 10.sp, color = CyanElectric)
+    LabeledSlider("Hand Speed (${"%.2f".format(selected.speed)}x)", selected.speed, 0.25f..4.0f) {
+      vm.updateSelectedSpeed(it)
+    }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
       UpperBodyAction.entries.forEach { upper ->
         val active = upper == activeUpper
@@ -204,6 +210,9 @@ fun LegActionsToolPanel(uiState: StudioUiState, vm: StudioViewModel) {
       onNext = vm::jumpToNextKeyframe,
     )
     Text("Lower Body / Legs (Combines Live With Any Hand Action)", fontSize = 10.sp, color = AmberKeyframe)
+    LabeledSlider("Leg Speed (${"%.2f".format(selected.speed)}x)", selected.speed, 0.25f..4.0f) {
+      vm.updateSelectedSpeed(it)
+    }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
       LowerBodyAction.entries.forEach { lower ->
         val active = lower == activeLower
@@ -318,7 +327,7 @@ fun IkAndTransformToolPanel(uiState: StudioUiState, vm: StudioViewModel) {
       LabeledSlider("Playback Speed (${"%.2f".format(selected.speed)}x)", selected.speed, 0.25f..4.0f) {
         vm.updateSelectedSpeed(it)
       }
-      if (selected.type == StageElementType.PROP_VEHICLE && selected.propCategory.isVehicle) {
+      if (selected.type == StageElementType.PROP_VEHICLE && (selected.propCategory.isVehicle || !selected.customVehicleId.isNullOrBlank())) {
         LabeledSlider("Wheel Spin (${"%.1f".format(selected.autoWheelSpinSpeed)}x)", selected.autoWheelSpinSpeed, -3f..3f) {
           vm.updateAutoWheelSpinSpeed(it)
         }
@@ -377,6 +386,9 @@ fun FaceBlinkToolPanel(uiState: StudioUiState, vm: StudioViewModel) {
         Spacer(Modifier.width(4.dp))
         Text("Blink Now")
       }
+    }
+    LabeledSlider("Talking & Blink Speed (${"%.2f".format(selected.speed)}x)", selected.speed, 0.25f..4.0f) {
+      vm.updateSelectedSpeed(it)
     }
   }
 }

@@ -303,6 +303,8 @@ object CustomCharacterRepository {
           put("flipH", b.flipH)
           put("layerOffset", b.layerOffset)
           put("visible", b.visible)
+          put("swayAmountDeg", b.swayAmountDeg.toDouble())
+          put("swaySpeed", b.swaySpeed.toDouble())
         },
       )
     }
@@ -330,6 +332,8 @@ object CustomCharacterRepository {
         flipH = o.optBoolean("flipH", false),
         layerOffset = o.optInt("layerOffset", 1),
         visible = o.optBoolean("visible", true),
+        swayAmountDeg = o.optDouble("swayAmountDeg", 0.0).toFloat(),
+        swaySpeed = o.optDouble("swaySpeed", 1.0).toFloat(),
       )
     }
     return list
@@ -409,6 +413,9 @@ object CustomCharacterRepository {
           put("layerOrder", b.layerOrder)
           put("visible", b.visible)
           put("standardRole", b.standardRole?.name ?: "")
+          put("connectedToParent", b.connectedToParent)
+          put("swayAmountDeg", b.swayAmountDeg.toDouble())
+          put("swaySpeed", b.swaySpeed.toDouble())
         },
       )
     }
@@ -441,6 +448,9 @@ object CustomCharacterRepository {
         layerOrder = b.optInt("layerOrder", 0),
         visible = b.optBoolean("visible", true),
         standardRole = if (roleStr.isBlank()) null else runCatching { BoneId.valueOf(roleStr) }.getOrNull(),
+        connectedToParent = b.optBoolean("connectedToParent", false),
+        swayAmountDeg = b.optDouble("swayAmountDeg", 0.0).toFloat(),
+        swaySpeed = b.optDouble("swaySpeed", 1.0).toFloat(),
       )
     }
     return CustomRigDefinition(

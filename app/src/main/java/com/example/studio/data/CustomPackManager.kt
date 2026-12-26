@@ -91,6 +91,17 @@ object CustomSceneRepository {
   fun importSceneImage(context: Context, uri: Uri): String? {
     return runCatching {
       val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+      val isGif = (bytes.size >= 6 &&
+        bytes[0] == 'G'.code.toByte() &&
+        bytes[1] == 'I'.code.toByte() &&
+        bytes[2] == 'F'.code.toByte() &&
+        bytes[3] == '8'.code.toByte()) ||
+        (context.contentResolver.getType(uri)?.equals("image/gif", ignoreCase = true) == true)
+      if (isGif) {
+        val outFile = File(imagesDir(context), "scene_${UUID.randomUUID()}.gif")
+        FileOutputStream(outFile).use { it.write(bytes) }
+        return outFile.absolutePath
+      }
       val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
       BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
       if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null

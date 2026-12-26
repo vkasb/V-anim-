@@ -100,6 +100,113 @@ object CustomRigEngine {
   fun rotateBoneBy(node: RigBoneNode, deltaDeg: Float): RigBoneNode =
     rotateBoneToAngle(node, boneAngleDeg(node) + deltaDeg)
 
+  /**
+   * Synchronizes every connected child bone's [startXNorm]/[startYNorm] to match its parent's
+   * [endXNorm]/[endYNorm] while keeping the child's direction & length (or translating it cleanly).
+   * Bones with `connectedToParent = false` or `parentId == null` are untouched.
+   */
+  fun syncConnectedBoneChain(bones: List<RigBoneNode>, changedId: String? = null): List<RigBoneNode> {
+    if (bones.size <= 1) return bones
+    val mutable = bones.associateBy { it.id }.toMutableMap()
+    val childrenMap = bones.filter { it.parentId != null }.groupBy { it.parentId!! }
+    val visited = HashSet<String>()
+
+    fun propagate(parentId: String) {
+      if (!visited.add(parentId)) return
+      val parent = mutable[parentId] ?: return
+      val kids = childrenMap[parentId] ?: return
+      for (kid in kids) {
+        val currentKid = mutable[kid.id] ?: continue
+        if (currentKid.connectedToParent) {
+          val dx = parent.endXNorm - currentKid.startXNorm
+          val dy = parent.endYNorm - currentKid.startYNorm
+          if (abs(dx) > 0.0001f || abs(dy) > 0.0001f) {
+            mutable[kid.id] = currentKid.copy(
+              startXNorm = parent.endXNorm.coerceIn(0.01f, 0.99f),
+              startYNorm = parent.endYNorm.coerceIn(0.01f, 0.99f),
+              endXNorm = (currentKid.endXNorm + dx).coerceIn(0.01f, 0.99f),
+              endYNorm = (currentKid.endYNorm + dy).coerceIn(0.01f, 0.99f),
+            )
+          }
+        }
+        propagate(kid.id)
+      }
+    }
+
+    if (changedId != null && mutable.containsKey(changedId)) {
+      propagate(changedId)
+    } else {
+      bones.filter { it.parentId == null || !mutable.containsKey(it.parentId) }.forEach {
+        propagate(it.id)
+      }
+    }
+    return bones.map { mutable[it.id] ?: it }
+  }
+
+  /**
+   * Computes a new connected child bone starting right at [parent]'s tip (`end`) pointing slightly
+   * outward along the parent's direction.
+   */
+  fun createConnectedChildBone(
+    parent: RigBoneNode,
+    id: String,
+    name: String,
+    lengthNorm: Float = 0.14f,
+    layerOrder: Int = parent.layerOrder,
+    swayAmountDeg: Float = 0f,
+    swaySpeed: Float = 1.0f,
+    connectedToParent: Boolean = true,
+  ): RigBoneNode {
+    val rad = boneAngleDeg(parent) * DEG_TO_RAD
+    val sx = parent.endXNorm.coerceIn(0.01f, 0.99f)
+    val sy = parent.endYNorm.coerceIn(0.01f, 0.99f)
+    val ex = (sx + cos(rad) * lengthNorm).coerceIn(0.02f, 0.98f)
+    val ey = (sy + sin(rad) * lengthNorm).coerceIn(0.02f, 0.98f)
+    return RigBoneNode(
+      id = id,
+      name = name,
+      parentId = parent.id,
+      startXNorm = sx,
+      startYNorm = sy,
+      endXNorm = ex,
+      endYNorm = ey,
+      influenceNorm = 0.16f,
+      layerOrder = layerOrder,
+      standardRole = null,
+      connectedToParent = connectedToParent,
+      swayAmountDeg = swayAmountDeg,
+      swaySpeed = swaySpeed,
+    )
+  }
+
+  /** Translates a single bone AND cascades any connected children along with it. */
+  fun translateBoneWithConnectedChildren(
+    bones: List<RigBoneNode>,
+    boneId: String,
+    dxNorm: Float,
+    dyNorm: Float,
+  ): List<RigBoneNode> {
+    val target = bones.firstOrNull { it.id == boneId } ?: return bones
+    val moved = translateBone(target, dxNorm, dyNorm)
+    val updated = bones.map { if (it.id == boneId) moved else it }
+    return syncConnectedBoneChain(updated, boneId)
+  }
+
+  /** Computes chain depth of a bone among free/sway bones for cascading wave lag. */
+  private fun freeBoneChainDepth(node: RigBoneNode, byId: Map<String, RigBoneNode>): Int {
+    var depth = 0
+    var curr: RigBoneNode? = node
+    val seen = HashSet<String>()
+    while (curr?.parentId != null && seen.add(curr.id)) {
+      val p = byId[curr.parentId] ?: break
+      if (p.standardRole != null) break
+      depth++
+      curr = p
+    }
+    return depth
+  }
+
+
 
   /** Computes the character frame rect inside the stage given bottom-center anchor & height. */
   fun computeRigFrame(
@@ -132,6 +239,7 @@ object CustomRigEngine {
     pose: SkeletonPose? = null,
     testRotOffsetsDeg: Map<String, Float> = emptyMap(),
     timeMs: Long = 0L,
+    speedMultiplier: Float = 1.0f,
   ): Map<String, SolvedRigBone> {
     if (def.bones.isEmpty()) return emptyMap()
     val byId = def.bones.associateBy { it.id }
@@ -167,10 +275,17 @@ object CustomRigEngine {
           BoneId.LOWER_LEG_R -> pose.lowerLegRDeg
           BoneId.FOOT_R -> pose.footRDeg * 0.6f
         }
-      } else if (pose != null && node.parentId != null) {
-        // Extra custom bones (tails, capes, wings, braids) gently sway during animation
-        val sway = sin((timeMs * 0.004f) + node.id.hashCode() * 0.13f) * 6f
-        sway
+      } else if (node.parentId != null && (pose != null || node.swayAmountDeg > 0.05f)) {
+        // Free / hair / dupatta / tail bones use per-bone sway speed, amount, and cascading wave lag
+        val depth = freeBoneChainDepth(node, byId)
+        val effAmp = if (node.swayAmountDeg > 0.01f) node.swayAmountDeg else if (pose != null) 6f else 0f
+        val effSpeed = node.swaySpeed.coerceIn(0f, 3.5f) * speedMultiplier.coerceIn(0.25f, 4f)
+        val phaseLag = depth * 0.78f
+        val chainGain = 1f + (depth * 0.32f).coerceAtMost(1.2f)
+        val seedPhase = (node.id.hashCode() and 0xFF) * 0.04f
+        val primaryWave = sin((timeMs * 0.0042f * effSpeed) - phaseLag + seedPhase)
+        val gustWave = sin((timeMs * 0.0019f * effSpeed) - phaseLag * 0.6f + seedPhase * 1.7f) * 0.3f
+        (primaryWave + gustWave) * effAmp * chainGain
       } else 0f
       val rawDeg = manualDeg + poseDeg
       return (if (flipX) -rawDeg else rawDeg) * DEG_TO_RAD
@@ -203,8 +318,13 @@ object CustomRigEngine {
         wsx = rsx + hipBobX
         wsy = rsy + hipBobY
         inheritedDelta = 0f
+      } else if (node.connectedToParent && hypot(rsx - parent.restEndX, rsy - parent.restEndY) <= frameW.coerceAtLeast(frameH) * 0.06f) {
+        // Blender-style single-point joint lock: connected child start stays locked directly to parent end
+        wsx = parent.worldEndX
+        wsy = parent.worldEndY
+        inheritedDelta = parent.deltaAngleRad
       } else {
-        // Rigidly transform rest start by parent's transform (translation + deltaAngle around parent rest start)
+        // Keep Offset mode (or legacy separated joints): rigidly transform rest start by parent's transform
         val relX = rsx - parent.restStartX
         val relY = rsy - parent.restStartY
         val cp = cos(parent.deltaAngleRad)
@@ -325,6 +445,7 @@ object CustomRigEngine {
     pose: SkeletonPose? = null,
     testRotOffsetsDeg: Map<String, Float> = emptyMap(),
     timeMs: Long = 0L,
+    speedMultiplier: Float = 1.0f,
   ): Pair<RectF, Map<String, SolvedRigBone>> {
     val fullBmp: Bitmap? = if (!def.fullBodyImagePath.isNullOrBlank()) {
       CustomSpriteSheetCache.loadPartBitmap(def.fullBodyImagePath)
@@ -337,7 +458,7 @@ object CustomRigEngine {
     }
 
     val frame = computeRigFrame(anchorX, anchorY, charHeightPx, aspect)
-    val solved = solveWorldBones(def, frame, flipX, pose, testRotOffsetsDeg, timeMs)
+    val solved = solveWorldBones(def, frame, flipX, pose, testRotOffsetsDeg, timeMs, speedMultiplier)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = alphaInt }
 
     // 1. Draw behind-body multi-part PNGs (layerOrder < 0)
@@ -510,16 +631,22 @@ object CustomRigEngine {
       }
     }
 
-    // Draw bone shafts & handles
+    // Draw bone shafts & single-point joint handles (connected children share parent's tip handle!)
     def.bones.forEach { node ->
       val sb = solved[node.id] ?: return@forEach
       val isSel = node.id == selectedBoneId
       canvas.drawLine(sb.worldStartX, sb.worldStartY, sb.worldEndX, sb.worldEndY, if (isSel) selBonePaint else bonePaint)
 
+      val parentSolved = node.parentId?.let { solved[it] }
+      val sharesParentTip = node.connectedToParent && parentSolved != null &&
+        hypot(sb.worldStartX - parentSolved.worldEndX, sb.worldStartY - parentSolved.worldEndY) <= 8f
+
       val sr = if (isSel) (maxDim * 0.025f).coerceIn(9f, 18f) else (maxDim * 0.017f).coerceIn(6f, 12f)
       val er = if (isSel) (maxDim * 0.023f).coerceIn(8f, 16f) else (maxDim * 0.015f).coerceIn(5.5f, 11f)
-      canvas.drawCircle(sb.worldStartX, sb.worldStartY, sr, startDotFill)
-      canvas.drawCircle(sb.worldStartX, sb.worldStartY, sr, dotOutline)
+      if (!sharesParentTip) {
+        canvas.drawCircle(sb.worldStartX, sb.worldStartY, sr, startDotFill)
+        canvas.drawCircle(sb.worldStartX, sb.worldStartY, sr, dotOutline)
+      }
       canvas.drawCircle(sb.worldEndX, sb.worldEndY, er, endDotFill)
       canvas.drawCircle(sb.worldEndX, sb.worldEndY, er, dotOutline)
 
@@ -536,7 +663,7 @@ object CustomRigEngine {
     solved: Map<String, SolvedRigBone>,
     handleRadiusPx: Float = 42f,
   ): RigHitResult? {
-    // 1. Prefer start/end handles closest to touch
+    // 1. Prefer end handles; only hit start handle if bone is root or disconnected (single-point style!)
     var bestDist = handleRadiusPx
     var best: RigHitResult? = null
     solved.values.forEach { sb ->
@@ -545,10 +672,15 @@ object CustomRigEngine {
         bestDist = dEnd
         best = RigHitResult.EndHandle(sb.node.id)
       }
-      val dStart = hypot(touchX - sb.worldStartX, touchY - sb.worldStartY)
-      if (dStart < bestDist) {
-        bestDist = dStart
-        best = RigHitResult.StartHandle(sb.node.id)
+      val parentSolved = sb.node.parentId?.let { solved[it] }
+      val sharesParentTip = sb.node.connectedToParent && parentSolved != null &&
+        hypot(sb.worldStartX - parentSolved.worldEndX, sb.worldStartY - parentSolved.worldEndY) <= 8f
+      if (!sharesParentTip) {
+        val dStart = hypot(touchX - sb.worldStartX, touchY - sb.worldStartY)
+        if (dStart < bestDist) {
+          bestDist = dStart
+          best = RigHitResult.StartHandle(sb.node.id)
+        }
       }
     }
     if (best != null) return best
@@ -575,21 +707,27 @@ object CustomRigEngine {
   }
 
   fun defaultHumanRigNodes(): List<RigBoneNode> = listOf(
-    RigBoneNode(id = "torso", name = "Torso", parentId = null, startXNorm = 0.50f, startYNorm = 0.56f, endXNorm = 0.50f, endYNorm = 0.34f, influenceNorm = 0.25f, layerOrder = 2, standardRole = BoneId.TORSO),
-    RigBoneNode(id = "neck", name = "Neck", parentId = "torso", startXNorm = 0.50f, startYNorm = 0.34f, endXNorm = 0.50f, endYNorm = 0.27f, influenceNorm = 0.14f, layerOrder = 1, standardRole = BoneId.NECK),
-    RigBoneNode(id = "head", name = "Head", parentId = "neck", startXNorm = 0.50f, startYNorm = 0.27f, endXNorm = 0.50f, endYNorm = 0.09f, influenceNorm = 0.24f, layerOrder = 4, standardRole = BoneId.HEAD),
-    RigBoneNode(id = "arm_l_u", name = "L Upper Arm", parentId = "torso", startXNorm = 0.37f, startYNorm = 0.36f, endXNorm = 0.26f, endYNorm = 0.49f, influenceNorm = 0.17f, layerOrder = 0, standardRole = BoneId.UPPER_ARM_L),
-    RigBoneNode(id = "arm_l_l", name = "L Forearm", parentId = "arm_l_u", startXNorm = 0.26f, startYNorm = 0.49f, endXNorm = 0.18f, endYNorm = 0.62f, influenceNorm = 0.15f, layerOrder = 0, standardRole = BoneId.LOWER_ARM_L),
-    RigBoneNode(id = "hand_l", name = "L Hand", parentId = "arm_l_l", startXNorm = 0.18f, startYNorm = 0.62f, endXNorm = 0.14f, endYNorm = 0.69f, influenceNorm = 0.12f, layerOrder = 0, standardRole = BoneId.HAND_L),
-    RigBoneNode(id = "arm_r_u", name = "R Upper Arm", parentId = "torso", startXNorm = 0.63f, startYNorm = 0.36f, endXNorm = 0.74f, endYNorm = 0.49f, influenceNorm = 0.17f, layerOrder = 5, standardRole = BoneId.UPPER_ARM_R),
-    RigBoneNode(id = "arm_r_l", name = "R Forearm", parentId = "arm_r_u", startXNorm = 0.74f, startYNorm = 0.49f, endXNorm = 0.82f, endYNorm = 0.62f, influenceNorm = 0.15f, layerOrder = 5, standardRole = BoneId.LOWER_ARM_R),
-    RigBoneNode(id = "hand_r", name = "R Hand", parentId = "arm_r_l", startXNorm = 0.82f, startYNorm = 0.62f, endXNorm = 0.86f, endYNorm = 0.69f, influenceNorm = 0.12f, layerOrder = 5, standardRole = BoneId.HAND_R),
-    RigBoneNode(id = "leg_l_u", name = "L Thigh", parentId = "torso", startXNorm = 0.43f, startYNorm = 0.56f, endXNorm = 0.41f, endYNorm = 0.74f, influenceNorm = 0.19f, layerOrder = -1, standardRole = BoneId.UPPER_LEG_L),
-    RigBoneNode(id = "leg_l_l", name = "L Shin", parentId = "leg_l_u", startXNorm = 0.41f, startYNorm = 0.74f, endXNorm = 0.40f, endYNorm = 0.90f, influenceNorm = 0.17f, layerOrder = -1, standardRole = BoneId.LOWER_LEG_L),
-    RigBoneNode(id = "foot_l", name = "L Foot", parentId = "leg_l_l", startXNorm = 0.40f, startYNorm = 0.90f, endXNorm = 0.34f, endYNorm = 0.96f, influenceNorm = 0.13f, layerOrder = -1, standardRole = BoneId.FOOT_L),
-    RigBoneNode(id = "leg_r_u", name = "R Thigh", parentId = "torso", startXNorm = 0.57f, startYNorm = 0.56f, endXNorm = 0.59f, endYNorm = 0.74f, influenceNorm = 0.19f, layerOrder = 1, standardRole = BoneId.UPPER_LEG_R),
-    RigBoneNode(id = "leg_r_l", name = "R Shin", parentId = "leg_r_u", startXNorm = 0.59f, startYNorm = 0.74f, endXNorm = 0.60f, endYNorm = 0.90f, influenceNorm = 0.17f, layerOrder = 1, standardRole = BoneId.LOWER_LEG_R),
-    RigBoneNode(id = "foot_r", name = "R Foot", parentId = "leg_r_l", startXNorm = 0.60f, startYNorm = 0.90f, endXNorm = 0.66f, endYNorm = 0.96f, influenceNorm = 0.13f, layerOrder = 1, standardRole = BoneId.FOOT_R),
+    RigBoneNode(id = "torso", name = "Torso", parentId = null, startXNorm = 0.50f, startYNorm = 0.56f, endXNorm = 0.50f, endYNorm = 0.34f, influenceNorm = 0.25f, layerOrder = 2, standardRole = BoneId.TORSO, connectedToParent = false),
+    RigBoneNode(id = "neck", name = "Neck", parentId = "torso", startXNorm = 0.50f, startYNorm = 0.34f, endXNorm = 0.50f, endYNorm = 0.27f, influenceNorm = 0.14f, layerOrder = 1, standardRole = BoneId.NECK, connectedToParent = true),
+    RigBoneNode(id = "head", name = "Head", parentId = "neck", startXNorm = 0.50f, startYNorm = 0.27f, endXNorm = 0.50f, endYNorm = 0.09f, influenceNorm = 0.24f, layerOrder = 4, standardRole = BoneId.HEAD, connectedToParent = true),
+    // Connector shoulder bones (Blender-style single-point chain from torso tip -> arm start)
+    RigBoneNode(id = "shoulder_l", name = "L Shoulder", parentId = "torso", startXNorm = 0.50f, startYNorm = 0.34f, endXNorm = 0.37f, endYNorm = 0.36f, influenceNorm = 0.13f, layerOrder = 0, standardRole = null, connectedToParent = true, swayAmountDeg = 0f),
+    RigBoneNode(id = "arm_l_u", name = "L Upper Arm", parentId = "shoulder_l", startXNorm = 0.37f, startYNorm = 0.36f, endXNorm = 0.26f, endYNorm = 0.49f, influenceNorm = 0.17f, layerOrder = 0, standardRole = BoneId.UPPER_ARM_L, connectedToParent = true),
+    RigBoneNode(id = "arm_l_l", name = "L Forearm", parentId = "arm_l_u", startXNorm = 0.26f, startYNorm = 0.49f, endXNorm = 0.18f, endYNorm = 0.62f, influenceNorm = 0.15f, layerOrder = 0, standardRole = BoneId.LOWER_ARM_L, connectedToParent = true),
+    RigBoneNode(id = "hand_l", name = "L Hand", parentId = "arm_l_l", startXNorm = 0.18f, startYNorm = 0.62f, endXNorm = 0.14f, endYNorm = 0.69f, influenceNorm = 0.12f, layerOrder = 0, standardRole = BoneId.HAND_L, connectedToParent = true),
+    RigBoneNode(id = "shoulder_r", name = "R Shoulder", parentId = "torso", startXNorm = 0.50f, startYNorm = 0.34f, endXNorm = 0.63f, endYNorm = 0.36f, influenceNorm = 0.13f, layerOrder = 5, standardRole = null, connectedToParent = true, swayAmountDeg = 0f),
+    RigBoneNode(id = "arm_r_u", name = "R Upper Arm", parentId = "shoulder_r", startXNorm = 0.63f, startYNorm = 0.36f, endXNorm = 0.74f, endYNorm = 0.49f, influenceNorm = 0.17f, layerOrder = 5, standardRole = BoneId.UPPER_ARM_R, connectedToParent = true),
+    RigBoneNode(id = "arm_r_l", name = "R Forearm", parentId = "arm_r_u", startXNorm = 0.74f, startYNorm = 0.49f, endXNorm = 0.82f, endYNorm = 0.62f, influenceNorm = 0.15f, layerOrder = 5, standardRole = BoneId.LOWER_ARM_R, connectedToParent = true),
+    RigBoneNode(id = "hand_r", name = "R Hand", parentId = "arm_r_l", startXNorm = 0.82f, startYNorm = 0.62f, endXNorm = 0.86f, endYNorm = 0.69f, influenceNorm = 0.12f, layerOrder = 5, standardRole = BoneId.HAND_R, connectedToParent = true),
+    // Connector hip bones (keep offset from torso base cleanly connected at hip joint)
+    RigBoneNode(id = "hip_l", name = "L Hip", parentId = "torso", startXNorm = 0.50f, startYNorm = 0.56f, endXNorm = 0.43f, endYNorm = 0.56f, influenceNorm = 0.14f, layerOrder = -1, standardRole = null, connectedToParent = false, swayAmountDeg = 0f),
+    RigBoneNode(id = "leg_l_u", name = "L Thigh", parentId = "hip_l", startXNorm = 0.43f, startYNorm = 0.56f, endXNorm = 0.41f, endYNorm = 0.74f, influenceNorm = 0.19f, layerOrder = -1, standardRole = BoneId.UPPER_LEG_L, connectedToParent = true),
+    RigBoneNode(id = "leg_l_l", name = "L Shin", parentId = "leg_l_u", startXNorm = 0.41f, startYNorm = 0.74f, endXNorm = 0.40f, endYNorm = 0.90f, influenceNorm = 0.17f, layerOrder = -1, standardRole = BoneId.LOWER_LEG_L, connectedToParent = true),
+    RigBoneNode(id = "foot_l", name = "L Foot", parentId = "leg_l_l", startXNorm = 0.40f, startYNorm = 0.90f, endXNorm = 0.34f, endYNorm = 0.96f, influenceNorm = 0.13f, layerOrder = -1, standardRole = BoneId.FOOT_L, connectedToParent = true),
+    RigBoneNode(id = "hip_r", name = "R Hip", parentId = "torso", startXNorm = 0.50f, startYNorm = 0.56f, endXNorm = 0.57f, endYNorm = 0.56f, influenceNorm = 0.14f, layerOrder = 1, standardRole = null, connectedToParent = false, swayAmountDeg = 0f),
+    RigBoneNode(id = "leg_r_u", name = "R Thigh", parentId = "hip_r", startXNorm = 0.57f, startYNorm = 0.56f, endXNorm = 0.59f, endYNorm = 0.74f, influenceNorm = 0.19f, layerOrder = 1, standardRole = BoneId.UPPER_LEG_R, connectedToParent = true),
+    RigBoneNode(id = "leg_r_l", name = "R Shin", parentId = "leg_r_u", startXNorm = 0.59f, startYNorm = 0.74f, endXNorm = 0.60f, endYNorm = 0.90f, influenceNorm = 0.17f, layerOrder = 1, standardRole = BoneId.LOWER_LEG_R, connectedToParent = true),
+    RigBoneNode(id = "foot_r", name = "R Foot", parentId = "leg_r_l", startXNorm = 0.60f, startYNorm = 0.90f, endXNorm = 0.66f, endYNorm = 0.96f, influenceNorm = 0.13f, layerOrder = 1, standardRole = BoneId.FOOT_R, connectedToParent = true),
   )
 
   fun defaultAnimalRigNodes(): List<RigBoneNode> = listOf(

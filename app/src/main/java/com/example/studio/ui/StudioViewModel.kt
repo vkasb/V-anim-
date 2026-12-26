@@ -12,12 +12,16 @@ import com.example.studio.data.CustomCharacterRepository
 import com.example.studio.data.CustomPackManager
 import com.example.studio.data.CustomPropRepository
 import com.example.studio.data.CustomSceneRepository
+import com.example.studio.data.CustomVehicleRepository
 import com.example.studio.data.ImportedCustomPackResult
 import com.example.studio.data.LocalProjectRepository
 import com.example.studio.model.CustomCharacterTemplate
 import com.example.studio.model.CustomCreatorKind
 import com.example.studio.model.CustomPropTemplate
 import com.example.studio.model.CustomSceneTemplate
+import com.example.studio.model.CustomVehicleTemplate
+import com.example.studio.model.SavedSceneGroup
+import com.example.studio.model.TimelineGroup
 import com.example.studio.render.StudioItemPreviewCache
 import com.example.studio.data.ProjectSummary
 import com.example.studio.export.ExportConfig
@@ -127,6 +131,12 @@ data class StudioUiState(
   val editingCustomScene: CustomSceneTemplate? = null,
   val customScenes: List<CustomSceneTemplate> = emptyList(),
   val customProps: List<CustomPropTemplate> = emptyList(),
+  val customVehicles: List<CustomVehicleTemplate> = emptyList(),
+  val showCustomVehicleCreator: Boolean = false,
+  val editingCustomVehicle: CustomVehicleTemplate? = null,
+  val isTimelineGroupMode: Boolean = false,
+  val timelineGroupSelectedElementIds: Set<String> = emptySet(),
+  val timelineGroupSelectedAudioIds: Set<String> = emptySet(),
   val openCustomListSignal: Int = 0,
   val statusBannerMessage: String? = null,
   val spriteEditorElementId: String? = null,
@@ -165,6 +175,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val savedCustomChars = CustomCharacterRepository.listTemplates(appContext)
     val savedCustomScenes = CustomSceneRepository.listScenes(appContext)
     val savedCustomProps = CustomPropRepository.listProps(appContext)
+    val vehicleRepo = CustomVehicleRepository(appContext)
+    val savedCustomVehicles = vehicleRepo.loadAll()
+    com.example.studio.render.CustomVehicleRuntimeRegistry.replaceAll(savedCustomVehicles)
     val firstChar = loaded.elements.firstOrNull { it.type == StageElementType.CHARACTER }?.id
       ?: loaded.elements.firstOrNull { it.type != StageElementType.BACKGROUND }?.id
       ?: loaded.elements.firstOrNull()?.id
@@ -176,6 +189,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         customCharacters = savedCustomChars,
         customScenes = savedCustomScenes,
         customProps = savedCustomProps,
+        customVehicles = savedCustomVehicles,
         selectedElementId = firstChar,
         selectedAudioTrackId = loaded.audioTracks.firstOrNull()?.id,
       )
@@ -1756,7 +1770,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val curr = TimelineAndCameraMath.evaluateTransform(el.transformKeyframes, t, defaultY = defaultY)
             val newX = (curr.x + dxNorm).coerceIn(-0.65f, 1.65f)
             val newY = (curr.y + dyNorm).coerceIn(minY, maxY)
-            if (autoKey || existingNear != null || el.transformKeyframes.isEmpty()) {
+            if (autoKey) {
               val kf = TransformKeyframe(
                 timeMs = existingNear?.timeMs ?: t,
                 x = newX,
@@ -1769,12 +1783,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
               )
               val filtered = el.transformKeyframes.filterNot { abs(it.timeMs - kf.timeMs) < 40L }
               el.copy(transformKeyframes = (filtered + kf).sortedBy { it.timeMs })
-            } else {
+            } else if (existingNear != null) {
+              // Manual mode: update existing keyframe at playhead without creating any new keyframe
+              el.copy(
+                transformKeyframes = el.transformKeyframes.map {
+                  if (it.id == existingNear.id) it.copy(x = newX, y = newY) else it
+                },
+              )
+            } else if (el.transformKeyframes.isNotEmpty()) {
+              // Manual mode: shift the nearest existing keyframe only (no auto-keyframe inserted at playhead)
               val nearest = el.transformKeyframes.minByOrNull { abs(it.timeMs - t) }!!
               el.copy(
                 transformKeyframes = el.transformKeyframes.map {
                   if (it.id == nearest.id) it.copy(x = (it.x + dxNorm).coerceIn(-0.65f, 1.65f), y = (it.y + dyNorm).coerceIn(minY, maxY)) else it
                 },
+              )
+            } else {
+              // Manual mode with empty keyframe list: store static base position at 0ms
+              el.copy(
+                transformKeyframes = listOf(TransformKeyframe(timeMs = 0L, x = newX, y = newY, scale = curr.scale, rotationDeg = curr.rotationDeg, opacity = curr.opacity)),
               )
             }
           }
@@ -2011,11 +2038,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val rel = (targetMs - tr.startMs).coerceAtLeast(0L)
         return tr.volumeEnvelope.any { abs(it.timeMs - rel) <= tol }
       }
-      return state.project.cameraKeyframes.size > 1 && state.project.cameraKeyframes.any { abs(it.timeMs - targetMs) <= tol }
+      return state.project.cameraKeyframes.any { abs(it.timeMs - targetMs) <= tol }
     }
     val el = state.project.elements.firstOrNull { it.id == elId } ?: return false
-    return (el.transformKeyframes.size > 1 && el.transformKeyframes.any { abs(it.timeMs - targetMs) <= tol }) ||
-      (el.actionKeyframes.size > 1 && el.actionKeyframes.any { abs(it.timeMs - targetMs) <= tol }) ||
+    return el.transformKeyframes.any { abs(it.timeMs - targetMs) <= tol } ||
+      el.actionKeyframes.any { abs(it.timeMs - targetMs) <= tol } ||
       el.upperActionKeyframes.any { abs(it.timeMs - targetMs) <= tol } ||
       el.lowerActionKeyframes.any { abs(it.timeMs - targetMs) <= tol } ||
       el.poseKeyframes.any { abs(it.timeMs - targetMs) <= tol } ||
@@ -2054,7 +2081,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
       } else {
         commitProject { proj ->
-          val (nextCam, removed) = removeClosestKeyframe(proj.cameraKeyframes, t, tol, true) { it.timeMs }
+          val (nextCam, removed) = removeClosestKeyframe(proj.cameraKeyframes, t, tol, false) { it.timeMs }
           if (removed) deletedAny = true
           proj.copy(cameraKeyframes = nextCam)
         }
@@ -2072,8 +2099,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       proj.copy(
         elements = proj.elements.map { el ->
           if (el.id != id) el else {
-            val (tfs, d1) = removeClosestKeyframe(el.transformKeyframes, t, tol, true) { it.timeMs }
-            val (acts, d2) = removeClosestKeyframe(el.actionKeyframes, t, tol, true) { it.timeMs }
+            val (tfs, d1) = removeClosestKeyframe(el.transformKeyframes, t, tol, false) { it.timeMs }
+            val (acts, d2) = removeClosestKeyframe(el.actionKeyframes, t, tol, false) { it.timeMs }
             val (uActs, d3) = removeClosestKeyframe(el.upperActionKeyframes, t, tol, false) { it.timeMs }
             val (lActs, d4) = removeClosestKeyframe(el.lowerActionKeyframes, t, tol, false) { it.timeMs }
             val (poses, d5) = removeClosestKeyframe(el.poseKeyframes, t, tol, false) { it.timeMs }
@@ -2099,7 +2126,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         statusBannerMessage = when {
           deletedAny && fromClipDeleteButton -> "Keyframe deleted (tap Del again to remove clip)"
           deletedAny -> "Keyframe deleted"
-          else -> "No deletable keyframe at playhead (1 base key kept)"
+          else -> "No keyframe at playhead"
         },
       )
     }
@@ -2910,7 +2937,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun deleteSelectedElement() {
     val id = _uiState.value.selectedElementId ?: return
     commitProject { proj ->
-      proj.copy(elements = proj.elements.filterNot { it.id == id })
+      val cleanedGroups = proj.timelineGroups.mapNotNull { g ->
+        val nextE = g.elementIds.filterNot { it == id }
+        if (nextE.isEmpty() && g.audioTrackIds.isEmpty()) null else g.copy(elementIds = nextE)
+      }
+      proj.copy(
+        elements = proj.elements.filterNot { it.id == id },
+        timelineGroups = cleanedGroups,
+      )
     }
     selectElement(_uiState.value.project.elements.firstOrNull()?.id)
   }
@@ -3072,6 +3106,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       poseKeyframes = el.poseKeyframes.map { it.copy(timeMs = (it.timeMs + deltaMs).coerceAtLeast(0L)) },
       linkKeyframes = el.linkKeyframes.map { it.copy(timeMs = (it.timeMs + deltaMs).coerceAtLeast(0L)) },
     )
+  }
+
+  private fun shiftElementTime(el: StageElement, deltaMs: Long): StageElement {
+    val span = (el.endMs - el.startMs).coerceAtLeast(200L)
+    val newStart = (el.startMs + deltaMs).coerceAtLeast(0L)
+    val actualDelta = newStart - el.startMs
+    return shiftElementKeyframes(el.copy(startMs = newStart, endMs = newStart + span), actualDelta)
   }
 
   fun moveSelectedClipBy(deltaMs: Long) {
@@ -3375,7 +3416,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   fun deleteAudioTrack(trackId: String) {
     commitProject { proj ->
-      proj.copy(audioTracks = proj.audioTracks.filterNot { it.id == trackId })
+      val cleanedGroups = proj.timelineGroups.mapNotNull { g ->
+        val nextA = g.audioTrackIds.filterNot { it == trackId }
+        if (g.elementIds.isEmpty() && nextA.isEmpty()) null else g.copy(audioTrackIds = nextA)
+      }
+      proj.copy(
+        audioTracks = proj.audioTracks.filterNot { it.id == trackId },
+        timelineGroups = cleanedGroups,
+      )
     }
     selectAudioTrack(_uiState.value.project.audioTracks.firstOrNull()?.id)
   }
@@ -3465,6 +3513,337 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   fun resetExportState() {
     _uiState.update { it.copy(exportState = ExportUiState.Idle) }
+  }
+
+  // ---- Custom Vehicle Creator (Selectable & Auto-Rotating Wheels) ----
+
+  private val vehicleRepo by lazy { CustomVehicleRepository(appContext) }
+
+  fun openCustomVehicleCreator(editing: CustomVehicleTemplate? = null) {
+    _uiState.update {
+      it.copy(
+        showCreateKindDialog = false,
+        showCustomVehicleCreator = true,
+        editingCustomVehicle = editing,
+      )
+    }
+  }
+
+  fun closeCustomVehicleCreator() {
+    _uiState.update { it.copy(showCustomVehicleCreator = false, editingCustomVehicle = null) }
+  }
+
+  fun importVehicleImageUri(uri: Uri, prefix: String = "veh"): String? =
+    vehicleRepo.importImageFromUri(uri, prefix)
+
+  fun saveCustomVehicle(vehicle: CustomVehicleTemplate, addToStageNow: Boolean = true) {
+    val updated = vehicleRepo.save(vehicle)
+    com.example.studio.render.CustomVehicleRuntimeRegistry.replaceAll(updated)
+    StudioItemPreviewCache.invalidate("custom_veh_${vehicle.id}")
+    _uiState.update {
+      it.copy(
+        customVehicles = updated,
+        showCustomVehicleCreator = false,
+        editingCustomVehicle = null,
+        statusBannerMessage = "Vehicle saved: ${vehicle.name}",
+      )
+    }
+    if (addToStageNow) {
+      val saved = updated.firstOrNull { it.id == vehicle.id } ?: vehicle
+      addCustomVehicleToStage(saved)
+    }
+  }
+
+  fun deleteCustomVehicle(vehicleId: String) {
+    val updated = vehicleRepo.delete(vehicleId)
+    com.example.studio.render.CustomVehicleRuntimeRegistry.replaceAll(updated)
+    StudioItemPreviewCache.invalidate("custom_veh_$vehicleId")
+    _uiState.update { it.copy(customVehicles = updated, statusBannerMessage = "Vehicle deleted") }
+  }
+
+  fun addCustomVehicleToStage(vehicle: CustomVehicleTemplate) {
+    val t = _uiState.value.playheadMs
+    val dur = _uiState.value.project.durationMs
+    val endMs = if (t == 0L) maxOf(dur, 8_000L) else (t + 6_000L).coerceAtMost(MAX_PROJECT_DURATION_MS)
+    val newZ = (_uiState.value.project.elements.maxOfOrNull { it.zOrder } ?: 0) + 1
+    var createdId = ""
+    commitProject { proj ->
+      val lane = pickLaneForNewElementInProject(proj, t, endMs)
+      val el = StageElement(
+        name = vehicle.name,
+        type = StageElementType.PROP_VEHICLE,
+        zOrder = newZ,
+        timelineLane = lane,
+        startMs = t,
+        endMs = endMs,
+        propCategory = PropCategory.CAR,
+        customVehicleId = vehicle.id,
+        autoWheelSpinSpeed = vehicle.defaultAutoSpinSpeed,
+        transformKeyframes = listOf(TransformKeyframe(timeMs = t, x = 0.45f, y = 0.72f, scale = 1.0f)),
+      )
+      createdId = el.id
+      proj.copy(elements = proj.elements + el)
+    }
+    if (createdId.isNotEmpty()) selectElement(createdId)
+  }
+
+  // ---- Timeline Scene Grouping (Multi-Select Group & Reuse Anywhere) ----
+
+  fun toggleTimelineGroupMode() {
+    _uiState.update { s ->
+      val next = !s.isTimelineGroupMode
+      s.copy(
+        isTimelineGroupMode = next,
+        timelineGroupSelectedElementIds = if (next) emptySet() else emptySet(),
+        timelineGroupSelectedAudioIds = if (next) emptySet() else emptySet(),
+      )
+    }
+  }
+
+  fun toggleElementInGroupSelection(elementId: String) {
+    _uiState.update { s ->
+      val next = s.timelineGroupSelectedElementIds.toMutableSet()
+      if (!next.add(elementId)) next.remove(elementId)
+      s.copy(timelineGroupSelectedElementIds = next)
+    }
+  }
+
+  fun toggleAudioInGroupSelection(audioId: String) {
+    _uiState.update { s ->
+      val next = s.timelineGroupSelectedAudioIds.toMutableSet()
+      if (!next.add(audioId)) next.remove(audioId)
+      s.copy(timelineGroupSelectedAudioIds = next)
+    }
+  }
+
+  fun selectAllForTimelineGroup() {
+    _uiState.update { s ->
+      s.copy(
+        isTimelineGroupMode = true,
+        timelineGroupSelectedElementIds = s.project.elements.map { it.id }.toSet(),
+        timelineGroupSelectedAudioIds = s.project.audioTracks.map { it.id }.toSet(),
+      )
+    }
+  }
+
+  fun clearGroupSelection() {
+    _uiState.update {
+      it.copy(
+        isTimelineGroupMode = false,
+        timelineGroupSelectedElementIds = emptySet(),
+        timelineGroupSelectedAudioIds = emptySet(),
+      )
+    }
+  }
+
+  fun createTimelineGroupFromSelection(name: String, saveToShelf: Boolean = true) {
+    val state = _uiState.value
+    val elIds = state.timelineGroupSelectedElementIds.toList()
+    val audIds = state.timelineGroupSelectedAudioIds.toList()
+    if (elIds.isEmpty() && audIds.isEmpty()) return
+    val groupId = java.util.UUID.randomUUID().toString()
+    val safeName = name.trim().ifBlank { "Scene Group ${state.project.timelineGroups.size + 1}" }
+    val palette = listOf(0xFF38BDF8L, 0xFFA78BFAL, 0xFF34D399L, 0xFFFBBF24L, 0xFFFB7185L)
+    val accent = palette[state.project.timelineGroups.size % palette.size]
+
+    commitProject { proj ->
+      val memberEls = proj.elements.filter { it.id in elIds }
+      val memberAuds = proj.audioTracks.filter { it.id in audIds }
+      val groupStart = minOf(
+        memberEls.minOfOrNull { it.startMs } ?: Long.MAX_VALUE,
+        memberAuds.minOfOrNull { it.startMs } ?: Long.MAX_VALUE,
+      ).takeIf { it != Long.MAX_VALUE } ?: 0L
+      val groupEnd = maxOf(
+        memberEls.maxOfOrNull { it.endMs } ?: 0L,
+        memberAuds.maxOfOrNull { it.endMs } ?: 0L,
+      ).coerceAtLeast(groupStart + 1_000L)
+
+      val newGroup = TimelineGroup(
+        id = groupId,
+        name = safeName,
+        elementIds = elIds,
+        audioTrackIds = audIds,
+        collapsed = true,
+        accentColorHex = accent,
+      )
+      val savedShelf = if (saveToShelf) {
+        val snapshotEls = memberEls.map { shiftElementTime(it, -groupStart).copy(groupId = null) }
+        val snapshotAuds = memberAuds.map { it.copy(startMs = (it.startMs - groupStart).coerceAtLeast(0L), groupId = null) }
+        proj.savedSceneGroups + SavedSceneGroup(
+          name = safeName,
+          durationMs = (groupEnd - groupStart).coerceAtLeast(500L),
+          elements = snapshotEls,
+          audioTracks = snapshotAuds,
+          accentColorHex = accent,
+        )
+      } else proj.savedSceneGroups
+
+      // Remove newly grouped members from any older group
+      val cleanedOld = proj.timelineGroups.mapNotNull { g ->
+        val nextE = g.elementIds.filterNot { it in elIds }
+        val nextA = g.audioTrackIds.filterNot { it in audIds }
+        if (nextE.isEmpty() && nextA.isEmpty()) null else g.copy(elementIds = nextE, audioTrackIds = nextA)
+      }
+      proj.copy(
+        elements = proj.elements.map { if (it.id in elIds) it.copy(groupId = groupId) else it },
+        audioTracks = proj.audioTracks.map { if (it.id in audIds) it.copy(groupId = groupId) else it },
+        timelineGroups = cleanedOld + newGroup,
+        savedSceneGroups = savedShelf,
+      )
+    }
+    _uiState.update {
+      it.copy(
+        isTimelineGroupMode = false,
+        timelineGroupSelectedElementIds = emptySet(),
+        timelineGroupSelectedAudioIds = emptySet(),
+        statusBannerMessage = "Group \"$safeName\" created (${elIds.size + audIds.size} items)",
+      )
+    }
+  }
+
+  fun toggleTimelineGroupCollapsed(groupId: String) {
+    commitProject(recordUndo = false) { proj ->
+      proj.copy(
+        timelineGroups = proj.timelineGroups.map {
+          if (it.id == groupId) it.copy(collapsed = !it.collapsed) else it
+        },
+      )
+    }
+  }
+
+  fun ungroupTimelineGroup(groupId: String) {
+    commitProject { proj ->
+      proj.copy(
+        elements = proj.elements.map { if (it.groupId == groupId) it.copy(groupId = null) else it },
+        audioTracks = proj.audioTracks.map { if (it.groupId == groupId) it.copy(groupId = null) else it },
+        timelineGroups = proj.timelineGroups.filterNot { it.id == groupId },
+      )
+    }
+    _uiState.update { it.copy(statusBannerMessage = "Group ungrouped") }
+  }
+
+  fun moveTimelineGroupBy(groupId: String, deltaMs: Long) {
+    if (deltaMs == 0L) return
+    commitProject { proj ->
+      val g = proj.timelineGroups.firstOrNull { it.id == groupId } ?: return@commitProject proj
+      val memberEls = proj.elements.filter { it.id in g.elementIds }
+      val memberAuds = proj.audioTracks.filter { it.id in g.audioTrackIds }
+      val minStart = minOf(
+        memberEls.minOfOrNull { it.startMs } ?: Long.MAX_VALUE,
+        memberAuds.minOfOrNull { it.startMs } ?: Long.MAX_VALUE,
+      ).takeIf { it != Long.MAX_VALUE } ?: 0L
+      val clampedDelta = deltaMs.coerceAtLeast(-minStart)
+      if (clampedDelta == 0L) return@commitProject proj
+      proj.copy(
+        elements = proj.elements.map { el ->
+          if (el.id in g.elementIds) shiftElementTime(el, clampedDelta) else el
+        },
+        audioTracks = proj.audioTracks.map { tr ->
+          if (tr.id in g.audioTrackIds) tr.copy(startMs = (tr.startMs + clampedDelta).coerceAtLeast(0L)) else tr
+        },
+      )
+    }
+  }
+
+  fun duplicateTimelineGroupAtPlayhead(groupId: String) {
+    val state = _uiState.value
+    val g = state.project.timelineGroups.firstOrNull { it.id == groupId } ?: return
+    val memberEls = state.project.elements.filter { it.id in g.elementIds }
+    val memberAuds = state.project.audioTracks.filter { it.id in g.audioTrackIds }
+    if (memberEls.isEmpty() && memberAuds.isEmpty()) return
+    val targetStartMs = state.playheadMs
+    insertGroupSnapshotAt(
+      groupName = "${g.name} Copy",
+      sourceElements = memberEls,
+      sourceAudio = memberAuds,
+      accentColorHex = g.accentColorHex,
+      targetStartMs = targetStartMs,
+    )
+  }
+
+  fun insertSavedSceneGroupAtPlayhead(savedGroupId: String) {
+    val state = _uiState.value
+    val sg = state.project.savedSceneGroups.firstOrNull { it.id == savedGroupId } ?: return
+    insertGroupSnapshotAt(
+      groupName = sg.name,
+      sourceElements = sg.elements,
+      sourceAudio = sg.audioTracks,
+      accentColorHex = sg.accentColorHex,
+      targetStartMs = state.playheadMs,
+    )
+  }
+
+  fun deleteSavedSceneGroup(savedGroupId: String) {
+    commitProject { proj ->
+      proj.copy(savedSceneGroups = proj.savedSceneGroups.filterNot { it.id == savedGroupId })
+    }
+  }
+
+  private fun insertGroupSnapshotAt(
+    groupName: String,
+    sourceElements: List<StageElement>,
+    sourceAudio: List<AudioClipTrack>,
+    accentColorHex: Long,
+    targetStartMs: Long,
+  ) {
+    val origStart = minOf(
+      sourceElements.minOfOrNull { it.startMs } ?: Long.MAX_VALUE,
+      sourceAudio.minOfOrNull { it.startMs } ?: Long.MAX_VALUE,
+    ).takeIf { it != Long.MAX_VALUE } ?: 0L
+    val deltaMs = targetStartMs - origStart
+    val newGroupId = java.util.UUID.randomUUID().toString()
+    val idMap = sourceElements.associate { it.id to java.util.UUID.randomUUID().toString() }
+
+    val clonedEls = sourceElements.map { src ->
+      val newId = idMap[src.id] ?: java.util.UUID.randomUUID().toString()
+      val shifted = shiftElementTime(src, deltaMs)
+      shifted.copy(
+        id = newId,
+        groupId = newGroupId,
+        linkKeyframes = shifted.linkKeyframes.map { lk ->
+          lk.copy(
+            id = java.util.UUID.randomUUID().toString(),
+            parentId = lk.parentId?.let { oldPid -> idMap[oldPid] ?: oldPid },
+          )
+        },
+        transformKeyframes = shifted.transformKeyframes.map { it.copy(id = java.util.UUID.randomUUID().toString()) },
+        actionKeyframes = shifted.actionKeyframes.map { it.copy(id = java.util.UUID.randomUUID().toString()) },
+        upperActionKeyframes = shifted.upperActionKeyframes.map { it.copy(id = java.util.UUID.randomUUID().toString()) },
+        lowerActionKeyframes = shifted.lowerActionKeyframes.map { it.copy(id = java.util.UUID.randomUUID().toString()) },
+        expressionKeyframes = shifted.expressionKeyframes.map { it.copy(id = java.util.UUID.randomUUID().toString()) },
+        poseKeyframes = shifted.poseKeyframes.map { it.copy(id = java.util.UUID.randomUUID().toString()) },
+      )
+    }
+
+    val clonedAuds = sourceAudio.map { src ->
+      src.copy(
+        id = java.util.UUID.randomUUID().toString(),
+        groupId = newGroupId,
+        startMs = (src.startMs + deltaMs).coerceAtLeast(0L),
+        boundCharacterId = src.boundCharacterId?.let { oldCid -> idMap[oldCid] ?: oldCid },
+        volumeEnvelope = src.volumeEnvelope.map { it.copy(id = java.util.UUID.randomUUID().toString()) },
+      )
+    }
+
+    val newGroup = TimelineGroup(
+      id = newGroupId,
+      name = groupName,
+      elementIds = clonedEls.map { it.id },
+      audioTrackIds = clonedAuds.map { it.id },
+      collapsed = true,
+      accentColorHex = accentColorHex,
+    )
+
+    commitProject { proj ->
+      val maxZ = proj.elements.maxOfOrNull { it.zOrder } ?: 0
+      val zAdjusted = clonedEls.sortedBy { it.zOrder }.mapIndexed { i, el -> el.copy(zOrder = maxZ + i + 1) }
+      proj.copy(
+        elements = proj.elements + zAdjusted,
+        audioTracks = proj.audioTracks + clonedAuds,
+        timelineGroups = proj.timelineGroups + newGroup,
+      )
+    }
+    _uiState.update { it.copy(statusBannerMessage = "Inserted group \"$groupName\" at ${"%.1f".format(targetStartMs / 1000f)}s") }
   }
 
   override fun onCleared() {

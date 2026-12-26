@@ -64,42 +64,54 @@ object CustomPropRepository {
   fun importPropPng(context: Context, uri: Uri, displayName: String? = null): CustomPropTemplate? {
     return runCatching {
       val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
-      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-      BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-      if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-
-      var sample = 1
-      val largest = maxOf(bounds.outWidth, bounds.outHeight)
-      while (largest / sample > MAX_PROP_DIM * 2 && sample < 16) sample *= 2
-
-      val decoded = BitmapFactory.decodeByteArray(
-        bytes,
-        0,
-        bytes.size,
-        BitmapFactory.Options().apply {
-          inSampleSize = sample
-          inPreferredConfig = Bitmap.Config.ARGB_8888
-        },
-      ) ?: return null
-
-      val maxDim = maxOf(decoded.width, decoded.height)
-      val finalBmp = if (maxDim > MAX_PROP_DIM) {
-        val ratio = MAX_PROP_DIM.toFloat() / maxDim.toFloat()
-        Bitmap.createScaledBitmap(
-          decoded,
-          (decoded.width * ratio).toInt().coerceAtLeast(1),
-          (decoded.height * ratio).toInt().coerceAtLeast(1),
-          true,
-        )
-      } else decoded
+      val isGif = (bytes.size >= 6 &&
+        bytes[0] == 'G'.code.toByte() && bytes[1] == 'I'.code.toByte() && bytes[2] == 'F'.code.toByte() &&
+        bytes[3] == '8'.code.toByte() && (bytes[4] == '7'.code.toByte() || bytes[4] == '9'.code.toByte()) &&
+        bytes[5] == 'a'.code.toByte()) ||
+        (runCatching { context.contentResolver.getType(uri) }.getOrNull()?.lowercase()?.contains("gif") == true)
 
       val id = "prop_${UUID.randomUUID().toString().take(8)}"
-      val outFile = File(imagesDir(context), "$id.png")
-      FileOutputStream(outFile).use { fos ->
-        finalBmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+      val outFile: File
+      if (isGif) {
+        outFile = File(imagesDir(context), "$id.gif")
+        FileOutputStream(outFile).use { fos -> fos.write(bytes) }
+      } else {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        var sample = 1
+        val largest = maxOf(bounds.outWidth, bounds.outHeight)
+        while (largest / sample > MAX_PROP_DIM * 2 && sample < 16) sample *= 2
+
+        val decoded = BitmapFactory.decodeByteArray(
+          bytes,
+          0,
+          bytes.size,
+          BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+          },
+        ) ?: return null
+
+        val maxDim = maxOf(decoded.width, decoded.height)
+        val finalBmp = if (maxDim > MAX_PROP_DIM) {
+          val ratio = MAX_PROP_DIM.toFloat() / maxDim.toFloat()
+          Bitmap.createScaledBitmap(
+            decoded,
+            (decoded.width * ratio).toInt().coerceAtLeast(1),
+            (decoded.height * ratio).toInt().coerceAtLeast(1),
+            true,
+          )
+        } else decoded
+
+        outFile = File(imagesDir(context), "$id.png")
+        FileOutputStream(outFile).use { fos ->
+          finalBmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+        }
+        if (finalBmp !== decoded) decoded.recycle()
+        finalBmp.recycle()
       }
-      if (finalBmp !== decoded) finalBmp.recycle()
-      decoded.recycle()
 
       val cleanName = displayName
         ?.substringAfterLast('/')

@@ -223,7 +223,11 @@ object StudioItemPreviewCache {
   }
 
   fun customPropRenderer(imagePath: String): (Canvas, Float, Float) -> Unit = { canvas, w, h ->
-    val bmp = CustomSpriteSheetCache.loadPartBitmap(imagePath, maxDimPx = 180)
+    val bmp = if (com.example.studio.model.isAnimatedGifPath(imagePath)) {
+      AnimatedGifCache.getFrame(imagePath, 0L)
+    } else {
+      CustomSpriteSheetCache.loadPartBitmap(imagePath, maxDimPx = 180)
+    }
     if (bmp != null && !bmp.isRecycled) {
       val bw = bmp.width.toFloat().coerceAtLeast(1f)
       val bh = bmp.height.toFloat().coerceAtLeast(1f)
@@ -234,6 +238,21 @@ object StudioItemPreviewCache {
       val top = (h * 0.84f - dh).coerceAtLeast(4f)
       canvas.drawBitmap(bmp, null, RectF(left, top, left + dw, top + dh), bgTilePaint)
     }
+  }
+
+  fun customVehicleRenderer(vehicle: com.example.studio.model.CustomVehicleTemplate): (Canvas, Float, Float) -> Unit = { canvas, w, h ->
+    canvas.save()
+    canvas.translate(w * 0.5f, h * 0.84f)
+    CustomVehicleRenderer.drawCustomVehicle(
+      canvas = canvas,
+      vehicle = vehicle,
+      baseUnitPx = minOf(w, h) * 0.42f,
+      wheelSpinDeg = 0f,
+      rotorSpinDeg = 0f,
+      opacity = 1f,
+      timeMs = 0L,
+    )
+    canvas.restore()
   }
 
   fun customSceneRenderer(scene: CustomSceneTemplate): (Canvas, Float, Float) -> Unit = { canvas, w, h ->

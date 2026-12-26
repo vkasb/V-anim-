@@ -242,10 +242,11 @@ fun CustomRigEditorScreen(
     rigDef = next
   }
 
-  fun updateBone(boneId: String, recordUndo: Boolean = false, transform: (RigBoneNode) -> RigBoneNode) {
+  fun updateBone(boneId: String, recordUndo: Boolean = false, syncChildren: Boolean = true, transform: (RigBoneNode) -> RigBoneNode) {
     val cur = latestRigDef
     val updated = cur.bones.map { if (it.id == boneId) transform(it) else it }
-    commitRig(cur.copy(bones = updated), recordUndo = recordUndo)
+    val finalBones = if (syncChildren) CustomRigEngine.syncConnectedBoneChain(updated, boneId) else updated
+    commitRig(cur.copy(bones = finalBones), recordUndo = recordUndo)
   }
 
   LaunchedEffect(testPose) {
@@ -723,7 +724,7 @@ fun CustomRigEditorScreen(
           frame = frame,
           solved = solved,
           selectedBoneId = selectedBoneId,
-          showInfluence = rigDef.mode == CustomRigMode.FULL_BODY && activeTab == RigEditorTab.RIG,
+          showInfluence = activeTab == RigEditorTab.RIG,
         )
 
         nc.restore()
@@ -952,25 +953,20 @@ fun CustomRigEditorScreen(
                 onClick = {
                   val p = selectedBone
                   val newId = "b_${UUID.randomUUID().toString().take(6)}"
-                  val sx = p.endXNorm
-                  val sy = p.endYNorm
-                  val newNode = RigBoneNode(
+                  val newNode = CustomRigEngine.createConnectedChildBone(
+                    parent = p,
                     id = newId,
                     name = "Bone ${rigDef.bones.size + 1}",
-                    parentId = p.id,
-                    startXNorm = sx,
-                    startYNorm = sy,
-                    endXNorm = (sx + 0.06f).coerceIn(0.02f, 0.98f),
-                    endYNorm = (sy - 0.12f).coerceIn(0.02f, 0.98f),
-                    influenceNorm = 0.18f,
+                    lengthNorm = 0.14f,
                     layerOrder = p.layerOrder,
+                    connectedToParent = true,
                   )
                   commitRig(rigDef.copy(bones = rigDef.bones + newNode), recordUndo = true)
                   selectedBoneId = newId
                 },
                 modifier = Modifier.testTag("rig_add_bone"),
               ) {
-                Icon(Icons.Default.Add, contentDescription = "Add child bone", tint = EmeraldAudio)
+                Icon(Icons.Default.Add, contentDescription = "Add connected child bone", tint = EmeraldAudio)
               }
               IconButton(onClick = { renameText = selectedBone.name; showRenameDialog = true }) {
                 Icon(Icons.Default.DriveFileRenameOutline, contentDescription = "Rename bone", tint = CyanElectric, modifier = Modifier.size(18.dp))
@@ -1025,14 +1021,45 @@ fun CustomRigEditorScreen(
                 }
               }
             }
-            if (rigDef.mode == CustomRigMode.FULL_BODY) {
+            if (selectedBone.parentId != null) {
+              FilterChip(
+                selected = selectedBone.connectedToParent,
+                onClick = {
+                  updateBone(selectedBone.id, recordUndo = true, syncChildren = false) {
+                    it.copy(connectedToParent = !it.connectedToParent)
+                  }
+                },
+                label = {
+                  Text(if (selectedBone.connectedToParent) "Connected (1-Pt)" else "Keep Offset", fontSize = 10.sp)
+                },
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = EmeraldAudio.copy(alpha = 0.3f), selectedLabelColor = TextPrimary),
+                modifier = Modifier.testTag("rig_connected_toggle"),
+              )
+            }
+            RigCompactSlider(
+              label = "Influence",
+              valueText = "${(selectedBone.influenceNorm * 100).roundToInt()}%",
+              value = selectedBone.influenceNorm,
+              range = 0.02f..0.70f,
+            ) { v ->
+              updateBone(selectedBone.id, recordUndo = false, syncChildren = false) { it.copy(influenceNorm = v) }
+            }
+            if (selectedBone.parentId != null && selectedBone.standardRole == null) {
               RigCompactSlider(
-                label = "Softness",
-                valueText = "${(selectedBone.influenceNorm * 100).roundToInt()}%",
-                value = selectedBone.influenceNorm,
-                range = 0.05f..0.60f,
+                label = "Sway°",
+                valueText = "${selectedBone.swayAmountDeg.roundToInt()}°",
+                value = selectedBone.swayAmountDeg,
+                range = 0f..35f,
               ) { v ->
-                updateBone(selectedBone.id, recordUndo = false) { it.copy(influenceNorm = v) }
+                updateBone(selectedBone.id, recordUndo = false, syncChildren = false) { it.copy(swayAmountDeg = v) }
+              }
+              RigCompactSlider(
+                label = "Sway Spd",
+                valueText = "${"%.1f".format(selectedBone.swaySpeed)}x",
+                value = selectedBone.swaySpeed,
+                range = 0f..3f,
+              ) { v ->
+                updateBone(selectedBone.id, recordUndo = false, syncChildren = false) { it.copy(swaySpeed = v) }
               }
             }
           }

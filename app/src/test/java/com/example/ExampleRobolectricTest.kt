@@ -232,4 +232,154 @@ class ExampleRobolectricTest {
       tmpDir.deleteRecursively()
     }
   }
+
+  @Test
+  fun `hair sway cascading lag, speed multiplier, and custom vehicle json round-trip`() {
+    val head = com.example.studio.model.RigBoneNode(
+      id = "head",
+      name = "Head",
+      parentId = null,
+      startXNorm = 0.50f,
+      startYNorm = 0.35f,
+      endXNorm = 0.50f,
+      endYNorm = 0.20f,
+      standardRole = com.example.studio.model.BoneId.HEAD,
+    )
+    val hairRoot = com.example.studio.rig.CustomRigEngine.createConnectedChildBone(
+      parent = head,
+      id = "hair_1",
+      name = "Hair 1",
+      lengthNorm = 0.10f,
+      swayAmountDeg = 18f,
+      swaySpeed = 1.0f,
+    )
+    val hairTip = com.example.studio.rig.CustomRigEngine.createConnectedChildBone(
+      parent = hairRoot,
+      id = "hair_2",
+      name = "Hair 2",
+      lengthNorm = 0.10f,
+      swayAmountDeg = 18f,
+      swaySpeed = 1.0f,
+    )
+    val rigDef = com.example.studio.model.CustomRigDefinition(bones = listOf(head, hairRoot, hairTip))
+    val frame = android.graphics.RectF(490f, 300f, 790f, 600f)
+    val pose = com.example.studio.rig.ChromaToonsRigEngine.evaluateProceduralPose(
+      com.example.studio.model.CharacterAction.IDLE,
+      0L,
+    )
+    val t1 = com.example.studio.rig.CustomRigEngine.solveWorldBones(
+      def = rigDef,
+      frame = frame,
+      pose = pose,
+      timeMs = 250L,
+      speedMultiplier = 1.0f,
+    )
+    val t1Fast = com.example.studio.rig.CustomRigEngine.solveWorldBones(
+      def = rigDef,
+      frame = frame,
+      pose = pose,
+      timeMs = 250L,
+      speedMultiplier = 2.0f,
+    )
+    val t2 = com.example.studio.rig.CustomRigEngine.solveWorldBones(
+      def = rigDef,
+      frame = frame,
+      pose = pose,
+      timeMs = 500L,
+      speedMultiplier = 1.0f,
+    )
+    assertEquals(t2["hair_1"]!!.worldAngleRad, t1Fast["hair_1"]!!.worldAngleRad, 0.005f)
+    assertTrue(kotlin.math.abs(t1["hair_1"]!!.worldAngleRad - t1["hair_2"]!!.worldAngleRad) > 0.01f)
+
+    val vehicle = com.example.studio.model.CustomVehicleTemplate(
+      id = "v_truck_1",
+      name = "Village Truck",
+      bodyImagePath = "/files/custom_vehicles/images/truck.png",
+      bodyScale = 1.15f,
+      defaultAutoSpinSpeed = 0.8f,
+      rotorImagePath = "/files/custom_vehicles/images/fan.gif",
+      rotorXNorm = 0.52f,
+      rotorYNorm = 0.14f,
+      rotorScale = 0.50f,
+      rotorSpinSpeed = 1.8f,
+      wheels = listOf(
+        com.example.studio.model.CustomWheelAttachment(
+          id = "w1",
+          label = "Rear",
+          xNorm = 0.25f,
+          yNorm = 0.85f,
+          radiusNorm = 0.18f,
+          style = com.example.studio.model.BuiltInWheelStyle.TRUCK,
+          inFrontOfBody = true,
+          spinMultiplier = 1.0f,
+        ),
+        com.example.studio.model.CustomWheelAttachment(
+          id = "w2",
+          label = "Front",
+          xNorm = 0.78f,
+          yNorm = 0.85f,
+          radiusNorm = 0.16f,
+          style = com.example.studio.model.BuiltInWheelStyle.CUSTOM_PNG,
+          customImagePath = "/files/custom_vehicles/images/wheel.png",
+          inFrontOfBody = false,
+          spinMultiplier = 1.25f,
+        ),
+      ),
+    )
+    val restored = com.example.studio.data.CustomVehicleRepository.deserializeVehicle(
+      com.example.studio.data.CustomVehicleRepository.serializeVehicle(vehicle),
+    )!!
+    assertEquals("Village Truck", restored.name)
+    assertEquals("/files/custom_vehicles/images/fan.gif", restored.rotorImagePath)
+    assertEquals(2, restored.wheels.size)
+    assertEquals(com.example.studio.model.BuiltInWheelStyle.TRUCK, restored.wheels[0].style)
+    assertEquals(false, restored.wheels[1].inFrontOfBody)
+  }
+
+  @Test
+  fun `manual vs auto 4-way nudge, delete starting keyframe, and timeline scene grouping`() {
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    val vm = com.example.studio.ui.StudioViewModel(app)
+    val charEl = vm.uiState.value.project.elements.first {
+      it.type == com.example.studio.model.StageElementType.CHARACTER
+    }
+    vm.selectElement(charEl.id)
+
+    // 1. In Manual mode (autoKeyframe = false), nudging away from existing keyframes must NOT auto-create a new keyframe
+    assertEquals(false, vm.uiState.value.autoKeyframe)
+    val initialKfCount = vm.uiState.value.project.elements.first { it.id == charEl.id }.transformKeyframes.size
+    vm.seekTo(2500L)
+    vm.moveSelectedElementByNormDelta(0.05f, -0.02f, recordUndo = true)
+    val afterManualKfCount = vm.uiState.value.project.elements.first { it.id == charEl.id }.transformKeyframes.size
+    assertEquals("Manual nudge must not add a new keyframe", initialKfCount, afterManualKfCount)
+
+    // 2. In Auto mode (autoKeyframe = true), nudging at 2500ms DOES auto-create a keyframe
+    vm.toggleAutoKeyframe()
+    assertEquals(true, vm.uiState.value.autoKeyframe)
+    vm.moveSelectedElementByNormDelta(0.04f, 0.02f, recordUndo = true)
+    val afterAutoKfs = vm.uiState.value.project.elements.first { it.id == charEl.id }.transformKeyframes
+    assertTrue("Auto nudge must insert a keyframe at playhead", afterAutoKfs.any { kotlin.math.abs(it.timeMs - 2500L) < 40L })
+
+    // 3. Starting (0ms) / sole keyframe is deletable
+    vm.seekTo(0L)
+    assertTrue(vm.hasDeletableKeyframeAtPlayhead())
+    vm.deleteKeyframeNearPlayhead()
+    val afterDelete0 = vm.uiState.value.project.elements.first { it.id == charEl.id }.transformKeyframes
+    assertTrue("0ms starting keyframe must be deletable", afterDelete0.none { it.timeMs == 0L })
+
+    // 4. Timeline Scene Grouping: group all, move, duplicate at playhead, and ungroup
+    vm.selectAllForTimelineGroup()
+    vm.createTimelineGroupFromSelection("Opening Scene", saveToShelf = true)
+    val grp = vm.uiState.value.project.timelineGroups.first()
+    assertEquals("Opening Scene", grp.name)
+    assertEquals(1, vm.uiState.value.project.savedSceneGroups.size)
+
+    val beforeCount = vm.uiState.value.project.elements.size
+    vm.seekTo(4000L)
+    vm.duplicateTimelineGroupAtPlayhead(grp.id)
+    assertEquals("Duplicating group must clone all member elements", beforeCount * 2, vm.uiState.value.project.elements.size)
+
+    vm.ungroupTimelineGroup(grp.id)
+    assertTrue(vm.uiState.value.project.timelineGroups.none { it.id == grp.id })
+  }
 }

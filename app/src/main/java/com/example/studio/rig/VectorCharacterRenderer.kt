@@ -103,6 +103,7 @@ object VectorCharacterRenderer {
     boneZOffsets: Map<BoneId, Int> = emptyMap(),
     sourcePose: SkeletonPose? = null,
     timeMs: Long = 0L,
+    speedMultiplier: Float = 1.0f,
   ) {
     val alphaInt = (255 * opacity).toInt().coerceIn(0, 255)
     if (alphaInt == 0) return
@@ -119,6 +120,7 @@ object VectorCharacterRenderer {
         flipX = rig.flipX,
         pose = sourcePose,
         timeMs = timeMs,
+        speedMultiplier = speedMultiplier,
       )
       if (showIkHandles) {
         drawIkHandlesOverlay(canvas, rig, charHeightPx, selectedBone)
@@ -133,7 +135,7 @@ object VectorCharacterRenderer {
     )
 
     if (style.customBones.isNotEmpty()) {
-      drawCustomBones(canvas, rig, style.customBones.filter { it.layerOffset < 0 }, charHeightPx, alphaInt)
+      drawCustomBones(canvas, rig, style.customBones.filter { it.layerOffset < 0 }, charHeightPx, alphaInt, timeMs, speedMultiplier)
     }
 
     if (customRig?.fullBodyBitmap != null) {
@@ -162,7 +164,7 @@ object VectorCharacterRenderer {
     }
 
     if (style.customBones.isNotEmpty()) {
-      drawCustomBones(canvas, rig, style.customBones.filter { it.layerOffset >= 0 }, charHeightPx, alphaInt)
+      drawCustomBones(canvas, rig, style.customBones.filter { it.layerOffset >= 0 }, charHeightPx, alphaInt, timeMs, speedMultiplier)
     }
 
     if (showIkHandles) {
@@ -363,6 +365,8 @@ object VectorCharacterRenderer {
     bones: List<com.example.studio.model.CustomBoneAttachment>,
     charHeightPx: Float,
     alphaInt: Int,
+    timeMs: Long = 0L,
+    speedMultiplier: Float = 1.0f,
   ) {
     if (bones.isEmpty()) return
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = alphaInt }
@@ -380,13 +384,19 @@ object VectorCharacterRenderer {
         val bmpAspect = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.15f, 6.0f)
         val drawH = boneLenPx * cb.scale.coerceIn(0.15f, 12.0f)
         val drawW = drawH * bmpAspect
+        val swayDeg = if (cb.swayAmountDeg > 0.05f && cb.swaySpeed > 0.01f) {
+          val seed = (cb.id.hashCode() and 0xFF) * 0.05f
+          val effSpeed = cb.swaySpeed.coerceIn(0f, 3.5f) * speedMultiplier.coerceIn(0.25f, 4f)
+          (kotlin.math.sin(timeMs * 0.0042f * effSpeed + seed) +
+            kotlin.math.sin(timeMs * 0.0019f * effSpeed + seed * 1.6f) * 0.3f) * cb.swayAmountDeg
+        } else 0f
 
         canvas.save()
         canvas.translate(parent.startX, parent.startY)
         canvas.rotate(if (upward) parentAngle + 90f else parentAngle - 90f)
         if (rig.flipX) canvas.scale(-1f, 1f)
         canvas.translate(shiftX, shiftY)
-        canvas.rotate(cb.angleDeg)
+        canvas.rotate(cb.angleDeg + swayDeg)
         if (cb.flipH) canvas.scale(-1f, 1f)
         val left = -drawW * cb.pivotX
         val right = drawW * (1f - cb.pivotX)

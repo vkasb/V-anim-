@@ -580,16 +580,17 @@ object TimelineAndCameraMath {
       worldScale = trans.worldScale
       worldRot = trans.worldRot
 
-      val wheelSpinDeg = if (el.type == StageElementType.PROP_VEHICLE && el.propCategory.isVehicle) {
+      val wheelSpinDeg = if (el.type == StageElementType.PROP_VEHICLE && (el.propCategory.isVehicle || !el.customVehicleId.isNullOrBlank())) {
         val initialX = el.transformKeyframes.minByOrNull { it.timeMs }?.x ?: tf.x
         val dxPx = (worldX - (initialX * stageWidthPx)) * (if (elFlipX) -1f else 1f)
-        val radiusPx = (el.propCategory.defaultWheelRadius * stageHeightPx * worldScale).coerceAtLeast(12f)
+        val baseRadius = if (!el.customVehicleId.isNullOrBlank()) 0.055f else el.propCategory.defaultWheelRadius
+        val radiusPx = (baseRadius * stageHeightPx * worldScale).coerceAtLeast(12f)
         val dispSpin = (dxPx / radiusPx) * (180f / PI.toFloat())
         val autoSpin = timeMs * el.autoWheelSpinSpeed * 0.36f
         dispSpin + autoSpin
       } else 0f
 
-      val rotorSpinDeg = if (el.type == StageElementType.PROP_VEHICLE && el.propCategory.isAircraft) {
+      val rotorSpinDeg = if (el.type == StageElementType.PROP_VEHICLE && (el.propCategory.isAircraft || !el.customVehicleId.isNullOrBlank())) {
         timeMs * el.speed * 1.4f
       } else 0f
 
@@ -606,16 +607,17 @@ object TimelineAndCameraMath {
           else -> expr
         }
         val isTalkingActive = effectiveExpr == FacialExpression.TALKING || activeFull == CharacterAction.TALKING
-        // When talking is selected manually (without audio), run a calm natural lip-sync cycle
+        val speedScaledMs = (timeMs * el.speed.coerceIn(0.25f, 4.0f)).toLong()
+        // When talking is selected manually (without audio), run a calm natural lip-sync cycle scaled by speed
         val mouthShape = if (audioMouthShape != MouthShape.CLOSED || energy > 0.08f) {
           audioMouthShape
         } else if (isTalkingActive) {
-          evaluateSyntheticTalkingMouth(timeMs)
+          evaluateSyntheticTalkingMouth(speedScaledMs)
         } else {
           MouthShape.CLOSED
         }
         val baseBlink = isCharacterBlinking(el)
-        val talkingBlink = isTalkingActive && el.autoBlink && ((timeMs + (el.id.hashCode().toLong() and 0x7FFL)) % 2400L) in 0L..165L
+        val talkingBlink = isTalkingActive && el.autoBlink && ((speedScaledMs + (el.id.hashCode().toLong() and 0x7FFL)) % 2400L) in 0L..165L
         val isElder = el.rigStyle.hasWrinkles ||
           el.rigStyle.hairStyle == HairStyle.SILVER_ELDER ||
           el.rigStyle.presetId in setOf("buzurg", "dadi", "gaon_nani")

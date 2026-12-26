@@ -1372,6 +1372,22 @@ fun CustomCharacterCreatorScreen(
                         )
                       }
                     }
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      Box(modifier = Modifier.weight(1f)) {
+                        CreatorCompactSlider("Sway°", "${activeCustomBone.swayAmountDeg.roundToInt()}°", activeCustomBone.swayAmountDeg, 0f..35f) { v ->
+                          updateCustomBone(activeCustomBone.id, recordUndo = false) { b -> b.copy(swayAmountDeg = v) }
+                        }
+                      }
+                      Box(modifier = Modifier.weight(1f)) {
+                        CreatorCompactSlider("Speed", "${"%.1f".format(activeCustomBone.swaySpeed)}x", activeCustomBone.swaySpeed, 0f..3f) { v ->
+                          updateCustomBone(activeCustomBone.id, recordUndo = false) { b -> b.copy(swaySpeed = v) }
+                        }
+                      }
+                    }
                   } else {
                     val slot = matchingSlotForBone(selectedBoneId)
                     Row(
