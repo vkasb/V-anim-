@@ -1513,10 +1513,10 @@ enum class BottomSubTool(val label: String, val category: BottomMenuCategory) {
   MEDIA_IMPORT("Import", BottomMenuCategory.CREATE),
 
   // Animate
-  LOOK_WARDROBE("Look", BottomMenuCategory.ANIMATE),
   FULL_ACTIONS("Actions", BottomMenuCategory.ANIMATE),
   HAND_ACTIONS("Hands", BottomMenuCategory.ANIMATE),
   LEG_ACTIONS("Legs", BottomMenuCategory.ANIMATE),
+  LOOK_WARDROBE("Look", BottomMenuCategory.ANIMATE),
   IK_POSE("IK Pose", BottomMenuCategory.ANIMATE),
   FACE_BLINK("Face", BottomMenuCategory.ANIMATE),
   ATTACH_LINK("Link", BottomMenuCategory.ANIMATE),

@@ -460,14 +460,6 @@ fun VehiclesToolPanel(uiState: StudioUiState, vm: StudioViewModel) {
           onClick = { vm.addCustomVehicleToStage(cv) },
         )
       }
-      item(key = "create_vehicle_tile") {
-        AddImportGridTile(
-          label = "Create Vehicle",
-          accent = CyanElectric,
-          testTag = "btn_create_vehicle_tile",
-          onClick = { vm.openCustomVehicleCreator(null) },
-        )
-      }
     }
   }
 }

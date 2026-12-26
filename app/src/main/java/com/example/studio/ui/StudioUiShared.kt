@@ -781,265 +781,250 @@ internal fun AddImportGridTile(
 }
 
 /**
- * Reusable canvas overlay matching the Stage Preview collapsible 4-way "Move" D-pad button,
- * paired with a full-width top horizontal X slider and a side vertical Y slider for smooth
- * up/down/left/right positioning of any selected part, bone, wheel, rotor, or scene image.
+ * Ultra-slim horizontal X-position slider rendered directly on Canvas (matches Stage Preview).
+ * Takes minimal vertical space (22.dp) so it never covers preview artwork.
+ */
+@Composable
+internal fun SlimHorizontalXSlider(
+  label: String,
+  value: Float,
+  minX: Float,
+  maxX: Float,
+  accentColor: Color = CyanElectric,
+  showReadout: Boolean = true,
+  onValueChange: (Float) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val latestOnChange by rememberUpdatedState(onValueChange)
+  val latestMin by rememberUpdatedState(minX)
+  val latestMax by rememberUpdatedState(maxX)
+  val readout = (value * 100f).roundToInt()
+
+  Row(
+    modifier = modifier
+      .height(22.dp)
+      .background(StudioSurfaceElevated.copy(alpha = 0.88f), RoundedCornerShape(99.dp))
+      .border(0.8.dp, StudioBorder, RoundedCornerShape(99.dp))
+      .padding(horizontal = 7.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(5.dp),
+  ) {
+    Text(
+      text = label,
+      fontSize = 8.sp,
+      fontWeight = FontWeight.Bold,
+      color = accentColor,
+      maxLines = 1,
+    )
+    Box(
+      modifier = Modifier
+        .weight(1f)
+        .fillMaxHeight()
+        .pointerInput(Unit) {
+          detectTapGestures { offset ->
+            val pad = 7f
+            val spanPx = (size.width - pad * 2f).coerceAtLeast(1f)
+            val frac = ((offset.x - pad) / spanPx).coerceIn(0f, 1f)
+            val span = (latestMax - latestMin).coerceAtLeast(0.01f)
+            latestOnChange((latestMin + frac * span).coerceIn(latestMin, latestMax))
+          }
+        }
+        .pointerInput(Unit) {
+          detectDragGestures { change, _ ->
+            change.consume()
+            val pad = 7f
+            val spanPx = (size.width - pad * 2f).coerceAtLeast(1f)
+            val frac = ((change.position.x - pad) / spanPx).coerceIn(0f, 1f)
+            val span = (latestMax - latestMin).coerceAtLeast(0.01f)
+            latestOnChange((latestMin + frac * span).coerceIn(latestMin, latestMax))
+          }
+        },
+    ) {
+      Canvas(modifier = Modifier.fillMaxSize()) {
+        val cy = size.height * 0.5f
+        val pad = 7f
+        val trackLeft = pad
+        val trackRight = (size.width - pad).coerceAtLeast(trackLeft + 1f)
+        val span = (maxX - minX).coerceAtLeast(0.01f)
+        val frac = ((value - minX) / span).coerceIn(0f, 1f)
+        val thumbX = trackLeft + frac * (trackRight - trackLeft)
+
+        drawLine(
+          color = StudioBorder,
+          start = Offset(trackLeft, cy),
+          end = Offset(trackRight, cy),
+          strokeWidth = 4f,
+        )
+        drawLine(
+          color = accentColor,
+          start = Offset(trackLeft, cy),
+          end = Offset(thumbX, cy),
+          strokeWidth = 4f,
+        )
+        drawCircle(
+          color = accentColor,
+          radius = 7.5f,
+          center = Offset(thumbX, cy),
+        )
+        drawCircle(
+          color = StudioVoid,
+          radius = 3f,
+          center = Offset(thumbX, cy),
+        )
+      }
+    }
+    if (showReadout) {
+      Text(
+        text = if (readout >= 0) "+$readout" else "$readout",
+        fontSize = 8.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = TextSecondary,
+        textAlign = TextAlign.End,
+        maxLines = 1,
+        modifier = Modifier.width(24.dp),
+      )
+    }
+  }
+}
+
+/**
+ * Ultra-slim vertical Y-position slider rendered directly on Canvas (matches Stage Preview).
+ * Takes minimal horizontal space (22.dp) on the right edge of the canvas.
+ */
+@Composable
+internal fun SlimVerticalYSlider(
+  label: String = "Y",
+  value: Float,
+  minY: Float = -0.15f,
+  maxY: Float = 1.25f,
+  accentColor: Color = CyanElectric,
+  onValueChange: (Float) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val latestOnChange by rememberUpdatedState(onValueChange)
+  val latestMinY by rememberUpdatedState(minY)
+  val latestMaxY by rememberUpdatedState(maxY)
+
+  Column(
+    modifier = modifier
+      .width(22.dp)
+      .background(StudioSurfaceElevated.copy(alpha = 0.88f), RoundedCornerShape(99.dp))
+      .border(0.8.dp, StudioBorder, RoundedCornerShape(99.dp))
+      .padding(vertical = 4.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    Text(
+      text = label,
+      fontSize = 8.sp,
+      fontWeight = FontWeight.Bold,
+      color = accentColor,
+      maxLines = 1,
+    )
+    Box(
+      modifier = Modifier
+        .weight(1f)
+        .fillMaxWidth()
+        .pointerInput(Unit) {
+          detectTapGestures { offset ->
+            val pad = 7f
+            val spanPx = (size.height - pad * 2f).coerceAtLeast(1f)
+            val frac = ((offset.y - pad) / spanPx).coerceIn(0f, 1f)
+            val span = (latestMaxY - latestMinY).coerceAtLeast(0.01f)
+            latestOnChange((latestMinY + frac * span).coerceIn(latestMinY, latestMaxY))
+          }
+        }
+        .pointerInput(Unit) {
+          detectDragGestures { change, _ ->
+            change.consume()
+            val pad = 7f
+            val spanPx = (size.height - pad * 2f).coerceAtLeast(1f)
+            val frac = ((change.position.y - pad) / spanPx).coerceIn(0f, 1f)
+            val span = (latestMaxY - latestMinY).coerceAtLeast(0.01f)
+            latestOnChange((latestMinY + frac * span).coerceIn(latestMinY, latestMaxY))
+          }
+        },
+    ) {
+      Canvas(modifier = Modifier.fillMaxSize()) {
+        val cx = size.width * 0.5f
+        val pad = 7f
+        val trackTop = pad
+        val trackBot = (size.height - pad).coerceAtLeast(trackTop + 1f)
+        val span = (maxY - minY).coerceAtLeast(0.01f)
+        val frac = ((value - minY) / span).coerceIn(0f, 1f)
+        val thumbY = trackTop + frac * (trackBot - trackTop)
+
+        drawLine(
+          color = StudioBorder,
+          start = Offset(cx, trackTop),
+          end = Offset(cx, trackBot),
+          strokeWidth = 4f,
+        )
+        drawLine(
+          color = accentColor,
+          start = Offset(cx, trackTop),
+          end = Offset(cx, thumbY),
+          strokeWidth = 4f,
+        )
+        drawCircle(
+          color = accentColor,
+          radius = 7.5f,
+          center = Offset(cx, thumbY),
+        )
+        drawCircle(
+          color = StudioVoid,
+          radius = 3f,
+          center = Offset(cx, thumbY),
+        )
+      }
+    }
+  }
+}
+
+/**
+ * Shared sleek edge sliders overlay for Creator preview canvases:
+ * - Top edge: ultra-slim horizontal X slider
+ * - Right edge: ultra-slim vertical Y slider
+ * Matches the Animation App Stage Preview slider design without covering artwork.
  */
 @Composable
 internal fun CanvasPositionControlsOverlay(
-  targetLabel: String,
   xValue: Float,
   yValue: Float,
   xRange: ClosedFloatingPointRange<Float>,
   yRange: ClosedFloatingPointRange<Float>,
   onSetX: (Float) -> Unit,
   onSetY: (Float) -> Unit,
-  onNudge: (dx: Float, dy: Float) -> Unit,
-  onReset: (() -> Unit)? = null,
   accentColor: Color = CyanElectric,
-  stepPresets: List<Pair<String, Float>> = listOf("S" to 0.005f, "M" to 0.02f, "L" to 0.05f),
   testTagPrefix: String = "canvas_pos",
   modifier: Modifier = Modifier,
 ) {
-  var isPadOpen by remember { mutableStateOf(false) }
-  var stepIdx by remember { mutableStateOf(1.coerceAtMost(stepPresets.lastIndex.coerceAtLeast(0))) }
-  val activeStep = stepPresets.getOrElse(stepIdx) { "M" to 0.02f }
-  val xReadout = (xValue * 100f).roundToInt()
-  val yReadout = (yValue * 100f).roundToInt()
-
   Box(modifier = modifier.fillMaxSize()) {
-    // Top Horizontal Slider (Left <-> Right / X Axis)
-    Surface(
-      shape = RoundedCornerShape(99.dp),
-      color = StudioSurfaceElevated.copy(alpha = 0.88f),
+    SlimHorizontalXSlider(
+      label = "X",
+      value = xValue.coerceIn(xRange.start, xRange.endInclusive),
+      minX = xRange.start,
+      maxX = xRange.endInclusive,
+      accentColor = accentColor,
+      onValueChange = { onSetX(it.coerceIn(xRange.start, xRange.endInclusive)) },
       modifier = Modifier
         .align(Alignment.TopCenter)
         .fillMaxWidth()
-        .padding(start = 6.dp, end = 6.dp, top = 6.dp)
-        .border(0.9.dp, StudioBorder, RoundedCornerShape(99.dp))
-        .testTag("${testTagPrefix}_x_slider_bar"),
-    ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(34.dp)
-          .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        Text(
-          text = "X",
-          fontSize = 10.sp,
-          fontWeight = FontWeight.Bold,
-          color = accentColor,
-        )
-        Slider(
-          value = xValue.coerceIn(xRange.start, xRange.endInclusive),
-          onValueChange = { onSetX(it.coerceIn(xRange.start, xRange.endInclusive)) },
-          valueRange = xRange,
-          colors = SliderDefaults.colors(
-            thumbColor = accentColor,
-            activeTrackColor = accentColor,
-            inactiveTrackColor = StudioSurfaceHighest,
-          ),
-          modifier = Modifier
-            .weight(1f)
-            .testTag("${testTagPrefix}_x_slider"),
-        )
-        Text(
-          text = if (xReadout >= 0) "+$xReadout" else "$xReadout",
-          fontSize = 10.sp,
-          fontWeight = FontWeight.SemiBold,
-          color = TextPrimary,
-          textAlign = TextAlign.End,
-          modifier = Modifier.width(30.dp),
-        )
-      }
-    }
+        .padding(start = 6.dp, end = 28.dp, top = 5.dp)
+        .testTag("${testTagPrefix}_x_slider"),
+    )
 
-    // Left Side Vertical Slider (Up <-> Down / Y Axis; top = up/smaller Y, bottom = down/larger Y)
-    Surface(
-      shape = RoundedCornerShape(99.dp),
-      color = StudioSurfaceElevated.copy(alpha = 0.88f),
+    SlimVerticalYSlider(
+      label = "Y",
+      value = yValue.coerceIn(yRange.start, yRange.endInclusive),
+      minY = yRange.start,
+      maxY = yRange.endInclusive,
+      accentColor = accentColor,
+      onValueChange = { onSetY(it.coerceIn(yRange.start, yRange.endInclusive)) },
       modifier = Modifier
-        .align(Alignment.CenterStart)
+        .align(Alignment.CenterEnd)
         .fillMaxHeight()
-        .padding(start = 6.dp, top = 46.dp, bottom = 10.dp)
-        .width(36.dp)
-        .border(0.9.dp, StudioBorder, RoundedCornerShape(99.dp))
-        .testTag("${testTagPrefix}_y_slider_bar"),
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .padding(vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-      ) {
-        Text(
-          text = "Y",
-          fontSize = 10.sp,
-          fontWeight = FontWeight.Bold,
-          color = accentColor,
-        )
-        BoxWithConstraints(
-          modifier = Modifier
-            .weight(1f)
-            .fillMaxWidth(),
-          contentAlignment = Alignment.Center,
-        ) {
-          val trackLen = maxHeight.coerceAtLeast(60.dp)
-          Slider(
-            value = yValue.coerceIn(yRange.start, yRange.endInclusive),
-            onValueChange = { onSetY(it.coerceIn(yRange.start, yRange.endInclusive)) },
-            valueRange = yRange,
-            colors = SliderDefaults.colors(
-              thumbColor = accentColor,
-              activeTrackColor = accentColor,
-              inactiveTrackColor = StudioSurfaceHighest,
-            ),
-            modifier = Modifier
-              .requiredSize(width = trackLen, height = 36.dp)
-              .graphicsLayer { rotationZ = 90f }
-              .testTag("${testTagPrefix}_y_slider"),
-          )
-        }
-        Text(
-          text = if (yReadout >= 0) "+$yReadout" else "$yReadout",
-          fontSize = 9.sp,
-          fontWeight = FontWeight.SemiBold,
-          color = TextPrimary,
-          maxLines = 1,
-        )
-      }
-    }
-
-    // Bottom-End Stage-Style Collapsible "Move" Button + 4-Way D-Pad
-    Column(
-      modifier = Modifier
-        .align(Alignment.BottomEnd)
-        .padding(8.dp),
-      horizontalAlignment = Alignment.End,
-      verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-      AnimatedVisibility(
-        visible = isPadOpen,
-        enter = fadeIn(spring()) + scaleIn(spring(), initialScale = 0.85f),
-        exit = fadeOut(spring()) + scaleOut(spring(), targetScale = 0.85f),
-      ) {
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = StudioSurfaceElevated.copy(alpha = 0.94f),
-          modifier = Modifier
-            .border(1.dp, StudioBorder, RoundedCornerShape(12.dp))
-            .testTag("${testTagPrefix}_nudge_pad"),
-        ) {
-          Column(
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-              modifier = Modifier.padding(horizontal = 4.dp),
-            ) {
-              Text(
-                text = targetLabel,
-                color = accentColor,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-              Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = StudioSurfaceHighest,
-                modifier = Modifier
-                  .minimumInteractiveComponentSize()
-                  .clip(RoundedCornerShape(6.dp))
-                  .testTag("${testTagPrefix}_step_chip")
-                  .clickable { stepIdx = (stepIdx + 1) % stepPresets.size },
-              ) {
-                Text(
-                  text = activeStep.first,
-                  color = accentColor,
-                  fontSize = 9.sp,
-                  fontWeight = FontWeight.Bold,
-                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                )
-              }
-              if (onReset != null) {
-                IconButton(
-                  onClick = onReset,
-                  modifier = Modifier.testTag("${testTagPrefix}_reset"),
-                ) {
-                  Icon(
-                    Icons.Default.Refresh,
-                    contentDescription = "Reset position",
-                    tint = TextSecondary,
-                    modifier = Modifier.size(16.dp),
-                  )
-                }
-              }
-            }
-            IconButton(
-              onClick = { onNudge(0f, -activeStep.second) },
-              modifier = Modifier.testTag("${testTagPrefix}_up"),
-            ) {
-              Icon(Icons.Default.ArrowUpward, contentDescription = "Move up", tint = accentColor, modifier = Modifier.size(18.dp))
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              IconButton(
-                onClick = { onNudge(-activeStep.second, 0f) },
-                modifier = Modifier.testTag("${testTagPrefix}_left"),
-              ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Move left", tint = accentColor, modifier = Modifier.size(18.dp))
-              }
-              IconButton(
-                onClick = { onNudge(0f, activeStep.second) },
-                modifier = Modifier.testTag("${testTagPrefix}_down"),
-              ) {
-                Icon(Icons.Default.ArrowDownward, contentDescription = "Move down", tint = accentColor, modifier = Modifier.size(18.dp))
-              }
-              IconButton(
-                onClick = { onNudge(activeStep.second, 0f) },
-                modifier = Modifier.testTag("${testTagPrefix}_right"),
-              ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Move right", tint = accentColor, modifier = Modifier.size(18.dp))
-              }
-            }
-          }
-        }
-      }
-
-      Surface(
-        shape = RoundedCornerShape(99.dp),
-        color = if (isPadOpen) accentColor.copy(alpha = 0.28f) else StudioSurfaceElevated.copy(alpha = 0.88f),
-        modifier = Modifier
-          .minimumInteractiveComponentSize()
-          .border(1.dp, if (isPadOpen) accentColor else StudioBorder, RoundedCornerShape(99.dp))
-          .clip(RoundedCornerShape(99.dp))
-          .testTag("${testTagPrefix}_toggle_move")
-          .clickable { isPadOpen = !isPadOpen },
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          Icon(
-            Icons.Default.OpenWith,
-            contentDescription = "Toggle 4-way move controls",
-            tint = accentColor,
-            modifier = Modifier.size(15.dp),
-          )
-          Text(
-            text = if (isPadOpen) "Hide" else "Move",
-            fontSize = 10.sp,
-            color = TextPrimary,
-            fontWeight = FontWeight.SemiBold,
-          )
-        }
-      }
-    }
+        .padding(end = 4.dp, top = 30.dp, bottom = 8.dp)
+        .testTag("${testTagPrefix}_y_slider"),
+    )
   }
 }

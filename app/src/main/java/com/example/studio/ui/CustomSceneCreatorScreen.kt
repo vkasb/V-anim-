@@ -208,23 +208,14 @@ fun CustomSceneCreatorScreen(
         }
 
         CanvasPositionControlsOverlay(
-          targetLabel = "Scene",
           xValue = draft.offsetX,
           yValue = draft.offsetY,
           xRange = -0.6f..0.6f,
           yRange = -0.6f..0.6f,
           accentColor = CyanElectric,
-          stepPresets = listOf("S" to 0.01f, "M" to 0.03f, "L" to 0.06f),
           testTagPrefix = "scene_canvas",
           onSetX = { nx -> draft = draft.copy(offsetX = nx.coerceIn(-0.6f, 0.6f)) },
           onSetY = { ny -> draft = draft.copy(offsetY = ny.coerceIn(-0.6f, 0.6f)) },
-          onNudge = { dx, dy ->
-            draft = draft.copy(
-              offsetX = (draft.offsetX + dx).coerceIn(-0.6f, 0.6f),
-              offsetY = (draft.offsetY + dy).coerceIn(-0.6f, 0.6f),
-            )
-          },
-          onReset = { draft = draft.copy(offsetX = 0f, offsetY = 0f) },
         )
       }
 

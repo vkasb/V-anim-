@@ -212,7 +212,7 @@ fun CustomVehicleCreatorScreen(
         Icon(Icons.Default.Close, contentDescription = "Close Vehicle Creator", tint = TextPrimary)
       }
       Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = CyanElectric, modifier = Modifier.size(18.dp))
-      Text("Vehicle Creator", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+      Text("Vehicle Creator", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
       FilterChip(
         selected = isTestDriving,
         onClick = { isTestDriving = !isTestDriving },
@@ -313,39 +313,28 @@ fun CustomVehicleCreatorScreen(
           )
         }
       }
-      // Stage-style Collapsible 4-Way Move D-Pad + Top X & Side Y Sliders for Wheel / Rotor
+      // Sleek Slim Top X & Right Y Sliders for Wheel / Rotor (matches Animation Stage style)
       run {
         val isRotorTarget = activeTab == VehicleEditorTab.ROTOR && !vehicle.rotorImagePath.isNullOrBlank()
         val targetWheel = if (!isRotorTarget) selectedWheel else null
         if (isRotorTarget) {
           CanvasPositionControlsOverlay(
-            targetLabel = "Rotor",
             xValue = vehicle.rotorXNorm,
             yValue = vehicle.rotorYNorm,
             xRange = 0f..1f,
             yRange = -0.4f..1f,
             accentColor = VioletRig,
-            stepPresets = listOf("S" to 0.01f, "M" to 0.03f, "L" to 0.06f),
             testTagPrefix = "veh_canvas",
             onSetX = { nx -> vehicle = vehicle.copy(rotorXNorm = nx.coerceIn(0f, 1f)) },
             onSetY = { ny -> vehicle = vehicle.copy(rotorYNorm = ny.coerceIn(-0.4f, 1f)) },
-            onNudge = { dx, dy ->
-              vehicle = vehicle.copy(
-                rotorXNorm = (vehicle.rotorXNorm + dx).coerceIn(0f, 1f),
-                rotorYNorm = (vehicle.rotorYNorm + dy).coerceIn(-0.4f, 1f),
-              )
-            },
-            onReset = { vehicle = vehicle.copy(rotorXNorm = 0.50f, rotorYNorm = 0.14f) },
           )
         } else if (targetWheel != null) {
           CanvasPositionControlsOverlay(
-            targetLabel = targetWheel.label,
             xValue = targetWheel.xNorm,
             yValue = targetWheel.yNorm,
             xRange = -0.2f..1.2f,
             yRange = 0.1f..1.2f,
             accentColor = AmberKeyframe,
-            stepPresets = listOf("S" to 0.005f, "M" to 0.02f, "L" to 0.05f),
             testTagPrefix = "veh_canvas",
             onSetX = { nx ->
               vehicle = vehicle.copy(
@@ -357,25 +346,6 @@ fun CustomVehicleCreatorScreen(
                 wheels = vehicle.wheels.map { if (it.id == targetWheel.id) it.copy(yNorm = ny.coerceIn(0.1f, 1.2f)) else it },
               )
             },
-            onNudge = { dx, dy ->
-              vehicle = vehicle.copy(
-                wheels = vehicle.wheels.map {
-                  if (it.id == targetWheel.id) {
-                    it.copy(
-                      xNorm = (it.xNorm + dx).coerceIn(-0.2f, 1.2f),
-                      yNorm = (it.yNorm + dy).coerceIn(0.1f, 1.2f),
-                    )
-                  } else it
-                },
-              )
-            },
-            onReset = {
-              vehicle = vehicle.copy(
-                wheels = vehicle.wheels.map {
-                  if (it.id == targetWheel.id) it.copy(xNorm = 0.50f, yNorm = 0.86f) else it
-                },
-              )
-            },
           )
         }
       }
@@ -384,7 +354,7 @@ fun CustomVehicleCreatorScreen(
         Surface(
           color = StudioSurfaceElevated.copy(alpha = 0.94f),
           shape = RoundedCornerShape(8.dp),
-          modifier = Modifier.align(Alignment.TopCenter).padding(top = 48.dp),
+          modifier = Modifier.align(Alignment.TopCenter).padding(top = 34.dp),
         ) {
           Text(msg, color = CyanElectric, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
         }
@@ -559,30 +529,52 @@ fun CustomVehicleCreatorScreen(
             Button(
               onClick = { rotorPngPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
               colors = ButtonDefaults.buttonColors(containerColor = VioletRig, contentColor = TextPrimary),
+              modifier = Modifier.weight(1f).testTag("veh_rotor_pick_btn"),
             ) {
               Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
               Spacer(Modifier.width(4.dp))
-              Text(if (vehicle.rotorImagePath.isNullOrBlank()) "Add Rotor / Fan PNG" else "Replace Rotor", fontSize = 11.sp)
+              Text(if (vehicle.rotorImagePath.isNullOrBlank()) "Add Rotor / Fan PNG" else "Replace Rotor", fontSize = 11.sp, maxLines = 1)
             }
             if (!vehicle.rotorImagePath.isNullOrBlank()) {
-              IconButton(onClick = { vehicle = vehicle.copy(rotorImagePath = null) }) {
+              IconButton(
+                onClick = { vehicle = vehicle.copy(rotorImagePath = null) },
+                modifier = Modifier.testTag("veh_rotor_remove_btn"),
+              ) {
                 Icon(Icons.Default.DeleteOutline, contentDescription = "Remove rotor", tint = RoseAlert)
-              }
-              IconButton(onClick = { vehicle = vehicle.copy(rotorXNorm = (vehicle.rotorXNorm - 0.03f).coerceIn(0f, 1f)) }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Rotor left", tint = CyanElectric, modifier = Modifier.size(18.dp))
-              }
-              IconButton(onClick = { vehicle = vehicle.copy(rotorYNorm = (vehicle.rotorYNorm - 0.03f).coerceIn(-0.4f, 1f)) }) {
-                Icon(Icons.Default.ArrowUpward, contentDescription = "Rotor up", tint = CyanElectric, modifier = Modifier.size(18.dp))
-              }
-              IconButton(onClick = { vehicle = vehicle.copy(rotorYNorm = (vehicle.rotorYNorm + 0.03f).coerceIn(-0.4f, 1f)) }) {
-                Icon(Icons.Default.ArrowDownward, contentDescription = "Rotor down", tint = CyanElectric, modifier = Modifier.size(18.dp))
-              }
-              IconButton(onClick = { vehicle = vehicle.copy(rotorXNorm = (vehicle.rotorXNorm + 0.03f).coerceIn(0f, 1f)) }) {
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Rotor right", tint = CyanElectric, modifier = Modifier.size(18.dp))
               }
             }
           }
           if (!vehicle.rotorImagePath.isNullOrBlank()) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+              IconButton(
+                onClick = { vehicle = vehicle.copy(rotorXNorm = (vehicle.rotorXNorm - 0.03f).coerceIn(0f, 1f)) },
+                modifier = Modifier.testTag("veh_rotor_left"),
+              ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Rotor left", tint = CyanElectric, modifier = Modifier.size(20.dp))
+              }
+              IconButton(
+                onClick = { vehicle = vehicle.copy(rotorYNorm = (vehicle.rotorYNorm - 0.03f).coerceIn(-0.4f, 1f)) },
+                modifier = Modifier.testTag("veh_rotor_up"),
+              ) {
+                Icon(Icons.Default.ArrowUpward, contentDescription = "Rotor up", tint = CyanElectric, modifier = Modifier.size(20.dp))
+              }
+              IconButton(
+                onClick = { vehicle = vehicle.copy(rotorYNorm = (vehicle.rotorYNorm + 0.03f).coerceIn(-0.4f, 1f)) },
+                modifier = Modifier.testTag("veh_rotor_down"),
+              ) {
+                Icon(Icons.Default.ArrowDownward, contentDescription = "Rotor down", tint = CyanElectric, modifier = Modifier.size(20.dp))
+              }
+              IconButton(
+                onClick = { vehicle = vehicle.copy(rotorXNorm = (vehicle.rotorXNorm + 0.03f).coerceIn(0f, 1f)) },
+                modifier = Modifier.testTag("veh_rotor_right"),
+              ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Rotor right", tint = CyanElectric, modifier = Modifier.size(20.dp))
+              }
+            }
             VehicleCompactSlider("Rotor Size", "${"%.2f".format(vehicle.rotorScale)}x", vehicle.rotorScale, 0.15f..1.8f) {
               vehicle = vehicle.copy(rotorScale = it)
             }

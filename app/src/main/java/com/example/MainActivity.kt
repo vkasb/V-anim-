@@ -119,6 +119,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -180,6 +181,8 @@ import com.example.studio.ui.CustomSceneCreatorScreen
 import com.example.studio.ui.ExportMp4Sheet
 import com.example.studio.ui.ExportUiState
 import com.example.studio.ui.MyProjectsSheet
+import com.example.studio.ui.SlimHorizontalXSlider
+import com.example.studio.ui.SlimVerticalYSlider
 import com.example.studio.ui.SpriteSheetEditorSheet
 import com.example.studio.ui.StudioExpandableDrawer
 import com.example.studio.ui.StudioUiState
@@ -452,8 +455,11 @@ fun VectorAnimStudioApp(
     }
   }
 
+  var showStudioMenu by remember { mutableStateOf(false) }
+
   BackHandler(
-    enabled = !uiState.showHomeScreen ||
+    enabled = showStudioMenu ||
+      !uiState.showHomeScreen ||
       uiState.isMainMenuOpen ||
       uiState.activeSubMenuCategory != null ||
       uiState.showEditModeDialog ||
@@ -469,6 +475,7 @@ fun VectorAnimStudioApp(
       uiState.spriteEditorElementId != null,
   ) {
     when {
+      showStudioMenu -> showStudioMenu = false
       uiState.showCreateKindDialog -> vm.closeCreateKindDialog()
       uiState.showEditModeDialog -> vm.closeEditMode()
       uiState.activeSubMenuCategory != null -> vm.closeSubMenuDialog()
@@ -659,24 +666,51 @@ fun VectorAnimStudioApp(
       if (!uiState.isFullscreenPreview) {
         StudioBottomNavBar(
           uiState = uiState,
-          licenseLabel = licenseStatus.planLabel,
           onCategoryClick = vm::selectMenuCategory,
-          onOpenCreate = vm::openCreateKindDialog,
-          onOpenRigEditor = { vm.openCustomRigEditor(null) },
-          onOpenVehicleCreator = { vm.openCustomVehicleCreator(null) },
-          onImportPack = ::launchImportCustomPack,
-          onOpenEditMode = vm::openEditMode,
-          onOpenHome = vm::openHomeScreen,
-          onOpenLicenseInfo = onOpenLicenseInfo,
+          onOpenStudioMenu = { showStudioMenu = true },
           onSelectAspectRatio = vm::updateAspectRatio,
-          onUndo = vm::undo,
-          onRedo = vm::redo,
           onTogglePlay = vm::togglePlayPause,
-          onToggleFullscreen = vm::toggleFullscreenPreview,
           onOpenExport = vm::openExportSheet,
         )
       }
       }
+      }
+
+      // Full-Height Left-Side Block Menu Drawer (opened by Three-Dot ⋮ button)
+      AnimatedVisibility(
+        visible = showStudioMenu && !uiState.showHomeScreen,
+        enter = fadeIn(),
+        exit = fadeOut(),
+      ) {
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.56f))
+            .clickable { showStudioMenu = false },
+        )
+      }
+      AnimatedVisibility(
+        visible = showStudioMenu && !uiState.showHomeScreen,
+        enter = slideInHorizontally { -it },
+        exit = slideOutHorizontally { -it },
+        modifier = Modifier.align(Alignment.CenterStart),
+      ) {
+        StudioLeftBlockMenuDrawer(
+          uiState = uiState,
+          licenseLabel = licenseStatus.planLabel,
+          innerPadding = innerPadding,
+          onClose = { showStudioMenu = false },
+          onOpenCreate = { showStudioMenu = false; vm.openCreateKindDialog() },
+          onOpenRigEditor = { showStudioMenu = false; vm.openCustomRigEditor(null) },
+          onOpenVehicleCreator = { showStudioMenu = false; vm.openCustomVehicleCreator(null) },
+          onImportPack = { showStudioMenu = false; launchImportCustomPack() },
+          onOpenEditMode = { showStudioMenu = false; vm.openEditMode() },
+          onOpenHome = { showStudioMenu = false; vm.openHomeScreen() },
+          onOpenLicenseInfo = { showStudioMenu = false; onOpenLicenseInfo() },
+          onUndo = { showStudioMenu = false; vm.undo() },
+          onRedo = { showStudioMenu = false; vm.redo() },
+          onToggleFullscreen = { showStudioMenu = false; vm.toggleFullscreenPreview() },
+        )
       }
 
       // Floating status banner for save / delete / export / import feedback
@@ -827,35 +861,20 @@ private fun StageViewport(
         val tf = TimelineAndCameraMath.evaluateTransform(selectedEl.transformKeyframes, uiState.playheadMs, defaultY = defaultY)
         val xVal = if (isLinked) activeLink!!.offsetX.coerceIn(-0.85f, 0.85f) else tf.x.coerceIn(-0.65f, 1.65f)
         val xRange = if (isLinked) -0.85f..0.85f else -0.65f..1.65f
-        Row(
+        SlimHorizontalXSlider(
+          label = if (isLinked) "ΔX" else "X",
+          value = xVal,
+          minX = xRange.start,
+          maxX = xRange.endInclusive,
+          accentColor = if (isLinked) AmberKeyframe else CyanElectric,
+          onValueChange = {
+            if (isLinked) vm.setSelectedLinkedOffset(offsetX = it)
+            else vm.setSelectedStagePosition(xNorm = it)
+          },
           modifier = Modifier
-            .fillMaxWidth(0.88f)
-            .height(22.dp)
-            .background(StudioSurfaceElevated.copy(alpha = 0.88f), RoundedCornerShape(99.dp))
-            .border(0.8.dp, if (isLinked) AmberKeyframe else StudioBorder, RoundedCornerShape(99.dp))
-            .padding(horizontal = 8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-          Text(if (isLinked) "ΔX" else "X", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (isLinked) AmberKeyframe else CyanElectric)
-          Slider(
-            value = xVal,
-            onValueChange = {
-              if (isLinked) vm.setSelectedLinkedOffset(offsetX = it)
-              else vm.setSelectedStagePosition(xNorm = it)
-            },
-            valueRange = xRange,
-            colors = SliderDefaults.colors(
-              thumbColor = if (isLinked) AmberKeyframe else CyanElectric,
-              activeTrackColor = if (isLinked) AmberKeyframe else CyanElectric,
-              inactiveTrackColor = StudioBorder,
-            ),
-            modifier = Modifier
-              .weight(1f)
-              .height(20.dp)
-              .testTag("stage_pos_x_slider"),
-          )
-        }
+            .fillMaxWidth(0.92f)
+            .testTag("stage_pos_x_slider"),
+        )
         Spacer(Modifier.height(2.dp))
       }
 
@@ -1134,115 +1153,21 @@ private fun StageViewport(
           val maxY = if (isLinked) 0.85f else if (isBg) 1.5f else 1.25f
           val tf = TimelineAndCameraMath.evaluateTransform(selectedEl.transformKeyframes, uiState.playheadMs, defaultY = defaultY)
           val yVal = if (isLinked) activeLink!!.offsetY.coerceIn(minY, maxY) else tf.y.coerceIn(minY, maxY)
-          VerticalStageYSlider(
+          SlimVerticalYSlider(
+            label = if (isLinked) "ΔY" else "Y",
             value = yVal,
             minY = minY,
             maxY = maxY,
+            accentColor = if (isLinked) AmberKeyframe else CyanElectric,
             onValueChange = {
               if (isLinked) vm.setSelectedLinkedOffset(offsetY = it)
               else vm.setSelectedStagePosition(yNorm = it)
             },
             modifier = Modifier
-              .padding(start = 4.dp)
-              .width(24.dp)
+              .padding(start = 4.dp, end = 2.dp)
               .fillMaxHeight(0.90f)
               .testTag("stage_pos_y_slider"),
           )
-        }
-      }
-    }
-
-    if (!uiState.isFullscreenPreview && uiState.selectedElementId != null) {
-      var showStageNudge by remember { mutableStateOf(false) }
-      var nudgeStepIdx by remember { mutableStateOf(1) } // 0=Fine(0.008), 1=Norm(0.025), 2=Big(0.06)
-      val nudgeStep = when (nudgeStepIdx) { 0 -> 0.008f; 2 -> 0.06f; else -> 0.025f }
-      val nudgeStepLabel = when (nudgeStepIdx) { 0 -> "Fine"; 2 -> "Big"; else -> "Norm" }
-
-      Column(
-        modifier = Modifier
-          .align(Alignment.BottomStart)
-          .padding(start = 8.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        if (showStageNudge) {
-          Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = StudioSurfaceElevated.copy(alpha = 0.94f),
-            modifier = Modifier
-              .border(1.dp, StudioBorder, RoundedCornerShape(12.dp))
-              .testTag("stage_nudge_pad"),
-          ) {
-            Column(
-              modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-              horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(horizontal = 4.dp),
-              ) {
-                Text(
-                  text = if (uiState.autoKeyframe) "AUTO KEY" else "MANUAL",
-                  color = if (uiState.autoKeyframe) AmberKeyframe else TextSecondary,
-                  fontSize = 9.sp,
-                  fontWeight = FontWeight.Bold,
-                )
-                Surface(
-                  shape = RoundedCornerShape(6.dp),
-                  color = StudioSurfaceHighest,
-                  modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .clickable { nudgeStepIdx = (nudgeStepIdx + 1) % 3 },
-                ) {
-                  Text(nudgeStepLabel, color = CyanElectric, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                }
-              }
-              IconButton(
-                onClick = { vm.moveSelectedElementByNormDelta(0f, -nudgeStep, recordUndo = true) },
-                modifier = Modifier.testTag("stage_nudge_up"),
-              ) {
-                Icon(Icons.Default.ArrowUpward, contentDescription = "Nudge up", tint = CyanElectric, modifier = Modifier.size(18.dp))
-              }
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                  onClick = { vm.moveSelectedElementByNormDelta(-nudgeStep, 0f, recordUndo = true) },
-                  modifier = Modifier.testTag("stage_nudge_left"),
-                ) {
-                  Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Nudge left", tint = CyanElectric, modifier = Modifier.size(18.dp))
-                }
-                IconButton(
-                  onClick = { vm.moveSelectedElementByNormDelta(0f, nudgeStep, recordUndo = true) },
-                  modifier = Modifier.testTag("stage_nudge_down"),
-                ) {
-                  Icon(Icons.Default.ArrowDownward, contentDescription = "Nudge down", tint = CyanElectric, modifier = Modifier.size(18.dp))
-                }
-                IconButton(
-                  onClick = { vm.moveSelectedElementByNormDelta(nudgeStep, 0f, recordUndo = true) },
-                  modifier = Modifier.testTag("stage_nudge_right"),
-                ) {
-                  Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Nudge right", tint = CyanElectric, modifier = Modifier.size(18.dp))
-                }
-              }
-            }
-          }
-        }
-        Surface(
-          shape = RoundedCornerShape(99.dp),
-          color = if (showStageNudge) CyanElectric.copy(alpha = 0.28f) else StudioSurfaceElevated.copy(alpha = 0.88f),
-          modifier = Modifier
-            .border(1.dp, if (showStageNudge) CyanElectric else StudioBorder, RoundedCornerShape(99.dp))
-            .clip(RoundedCornerShape(99.dp))
-            .testTag("btn_toggle_stage_nudge")
-            .clickable { showStageNudge = !showStageNudge },
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-          ) {
-            Icon(Icons.Default.OpenWith, contentDescription = "Toggle 4-way nudge", tint = CyanElectric, modifier = Modifier.size(15.dp))
-            Text(if (showStageNudge) "Hide" else "Move", fontSize = 10.sp, color = TextPrimary, fontWeight = FontWeight.SemiBold)
-          }
         }
       }
     }
@@ -1297,80 +1222,6 @@ private fun StageViewport(
   }
 }
 
-@Composable
-private fun VerticalStageYSlider(
-  value: Float,
-  minY: Float = -0.15f,
-  maxY: Float = 1.25f,
-  onValueChange: (Float) -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val latestOnChange by rememberUpdatedState(onValueChange)
-  val latestMinY by rememberUpdatedState(minY)
-  val latestMaxY by rememberUpdatedState(maxY)
-  Column(
-    modifier = modifier
-      .background(StudioSurfaceElevated.copy(alpha = 0.90f), RoundedCornerShape(99.dp))
-      .border(0.8.dp, StudioBorder, RoundedCornerShape(99.dp))
-      .padding(vertical = 4.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
-  ) {
-    Text("Y", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = CoralAccent)
-    Box(
-      modifier = Modifier
-        .weight(1f)
-        .fillMaxWidth()
-        .pointerInput(Unit) {
-          detectTapGestures { offset ->
-            val frac = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-            val span = (latestMaxY - latestMinY).coerceAtLeast(0.01f)
-            latestOnChange((latestMinY + frac * span).coerceIn(latestMinY, latestMaxY))
-          }
-        }
-        .pointerInput(Unit) {
-          detectDragGestures { change, _ ->
-            change.consume()
-            val frac = (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-            val span = (latestMaxY - latestMinY).coerceAtLeast(0.01f)
-            latestOnChange((latestMinY + frac * span).coerceIn(latestMinY, latestMaxY))
-          }
-        },
-    ) {
-      Canvas(modifier = Modifier.fillMaxSize()) {
-        val cx = size.width * 0.5f
-        val pad = 7f
-        val trackTop = pad
-        val trackBot = (size.height - pad).coerceAtLeast(trackTop + 1f)
-        val span = (maxY - minY).coerceAtLeast(0.01f)
-        val frac = ((value - minY) / span).coerceIn(0f, 1f)
-        val thumbY = trackTop + frac * (trackBot - trackTop)
-
-        drawLine(
-          color = StudioBorder,
-          start = Offset(cx, trackTop),
-          end = Offset(cx, trackBot),
-          strokeWidth = 4f,
-        )
-        drawLine(
-          color = CoralAccent,
-          start = Offset(cx, trackTop),
-          end = Offset(cx, thumbY),
-          strokeWidth = 4f,
-        )
-        drawCircle(
-          color = CoralAccent,
-          radius = 7.5f,
-          center = Offset(cx, thumbY),
-        )
-        drawCircle(
-          color = StudioVoid,
-          radius = 3f,
-          center = Offset(cx, thumbY),
-        )
-      }
-    }
-  }
-}
 
 @Composable
 private fun StudioStageQuickDock(
@@ -1974,34 +1825,6 @@ private fun CreateKindDialog(
             }
           }
         }
-        Surface(
-          shape = RoundedCornerShape(10.dp),
-          color = StudioSurfaceHighest,
-          modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, StudioBorder, RoundedCornerShape(10.dp))
-            .clip(RoundedCornerShape(10.dp))
-            .testTag("create_kind_vehicle")
-            .clickable { onPickVehicle() },
-        ) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = AmberKeyframe, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-              Text("Custom Vehicle", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-              Text(
-                text = "Body PNG, selectable auto-rotating wheels & rotor",
-                color = TextSecondary,
-                fontSize = 10.sp,
-              )
-            }
-          }
-        }
       }
     },
     confirmButton = {
@@ -2013,10 +1836,11 @@ private fun CreateKindDialog(
 }
 
 @Composable
-private fun StudioBottomNavBar(
+private fun StudioLeftBlockMenuDrawer(
   uiState: StudioUiState,
   licenseLabel: String,
-  onCategoryClick: (BottomMenuCategory) -> Unit,
+  innerPadding: PaddingValues,
+  onClose: () -> Unit,
   onOpenCreate: () -> Unit,
   onOpenRigEditor: () -> Unit,
   onOpenVehicleCreator: () -> Unit,
@@ -2024,16 +1848,267 @@ private fun StudioBottomNavBar(
   onOpenEditMode: () -> Unit,
   onOpenHome: () -> Unit,
   onOpenLicenseInfo: () -> Unit,
-  onSelectAspectRatio: (AspectRatioPreset) -> Unit,
   onUndo: () -> Unit,
   onRedo: () -> Unit,
-  onTogglePlay: () -> Unit,
   onToggleFullscreen: () -> Unit,
+) {
+  val customCount = uiState.customCharacters.size + uiState.customScenes.size
+  Surface(
+    color = StudioSurface,
+    tonalElevation = 10.dp,
+    shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
+    modifier = Modifier
+      .width(276.dp)
+      .fillMaxHeight()
+      .border(1.dp, StudioBorder, RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
+      .testTag("studio_left_block_menu"),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(innerPadding)
+        .padding(horizontal = 12.dp, vertical = 10.dp)
+        .verticalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      // Top Header with Close Button in corner
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = "Studio Menu",
+          color = TextPrimary,
+          fontSize = 16.sp,
+          fontWeight = FontWeight.Bold,
+        )
+        IconButton(
+          onClick = onClose,
+          modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(StudioSurfaceHighest)
+            .testTag("menu_close_button"),
+        ) {
+          Icon(
+            Icons.Default.Close,
+            contentDescription = "Close menu",
+            tint = TextPrimary,
+            modifier = Modifier.size(20.dp),
+          )
+        }
+      }
+
+      HorizontalDivider(color = StudioBorder)
+
+      // Creators Section (each creator shown ONCE — zero duplicates!)
+      Text(
+        text = "CREATORS & PACKS",
+        color = TextSecondary,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+      )
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+          StudioMenuBlockTile(
+            label = "Character\nCreator",
+            subtitle = "Human / Animal / Scene",
+            icon = Icons.Default.AddCircleOutline,
+            accent = VioletRig,
+            testTag = "menu_create_button",
+            onClick = onOpenCreate,
+            modifier = Modifier.weight(1f),
+          )
+          StudioMenuBlockTile(
+            label = "Custom Rig\nEditor",
+            subtitle = "Full Body / Parts",
+            icon = Icons.Default.AccountTree,
+            accent = AmberKeyframe,
+            testTag = "menu_custom_rig_editor",
+            onClick = onOpenRigEditor,
+            modifier = Modifier.weight(1f),
+          )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+          StudioMenuBlockTile(
+            label = "Vehicle\nCreator",
+            subtitle = "Wheels & Rotor",
+            icon = Icons.Default.DirectionsCar,
+            accent = CyanElectric,
+            testTag = "menu_custom_vehicle_creator",
+            onClick = onOpenVehicleCreator,
+            modifier = Modifier.weight(1f),
+          )
+          StudioMenuBlockTile(
+            label = "Import Pack",
+            subtitle = ".zip custom pack",
+            icon = Icons.Default.FileDownload,
+            accent = EmeraldAudio,
+            testTag = "menu_import_button",
+            onClick = onImportPack,
+            modifier = Modifier.weight(1f),
+          )
+        }
+        StudioMenuBlockTile(
+          label = if (customCount > 0) "Edit / Export Custom ($customCount)" else "Edit / Export Custom",
+          subtitle = "Manage saved characters & scenes",
+          icon = Icons.Default.Edit,
+          accent = CyanElectric,
+          testTag = "menu_edit_mode_button",
+          onClick = onOpenEditMode,
+          wide = true,
+        )
+      }
+
+      HorizontalDivider(color = StudioBorder)
+
+      // Workspace Section
+      Text(
+        text = "WORKSPACE",
+        color = TextSecondary,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+      )
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+          StudioMenuBlockTile(
+            label = "Home",
+            subtitle = "Main screen",
+            icon = Icons.Default.Home,
+            accent = CyanElectric,
+            testTag = "menu_home_screen",
+            onClick = onOpenHome,
+            modifier = Modifier.weight(1f),
+          )
+          StudioMenuBlockTile(
+            label = "Fullscreen",
+            subtitle = "Preview stage",
+            icon = Icons.Default.Fullscreen,
+            accent = VioletRig,
+            testTag = "btn_fullscreen_toggle",
+            onClick = onToggleFullscreen,
+            modifier = Modifier.weight(1f),
+          )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+          StudioMenuBlockTile(
+            label = stringResource(R.string.action_undo),
+            subtitle = "Step back",
+            icon = Icons.AutoMirrored.Filled.Undo,
+            accent = TextPrimary,
+            enabled = uiState.canUndo,
+            testTag = "btn_undo",
+            onClick = onUndo,
+            modifier = Modifier.weight(1f),
+          )
+          StudioMenuBlockTile(
+            label = stringResource(R.string.action_redo),
+            subtitle = "Step forward",
+            icon = Icons.AutoMirrored.Filled.Redo,
+            accent = TextPrimary,
+            enabled = uiState.canRedo,
+            testTag = "btn_redo",
+            onClick = onRedo,
+            modifier = Modifier.weight(1f),
+          )
+        }
+      }
+
+      HorizontalDivider(color = StudioBorder)
+
+      StudioMenuBlockTile(
+        label = "License ($licenseLabel)",
+        subtitle = "Subscription & activation details",
+        icon = Icons.Default.VerifiedUser,
+        accent = EmeraldAudio,
+        testTag = "menu_license_info",
+        onClick = onOpenLicenseInfo,
+        wide = true,
+      )
+    }
+  }
+}
+
+@Composable
+private fun StudioMenuBlockTile(
+  label: String,
+  subtitle: String,
+  icon: ImageVector,
+  accent: Color,
+  testTag: String,
+  enabled: Boolean = true,
+  wide: Boolean = false,
+  modifier: Modifier = Modifier,
+  onClick: () -> Unit,
+) {
+  val contentAlpha = if (enabled) 1f else 0.42f
+  Surface(
+    shape = RoundedCornerShape(12.dp),
+    color = StudioSurfaceElevated,
+    modifier = modifier
+      .fillMaxWidth()
+      .minimumInteractiveComponentSize()
+      .border(1.dp, accent.copy(alpha = if (enabled) 0.40f else 0.16f), RoundedCornerShape(12.dp))
+      .clip(RoundedCornerShape(12.dp))
+      .testTag(testTag)
+      .clickable(enabled = enabled, onClick = onClick),
+  ) {
+    if (wide) {
+      Row(
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Box(
+          modifier = Modifier
+            .size(34.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(accent.copy(alpha = 0.16f)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(icon, contentDescription = label, tint = accent.copy(alpha = contentAlpha), modifier = Modifier.size(19.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+          Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TextPrimary.copy(alpha = contentAlpha), maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(subtitle, fontSize = 9.5.sp, color = TextSecondary.copy(alpha = contentAlpha), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+      }
+    } else {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(92.dp)
+          .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Box(
+          modifier = Modifier
+            .size(32.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(accent.copy(alpha = 0.16f)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(icon, contentDescription = label, tint = accent.copy(alpha = contentAlpha), modifier = Modifier.size(18.dp))
+        }
+        Column {
+          Text(label, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold, color = TextPrimary.copy(alpha = contentAlpha), maxLines = 2, overflow = TextOverflow.Ellipsis)
+          Text(subtitle, fontSize = 8.5.sp, color = TextSecondary.copy(alpha = contentAlpha), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun StudioBottomNavBar(
+  uiState: StudioUiState,
+  onCategoryClick: (BottomMenuCategory) -> Unit,
+  onOpenStudioMenu: () -> Unit,
+  onSelectAspectRatio: (AspectRatioPreset) -> Unit,
+  onTogglePlay: () -> Unit,
   onOpenExport: () -> Unit,
 ) {
-  var showStudioMenu by remember { mutableStateOf(false) }
   var showRatioMenu by remember { mutableStateOf(false) }
-  val customCount = uiState.customCharacters.size + uiState.customScenes.size
 
   Surface(
     color = StudioSurface,
@@ -2049,89 +2124,17 @@ private fun StudioBottomNavBar(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-      // Three-Dot Studio Menu (Create, Import, Edit/Export, Home, Undo, Redo, Fullscreen)
-      Box {
-        IconButton(
-          onClick = { showStudioMenu = true },
-          modifier = Modifier.testTag("bottom_studio_menu"),
-        ) {
-          Icon(
-            Icons.Default.MoreVert,
-            contentDescription = "Create, import, edit and studio menu",
-            tint = TextPrimary,
-            modifier = Modifier.size(20.dp),
-          )
-        }
-        DropdownMenu(
-          expanded = showStudioMenu,
-          onDismissRequest = { showStudioMenu = false },
-          containerColor = StudioSurfaceElevated,
-        ) {
-          DropdownMenuItem(
-            text = { Text("Create (Character / Scene / Vehicle)", fontSize = 12.sp, color = VioletRig, fontWeight = FontWeight.Bold) },
-            leadingIcon = { Icon(Icons.Default.AddCircleOutline, contentDescription = null, tint = VioletRig, modifier = Modifier.size(18.dp)) },
-            onClick = { showStudioMenu = false; onOpenCreate() },
-            modifier = Modifier.testTag("menu_create_button"),
-          )
-          DropdownMenuItem(
-            text = { Text("Custom Rig Editor (Full Body / Parts)", fontSize = 12.sp, color = AmberKeyframe, fontWeight = FontWeight.Bold) },
-            leadingIcon = { Icon(Icons.Default.AccountTree, contentDescription = null, tint = AmberKeyframe, modifier = Modifier.size(18.dp)) },
-            onClick = { showStudioMenu = false; onOpenRigEditor() },
-            modifier = Modifier.testTag("menu_custom_rig_editor"),
-          )
-          DropdownMenuItem(
-            text = { Text("Custom Vehicle Creator (Wheels & Rotor)", fontSize = 12.sp, color = CyanElectric, fontWeight = FontWeight.Bold) },
-            leadingIcon = { Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = CyanElectric, modifier = Modifier.size(18.dp)) },
-            onClick = { showStudioMenu = false; onOpenVehicleCreator() },
-            modifier = Modifier.testTag("menu_custom_vehicle_creator"),
-          )
-          DropdownMenuItem(
-            text = { Text("Import Custom Pack (.zip)", fontSize = 12.sp, color = EmeraldAudio, fontWeight = FontWeight.SemiBold) },
-            leadingIcon = { Icon(Icons.Default.FileDownload, contentDescription = null, tint = EmeraldAudio, modifier = Modifier.size(18.dp)) },
-            onClick = { showStudioMenu = false; onImportPack() },
-            modifier = Modifier.testTag("menu_import_button"),
-          )
-          DropdownMenuItem(
-            text = { Text(if (customCount > 0) "Edit / Export Custom ($customCount)" else "Edit / Export Custom", fontSize = 12.sp, color = CyanElectric, fontWeight = FontWeight.SemiBold) },
-            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null, tint = CyanElectric, modifier = Modifier.size(18.dp)) },
-            onClick = { showStudioMenu = false; onOpenEditMode() },
-            modifier = Modifier.testTag("menu_edit_mode_button"),
-          )
-          HorizontalDivider(color = StudioBorder)
-          DropdownMenuItem(
-            text = { Text("Home / Main Screen", fontSize = 12.sp, color = TextPrimary) },
-            leadingIcon = { Icon(Icons.Default.Home, contentDescription = null, tint = CyanElectric, modifier = Modifier.size(16.dp)) },
-            onClick = { showStudioMenu = false; onOpenHome() },
-            modifier = Modifier.testTag("menu_home_screen"),
-          )
-          DropdownMenuItem(
-            text = { Text(stringResource(R.string.action_undo), fontSize = 12.sp, color = if (uiState.canUndo) TextPrimary else TextSecondary) },
-            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, tint = if (uiState.canUndo) TextPrimary else TextSecondary, modifier = Modifier.size(16.dp)) },
-            enabled = uiState.canUndo,
-            onClick = { showStudioMenu = false; onUndo() },
-            modifier = Modifier.testTag("btn_undo"),
-          )
-          DropdownMenuItem(
-            text = { Text(stringResource(R.string.action_redo), fontSize = 12.sp, color = if (uiState.canRedo) TextPrimary else TextSecondary) },
-            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = null, tint = if (uiState.canRedo) TextPrimary else TextSecondary, modifier = Modifier.size(16.dp)) },
-            enabled = uiState.canRedo,
-            onClick = { showStudioMenu = false; onRedo() },
-            modifier = Modifier.testTag("btn_redo"),
-          )
-          DropdownMenuItem(
-            text = { Text("Fullscreen Preview", fontSize = 12.sp, color = TextPrimary) },
-            leadingIcon = { Icon(Icons.Default.Fullscreen, contentDescription = null, tint = CyanElectric, modifier = Modifier.size(16.dp)) },
-            onClick = { showStudioMenu = false; onToggleFullscreen() },
-            modifier = Modifier.testTag("btn_fullscreen_toggle"),
-          )
-          HorizontalDivider(color = StudioBorder)
-          DropdownMenuItem(
-            text = { Text("License ($licenseLabel)", fontSize = 12.sp, color = EmeraldAudio, fontWeight = FontWeight.SemiBold) },
-            leadingIcon = { Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = EmeraldAudio, modifier = Modifier.size(16.dp)) },
-            onClick = { showStudioMenu = false; onOpenLicenseInfo() },
-            modifier = Modifier.testTag("menu_license_info"),
-          )
-        }
+      // Three-Dot Studio Menu (opens left-side full-height block drawer)
+      IconButton(
+        onClick = onOpenStudioMenu,
+        modifier = Modifier.testTag("bottom_studio_menu"),
+      ) {
+        Icon(
+          Icons.Default.MoreVert,
+          contentDescription = "Open Studio Menu",
+          tint = TextPrimary,
+          modifier = Modifier.size(20.dp),
+        )
       }
 
       // Compact Screen Ratio Picker
