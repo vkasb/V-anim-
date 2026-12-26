@@ -536,7 +536,8 @@ fun CustomCharacterCreatorScreen(
       val slotToBind = activeSlot
       scope.launch {
         val savedPath = withContext(Dispatchers.IO) {
-          CustomCharacterRepository.importPartPng(context, uri, slotToBind)
+          val path = CustomCharacterRepository.importPartPng(context, uri, slotToBind)
+          if (path != null && com.example.studio.rig.CustomSpriteSheetCache.loadPartBitmap(path) != null) path else null
         }
         if (savedPath != null) {
           updatePart(slotToBind, recordUndo = true) {
@@ -557,7 +558,8 @@ fun CustomCharacterCreatorScreen(
     if (uri != null) {
       scope.launch {
         val savedPath = withContext(Dispatchers.IO) {
-          CustomCharacterRepository.importCustomBonePng(context, uri, targetId)
+          val path = CustomCharacterRepository.importCustomBonePng(context, uri, targetId)
+          if (path != null && com.example.studio.rig.CustomSpriteSheetCache.loadPartBitmap(path) != null) path else null
         }
         if (savedPath != null) {
           updateCustomBone(targetId, recordUndo = true) {

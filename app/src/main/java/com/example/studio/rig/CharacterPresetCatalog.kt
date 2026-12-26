@@ -674,9 +674,9 @@ data class SlicedSpriteRig(
  * OR loads single full-body cutout PNGs cleanly without scattered boxes.
  */
 object CustomSpriteSheetCache {
-  private val sourceCache = mutableMapOf<String, Bitmap>()
-  private val rigCache = mutableMapOf<String, SlicedSpriteRig>()
-  private val trimmedSingleCache = mutableMapOf<String, Bitmap>()
+  private val sourceCache = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+  private val rigCache = java.util.concurrent.ConcurrentHashMap<String, SlicedSpriteRig>()
+  private val trimmedSingleCache = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
 
   fun defaultGrid4x4Crops(): List<SpritePartCrop> = listOf(
     SpritePartCrop(SpriteSlot.HEAD, 0.00f, 0.00f, 0.25f, 0.25f, 0.50f, 0.85f),
@@ -848,15 +848,22 @@ object CustomSpriteSheetCache {
   fun loadPartBitmap(path: String?, maxDimPx: Int = 768): Bitmap? {
     if (path.isNullOrBlank()) return null
     val cacheKey = "part::$path"
-    sourceCache[cacheKey]?.let { return it }
+    sourceCache[cacheKey]?.let { cached ->
+      if (!cached.isRecycled && cached.width > 0 && cached.height > 0) return cached
+      sourceCache.remove(cacheKey)
+    }
     val file = File(path)
     if (!file.exists()) return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     var sample = 1
     val largest = maxOf(bounds.outWidth, bounds.outHeight)
     while (largest / sample > maxDimPx * 2 && sample < 16) sample *= 2
-    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    val opts = BitmapFactory.Options().apply {
+      inSampleSize = sample
+      inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
     val bmp = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
     sourceCache[cacheKey] = bmp
     return bmp

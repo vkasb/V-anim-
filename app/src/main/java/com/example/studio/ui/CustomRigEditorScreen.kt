@@ -218,9 +218,10 @@ fun CustomRigEditorScreen(
     )
   }
 
-  var rigDef by remember(initialTemplate?.id) {
+  val rigDefState = remember(initialTemplate?.id) {
     mutableStateOf(if (activeIsFront) frontViewRig else sideViewRig)
   }
+  val rigDef = rigDefState.value
   val undoStack = remember { mutableStateListOf<CustomRigDefinition>() }
   val redoStack = remember { mutableStateListOf<CustomRigDefinition>() }
   var selectedBoneId by remember(initialTemplate?.id) {
@@ -253,7 +254,7 @@ fun CustomRigEditorScreen(
   var saveIncludeFront by remember(initialTemplate?.id) { mutableStateOf(frontEnabled) }
   var toastMsg by remember { mutableStateOf<String?>(null) }
 
-  val latestRigDef by rememberUpdatedState(rigDef)
+  val latestActiveIsFront by rememberUpdatedState(activeIsFront)
   val latestSelectedBoneId by rememberUpdatedState(selectedBoneId)
   val latestActiveTab by rememberUpdatedState(activeTab)
   val latestTransformTarget by rememberUpdatedState(transformTarget)
@@ -268,14 +269,15 @@ fun CustomRigEditorScreen(
   val selectedBone = rigDef.bones.firstOrNull { it.id == selectedBoneId }
 
   fun commitRig(next: CustomRigDefinition, recordUndo: Boolean = true) {
-    if (next == rigDef) return
+    val current = rigDefState.value
+    if (next == current) return
     if (recordUndo) {
       if (undoStack.size >= 30) undoStack.removeAt(0)
-      undoStack.add(rigDef)
+      undoStack.add(current)
       redoStack.clear()
     }
-    rigDef = next
-    if (activeIsFront) frontViewRig = next else sideViewRig = next
+    rigDefState.value = next
+    if (latestActiveIsFront) frontViewRig = next else sideViewRig = next
   }
 
   fun updateBone(
@@ -284,7 +286,7 @@ fun CustomRigEditorScreen(
     syncChildren: Boolean = true,
     transform: (RigBoneNode) -> RigBoneNode,
   ) {
-    val cur = latestRigDef
+    val cur = rigDefState.value
     val updated = cur.bones.map { if (it.id == boneId) transform(it) else it }
     val finalBones = if (syncChildren) CustomRigEngine.syncConnectedBoneChain(updated, boneId) else updated
     commitRig(cur.copy(bones = finalBones), recordUndo = recordUndo)
@@ -318,11 +320,11 @@ fun CustomRigEditorScreen(
 
   fun switchRigView(toFront: Boolean) {
     if (toFront == activeIsFront) return
-    if (activeIsFront) frontViewRig = rigDef else sideViewRig = rigDef
+    if (activeIsFront) frontViewRig = rigDefState.value else sideViewRig = rigDefState.value
     if (toFront) frontEnabled = true else sideEnabled = true
     activeIsFront = toFront
     val targetRig = if (toFront) frontViewRig else sideViewRig
-    rigDef = targetRig
+    rigDefState.value = targetRig
     selectedBoneId = targetRig.bones.firstOrNull()?.id
     undoStack.clear()
     redoStack.clear()
@@ -356,10 +358,12 @@ fun CustomRigEditorScreen(
     if (uri != null) {
       scope.launch {
         val saved = withContext(Dispatchers.IO) {
-          CustomCharacterRepository.importCustomRigPng(context, uri, "fullbody")
+          val path = CustomCharacterRepository.importCustomRigPng(context, uri, "fullbody")
+          if (path != null && com.example.studio.rig.CustomSpriteSheetCache.loadPartBitmap(path) != null) path else null
         }
         if (saved != null) {
-          commitRig(latestRigDef.copy(mode = CustomRigMode.FULL_BODY, fullBodyImagePath = saved), recordUndo = true)
+          val cur = rigDefState.value
+          commitRig(cur.copy(mode = CustomRigMode.FULL_BODY, fullBodyImagePath = saved), recordUndo = true)
           transformTarget = RigTransformTarget.BONE
           toastMsg = "Full-body PNG loaded — drag bones onto joints"
         } else {
@@ -372,17 +376,28 @@ fun CustomRigEditorScreen(
   val partPngPicker = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia(),
   ) { uri ->
-    val targetId = latestSelectedBoneId ?: return@rememberLauncherForActivityResult
+    val targetId = latestSelectedBoneId ?: rigDefState.value.bones.firstOrNull()?.id ?: return@rememberLauncherForActivityResult
     if (uri != null) {
       scope.launch {
         val saved = withContext(Dispatchers.IO) {
-          CustomCharacterRepository.importCustomRigPng(context, uri, "part_$targetId")
+          val path = CustomCharacterRepository.importCustomRigPng(context, uri, "part_$targetId")
+          if (path != null && com.example.studio.rig.CustomSpriteSheetCache.loadPartBitmap(path) != null) path else null
         }
         if (saved != null) {
-          updateBone(targetId, recordUndo = true, syncChildren = false) {
-            it.copy(partImagePath = saved, visible = true, partOffsetXNorm = 0f, partOffsetYNorm = 0f, partRotationDeg = 0f)
+          val cur = rigDefState.value
+          val updatedBones = cur.bones.map { bone ->
+            if (bone.id == targetId) {
+              bone.copy(
+                partImagePath = saved,
+                visible = true,
+                partOffsetXNorm = 0f,
+                partOffsetYNorm = 0f,
+                partRotationDeg = 0f,
+              )
+            } else bone
           }
-          commitRig(latestRigDef.copy(mode = CustomRigMode.MULTI_PART), recordUndo = false)
+          commitRig(cur.copy(mode = CustomRigMode.MULTI_PART, bones = updatedBones), recordUndo = true)
+          selectedBoneId = targetId
           transformTarget = RigTransformTarget.PNG
           toastMsg = "Part PNG attached — drag/pinch to adjust PNG"
         } else {
@@ -485,7 +500,7 @@ fun CustomRigEditorScreen(
           if (undoStack.isNotEmpty()) {
             redoStack.add(rigDef)
             val prev = undoStack.removeAt(undoStack.lastIndex)
-            rigDef = prev
+            rigDefState.value = prev
             if (activeIsFront) frontViewRig = prev else sideViewRig = prev
           }
         },
@@ -504,7 +519,7 @@ fun CustomRigEditorScreen(
           if (redoStack.isNotEmpty()) {
             undoStack.add(rigDef)
             val next = redoStack.removeAt(redoStack.lastIndex)
-            rigDef = next
+            rigDefState.value = next
             if (activeIsFront) frontViewRig = next else sideViewRig = next
           }
         },
@@ -578,16 +593,16 @@ fun CustomRigEditorScreen(
                     val newId = "b_${UUID.randomUUID().toString().take(6)}"
                     val newNode = RigBoneNode(
                       id = newId,
-                      name = "Bone ${latestRigDef.bones.size + 1}",
+                      name = "Bone ${rigDefState.value.bones.size + 1}",
                       parentId = parentId,
                       startXNorm = nx,
                       startYNorm = ny,
                       endXNorm = nx,
                       endYNorm = (ny - 0.14f).coerceAtLeast(0.02f),
                       influenceNorm = 0.18f,
-                      layerOrder = latestRigDef.bones.firstOrNull { it.id == parentId }?.layerOrder ?: 0,
+                      layerOrder = rigDefState.value.bones.firstOrNull { it.id == parentId }?.layerOrder ?: 0,
                     )
-                    commitRig(latestRigDef.copy(bones = latestRigDef.bones + newNode), recordUndo = true)
+                    commitRig(rigDefState.value.copy(bones = rigDefState.value.bones + newNode), recordUndo = true)
                     selectedBoneId = newId
                     isAddTapMode = false
                     toastMsg = "Added ${newNode.name}"
@@ -606,7 +621,7 @@ fun CustomRigEditorScreen(
                     }
                     if (hitBoneId != null) {
                       selectedBoneId = hitBoneId
-                      val bName = latestRigDef.bones.firstOrNull { it.id == hitBoneId }?.name ?: "Bone"
+                      val bName = rigDefState.value.bones.firstOrNull { it.id == hitBoneId }?.name ?: "Bone"
                       toastMsg = "Selected: $bName"
                     }
                   }
@@ -620,12 +635,12 @@ fun CustomRigEditorScreen(
                 val pan = ev.calculatePan()
                 val rot = ev.calculateRotation()
                 val targetId = latestSelectedBoneId
-                val curBone = latestRigDef.bones.firstOrNull { it.id == targetId }
+                val curBone = rigDefState.value.bones.firstOrNull { it.id == targetId }
                 if (latestTransformTarget == RigTransformTarget.PNG && curBone != null && curBone.hasPartPng() && (rot != 0f || abs(z - 1f) > 0.005f)) {
                   if (!undoSaved) {
                     undoSaved = true
                     if (undoStack.size >= 30) undoStack.removeAt(0)
-                    undoStack.add(latestRigDef)
+                    undoStack.add(rigDefState.value)
                     redoStack.clear()
                   }
                   updateBone(curBone.id, recordUndo = false, syncChildren = false) { b ->
@@ -638,7 +653,7 @@ fun CustomRigEditorScreen(
                   if (!undoSaved) {
                     undoSaved = true
                     if (undoStack.size >= 30) undoStack.removeAt(0)
-                    undoStack.add(latestRigDef)
+                    undoStack.add(rigDefState.value)
                     redoStack.clear()
                   }
                   updateBone(curBone.id, recordUndo = false, syncChildren = true) { b ->
@@ -697,13 +712,13 @@ fun CustomRigEditorScreen(
                     ev.changes.forEach { it.consume() }
                   } else if (latestTransformTarget == RigTransformTarget.PNG) {
                     val bId = latestSelectedBoneId
-                    val curBone = latestRigDef.bones.firstOrNull { it.id == bId }
+                    val curBone = rigDefState.value.bones.firstOrNull { it.id == bId }
                     val sb = if (bId != null) latestSolved[bId] else null
                     if (curBone != null && curBone.hasPartPng() && sb != null) {
                       if (!undoSaved) {
                         undoSaved = true
                         if (undoStack.size >= 30) undoStack.removeAt(0)
-                        undoStack.add(latestRigDef)
+                        undoStack.add(rigDefState.value)
                         redoStack.clear()
                       }
                       val dxWorld = delta.x / z
@@ -737,7 +752,7 @@ fun CustomRigEditorScreen(
                     if (!undoSaved) {
                       undoSaved = true
                       if (undoStack.size >= 30) undoStack.removeAt(0)
-                      undoStack.add(latestRigDef)
+                      undoStack.add(rigDefState.value)
                       redoStack.clear()
                     }
                     val dnx = (delta.x / z) / fw
