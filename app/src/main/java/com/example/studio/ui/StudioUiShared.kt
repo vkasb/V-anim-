@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Diamond
@@ -624,6 +625,7 @@ internal fun SquarePreviewGridTile(
   cropImage: Boolean = false,
   fallbackIcon: ImageVector? = null,
   testTag: String? = null,
+  onDelete: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
   onClick: () -> Unit,
 ) {
@@ -668,6 +670,32 @@ internal fun SquarePreviewGridTile(
             .padding(bottom = 8.dp),
         )
       }
+      if (onDelete != null) {
+        Box(
+          modifier = Modifier
+            .align(Alignment.TopEnd)
+            .minimumInteractiveComponentSize()
+            .clickable { onDelete() }
+            .padding(3.dp),
+          contentAlignment = Alignment.TopEnd,
+        ) {
+          Box(
+            modifier = Modifier
+              .size(22.dp)
+              .clip(CircleShape)
+              .background(StudioVoid.copy(alpha = 0.85f))
+              .border(0.8.dp, RoseAlert.copy(alpha = 0.7f), CircleShape),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              Icons.Default.DeleteOutline,
+              contentDescription = "Delete $label",
+              tint = RoseAlert,
+              modifier = Modifier.size(13.dp),
+            )
+          }
+        }
+      }
       Box(
         modifier = Modifier
           .fillMaxWidth()
@@ -687,6 +715,51 @@ internal fun SquarePreviewGridTile(
           overflow = TextOverflow.Ellipsis,
         )
       }
+    }
+  }
+}
+
+@Composable
+internal fun AddImportGridTile(
+  label: String = "+ Import",
+  accent: Color = CyanElectric,
+  testTag: String,
+  modifier: Modifier = Modifier,
+  onClick: () -> Unit,
+) {
+  Surface(
+    shape = RoundedCornerShape(10.dp),
+    color = accent.copy(alpha = 0.12f),
+    modifier = modifier
+      .fillMaxWidth()
+      .aspectRatio(1f)
+      .border(1.4.dp, accent.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+      .clip(RoundedCornerShape(10.dp))
+      .testTag(testTag)
+      .clickable { onClick() },
+  ) {
+    Column(
+      modifier = Modifier.fillMaxSize().padding(6.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center,
+    ) {
+      Icon(
+        Icons.Default.Add,
+        contentDescription = label,
+        tint = accent,
+        modifier = Modifier.size(30.dp),
+      )
+      Spacer(Modifier.height(4.dp))
+      Text(
+        text = label,
+        fontSize = 10.sp,
+        lineHeight = 12.sp,
+        fontWeight = FontWeight.Bold,
+        color = accent,
+        textAlign = TextAlign.Center,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
     }
   }
 }

@@ -95,10 +95,14 @@ object CustomCharacterRepository {
     if (removed != null) {
       val stillReferenced = (
         remaining.flatMap { t -> t.parts.mapNotNull { it.imagePath } } +
-          remaining.flatMap { t -> t.customBones.mapNotNull { it.imagePath } }
+          remaining.flatMap { t -> t.customBones.mapNotNull { it.imagePath } } +
+          remaining.mapNotNull { t -> t.customRig?.fullBodyImagePath } +
+          remaining.flatMap { t -> t.customRig?.bones?.mapNotNull { it.partImagePath }.orEmpty() }
         ).toSet()
       val removedPaths = removed.parts.mapNotNull { it.imagePath } +
-        removed.customBones.mapNotNull { it.imagePath }
+        removed.customBones.mapNotNull { it.imagePath } +
+        listOfNotNull(removed.customRig?.fullBodyImagePath) +
+        removed.customRig?.bones?.mapNotNull { it.partImagePath }.orEmpty()
       removedPaths.forEach { path ->
         if (path !in stillReferenced) {
           CustomSpriteSheetCache.invalidate(path)
@@ -156,6 +160,9 @@ object CustomCharacterRepository {
     }.getOrNull()
   }
 
+  fun importCustomRigPng(context: Context, uri: Uri, tag: String): String? =
+    importCustomBonePng(context, uri, "rig_$tag")
+
   fun importCustomBonePng(context: Context, uri: Uri, boneId: String): String? {
     return runCatching {
       val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
@@ -199,9 +206,6 @@ object CustomCharacterRepository {
       outFile.absolutePath
     }.getOrNull()
   }
-
-  fun importCustomRigPng(context: Context, uri: Uri, tag: String): String? =
-    importCustomBonePng(context, uri, "rig_$tag")
 
   private fun persistAll(context: Context, list: List<CustomCharacterTemplate>) {
     indexFile(context).writeText(serializeTemplatesJson(list))

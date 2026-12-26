@@ -10,11 +10,13 @@ import com.example.studio.audio.OfflineMicRecorder
 import com.example.studio.audio.VoiceToAnimationEngine
 import com.example.studio.data.CustomCharacterRepository
 import com.example.studio.data.CustomPackManager
+import com.example.studio.data.CustomPropRepository
 import com.example.studio.data.CustomSceneRepository
 import com.example.studio.data.ImportedCustomPackResult
 import com.example.studio.data.LocalProjectRepository
 import com.example.studio.model.CustomCharacterTemplate
 import com.example.studio.model.CustomCreatorKind
+import com.example.studio.model.CustomPropTemplate
 import com.example.studio.model.CustomSceneTemplate
 import com.example.studio.render.StudioItemPreviewCache
 import com.example.studio.data.ProjectSummary
@@ -124,6 +126,7 @@ data class StudioUiState(
   val showCustomSceneCreator: Boolean = false,
   val editingCustomScene: CustomSceneTemplate? = null,
   val customScenes: List<CustomSceneTemplate> = emptyList(),
+  val customProps: List<CustomPropTemplate> = emptyList(),
   val openCustomListSignal: Int = 0,
   val statusBannerMessage: String? = null,
   val spriteEditorElementId: String? = null,
@@ -161,6 +164,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val savedImgs = LocalProjectRepository.listSavedImages(appContext)
     val savedCustomChars = CustomCharacterRepository.listTemplates(appContext)
     val savedCustomScenes = CustomSceneRepository.listScenes(appContext)
+    val savedCustomProps = CustomPropRepository.listProps(appContext)
     val firstChar = loaded.elements.firstOrNull { it.type == StageElementType.CHARACTER }?.id
       ?: loaded.elements.firstOrNull { it.type != StageElementType.BACKGROUND }?.id
       ?: loaded.elements.firstOrNull()?.id
@@ -171,6 +175,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         savedImages = savedImgs,
         customCharacters = savedCustomChars,
         customScenes = savedCustomScenes,
+        customProps = savedCustomProps,
         selectedElementId = firstChar,
         selectedAudioTrackId = loaded.audioTracks.firstOrNull()?.id,
       )
@@ -1028,8 +1033,134 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun deleteCustomScene(sceneId: String) {
+    StudioItemPreviewCache.invalidate("custom_scene_$sceneId")
     val updated = CustomSceneRepository.deleteScene(appContext, sceneId)
     _uiState.update { it.copy(customScenes = updated, statusBannerMessage = "Scene deleted") }
+  }
+
+  fun importCustomPropUri(uri: Uri, nameHint: String? = null) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val resolvedName = nameHint ?: runCatching {
+        appContext.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+          if (c.moveToFirst()) c.getString(0) else null
+        }
+      }.getOrNull()
+      val imported = CustomPropRepository.importPropPng(appContext, uri, resolvedName)
+      if (imported != null) {
+        val updated = CustomPropRepository.saveProp(appContext, imported)
+        _uiState.update {
+          it.copy(
+            customProps = updated,
+            statusBannerMessage = "Prop saved: ${imported.name}",
+          )
+        }
+      } else {
+        _uiState.update { it.copy(statusBannerMessage = "Could not import prop image") }
+      }
+    }
+  }
+
+  fun addCustomPropToStage(prop: CustomPropTemplate) {
+    val t = _uiState.value.playheadMs
+    val dur = _uiState.value.project.durationMs
+    val endMs = if (t == 0L) maxOf(dur, 8_000L) else (t + 6_000L).coerceAtMost(MAX_PROJECT_DURATION_MS)
+    val newZ = (_uiState.value.project.elements.maxOfOrNull { it.zOrder } ?: 0) + 1
+    var createdId = ""
+    commitProject { proj ->
+      val lane = pickLaneForNewElementInProject(proj, t, endMs)
+      val el = StageElement(
+        name = prop.name,
+        type = StageElementType.PROP_VEHICLE,
+        zOrder = newZ,
+        timelineLane = lane,
+        startMs = t,
+        endMs = endMs,
+        propCategory = PropCategory.CUSTOM_PNG,
+        mediaPath = prop.imagePath,
+        transformKeyframes = listOf(TransformKeyframe(timeMs = t, x = 0.5f, y = 0.62f, scale = 1.0f)),
+      )
+      createdId = el.id
+      proj.copy(elements = proj.elements + el)
+    }
+    if (createdId.isNotEmpty()) selectElement(createdId)
+  }
+
+  fun deleteCustomProp(propId: String) {
+    StudioItemPreviewCache.invalidate("custom_prop_$propId")
+    val updated = CustomPropRepository.deleteProp(appContext, propId)
+    _uiState.update { it.copy(customProps = updated, statusBannerMessage = "Prop deleted") }
+  }
+
+  fun importCustomSceneImageUri(uri: Uri, nameHint: String? = null) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val path = CustomSceneRepository.importSceneImage(appContext, uri)
+      if (path != null) {
+        val rawName = nameHint ?: runCatching {
+          appContext.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+          }
+        }.getOrNull()
+        val cleanName = rawName
+          ?.substringAfterLast('/')
+          ?.substringBeforeLast('.')
+          ?.replace('_', ' ')
+          ?.trim()
+          ?.take(24)
+          ?.ifBlank { null }
+          ?: "Scene ${_uiState.value.customScenes.size + 1}"
+        val scene = CustomSceneTemplate(name = cleanName, imagePath = path)
+        val updated = CustomSceneRepository.saveScene(appContext, scene)
+        _uiState.update {
+          it.copy(
+            customScenes = updated,
+            statusBannerMessage = "Scene saved: $cleanName",
+          )
+        }
+      } else {
+        _uiState.update { it.copy(statusBannerMessage = "Could not import scene image") }
+      }
+    }
+  }
+
+  fun importCustomCharacterPngUri(uri: Uri) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val path = CustomCharacterRepository.importCustomRigPng(appContext, uri, "char_imp")
+      if (path != null) {
+        val rawName = runCatching {
+          appContext.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+          }
+        }.getOrNull()
+        val cleanName = rawName
+          ?.substringAfterLast('/')
+          ?.substringBeforeLast('.')
+          ?.replace('_', ' ')
+          ?.trim()
+          ?.take(24)
+          ?.ifBlank { null }
+          ?: "Character ${_uiState.value.customCharacters.size + 1}"
+        val rig = com.example.studio.rig.CustomRigEngine.defaultStarterDefinition(
+          com.example.studio.model.CustomRigMode.FULL_BODY,
+        ).copy(fullBodyImagePath = path)
+        val tpl = CustomCharacterTemplate(
+          name = cleanName,
+          roleTag = "Imported PNG",
+          categoryKind = CustomCreatorKind.HUMAN,
+          baseTemplateId = null,
+          customRig = rig,
+          defaultFrontView = true,
+        )
+        val updated = CustomCharacterRepository.saveTemplate(appContext, tpl)
+        _uiState.update {
+          it.copy(
+            customCharacters = updated,
+            statusBannerMessage = "Character saved: $cleanName",
+          )
+        }
+      } else {
+        _uiState.update { it.copy(statusBannerMessage = "Could not import character image") }
+      }
+    }
   }
 
   fun exportCharacterPackToUri(template: CustomCharacterTemplate, uri: Uri) {

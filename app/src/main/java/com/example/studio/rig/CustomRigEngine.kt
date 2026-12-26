@@ -57,6 +57,50 @@ object CustomRigEngine {
     return a
   }
 
+  /**
+   * Translates both [start] and [end] of [node] by `(dxNorm, dyNorm)` while clamping inside
+   * `[0.01f, 0.99f]` and preserving bone span wherever space allows.
+   */
+  fun translateBone(node: RigBoneNode, dxNorm: Float, dyNorm: Float): RigBoneNode {
+    val minX = minOf(node.startXNorm, node.endXNorm)
+    val maxX = maxOf(node.startXNorm, node.endXNorm)
+    val minY = minOf(node.startYNorm, node.endYNorm)
+    val maxY = maxOf(node.startYNorm, node.endYNorm)
+    val clampedDx = dxNorm.coerceIn(0.01f - minX, 0.99f - maxX)
+    val clampedDy = dyNorm.coerceIn(0.01f - minY, 0.99f - maxY)
+    return node.copy(
+      startXNorm = (node.startXNorm + clampedDx).coerceIn(0.01f, 0.99f),
+      startYNorm = (node.startYNorm + clampedDy).coerceIn(0.01f, 0.99f),
+      endXNorm = (node.endXNorm + clampedDx).coerceIn(0.01f, 0.99f),
+      endYNorm = (node.endYNorm + clampedDy).coerceIn(0.01f, 0.99f),
+    )
+  }
+
+  /** Returns the current rest-pose direction angle of [node] in degrees `(-180..180]`. */
+  fun boneAngleDeg(node: RigBoneNode): Float {
+    val dx = node.endXNorm - node.startXNorm
+    val dy = node.endYNorm - node.startYNorm
+    return wrapDeg(atan2(dy, dx) * RAD_TO_DEG)
+  }
+
+  /**
+   * Rotates [node]'s tip (`end`) around its root (`start`) to [targetAngleDeg] while preserving
+   * its exact normalized length.
+   */
+  fun rotateBoneToAngle(node: RigBoneNode, targetAngleDeg: Float): RigBoneNode {
+    val len = hypot(node.endXNorm - node.startXNorm, node.endYNorm - node.startYNorm).coerceAtLeast(0.01f)
+    val rad = wrapDeg(targetAngleDeg) * DEG_TO_RAD
+    return node.copy(
+      endXNorm = (node.startXNorm + cos(rad) * len).coerceIn(0.01f, 0.99f),
+      endYNorm = (node.startYNorm + sin(rad) * len).coerceIn(0.01f, 0.99f),
+    )
+  }
+
+  /** Rotates [node]'s tip around its root by [deltaDeg] while preserving bone length. */
+  fun rotateBoneBy(node: RigBoneNode, deltaDeg: Float): RigBoneNode =
+    rotateBoneToAngle(node, boneAngleDeg(node) + deltaDeg)
+
+
   /** Computes the character frame rect inside the stage given bottom-center anchor & height. */
   fun computeRigFrame(
     anchorX: Float,

@@ -64,6 +64,7 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -1931,6 +1932,12 @@ private fun StudioBottomNavBar(
             leadingIcon = { Icon(Icons.Default.AddCircleOutline, contentDescription = null, tint = VioletRig, modifier = Modifier.size(18.dp)) },
             onClick = { showStudioMenu = false; onOpenCreate() },
             modifier = Modifier.testTag("menu_create_button"),
+          )
+          DropdownMenuItem(
+            text = { Text("Custom Rig Editor (Full Body / Parts)", fontSize = 12.sp, color = AmberKeyframe, fontWeight = FontWeight.Bold) },
+            leadingIcon = { Icon(Icons.Default.AccountTree, contentDescription = null, tint = AmberKeyframe, modifier = Modifier.size(18.dp)) },
+            onClick = { showStudioMenu = false; onOpenRigEditor() },
+            modifier = Modifier.testTag("menu_custom_rig_editor"),
           )
           DropdownMenuItem(
             text = { Text("Custom Rig Editor (Full Body / Parts)", fontSize = 12.sp, color = AmberKeyframe, fontWeight = FontWeight.Bold) },

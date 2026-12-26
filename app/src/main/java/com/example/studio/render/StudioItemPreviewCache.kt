@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Shader
 import android.util.LruCache
 import androidx.compose.runtime.Composable
@@ -17,6 +18,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import com.example.studio.model.BackgroundPreset
 import com.example.studio.model.CharacterAction
 import com.example.studio.model.CustomCharacterTemplate
+import com.example.studio.model.CustomSceneTemplate
 import com.example.studio.model.FacialExpression
 import com.example.studio.model.LiveNatureFx
 import com.example.studio.model.MouthShape
@@ -28,6 +30,7 @@ import com.example.studio.model.StageElementType
 import com.example.studio.model.StickerPreset
 import com.example.studio.rig.BuiltInCharacterPreset
 import com.example.studio.rig.ChromaToonsRigEngine
+import com.example.studio.rig.CustomSpriteSheetCache
 import com.example.studio.rig.VectorCharacterRenderer
 import com.example.studio.timeline.EvaluatedElementState
 import kotlinx.coroutines.yield
@@ -217,6 +220,35 @@ object StudioItemPreviewCache {
 
   fun backgroundRenderer(preset: BackgroundPreset): (Canvas, Float, Float) -> Unit = { canvas, w, h ->
     StudioStageRenderer.drawBackgroundPresetVector(canvas, w, h, preset, alpha = 255)
+  }
+
+  fun customPropRenderer(imagePath: String): (Canvas, Float, Float) -> Unit = { canvas, w, h ->
+    val bmp = CustomSpriteSheetCache.loadPartBitmap(imagePath, maxDimPx = 180)
+    if (bmp != null && !bmp.isRecycled) {
+      val bw = bmp.width.toFloat().coerceAtLeast(1f)
+      val bh = bmp.height.toFloat().coerceAtLeast(1f)
+      val scale = minOf((w * 0.86f) / bw, (h * 0.78f) / bh)
+      val dw = bw * scale
+      val dh = bh * scale
+      val left = (w - dw) * 0.5f
+      val top = (h * 0.84f - dh).coerceAtLeast(4f)
+      canvas.drawBitmap(bmp, null, RectF(left, top, left + dw, top + dh), bgTilePaint)
+    }
+  }
+
+  fun customSceneRenderer(scene: CustomSceneTemplate): (Canvas, Float, Float) -> Unit = { canvas, w, h ->
+    canvas.drawColor(scene.bgColorHex.toInt())
+    val bmp = CustomSpriteSheetCache.loadPartBitmap(scene.imagePath, maxDimPx = 220)
+    if (bmp != null && !bmp.isRecycled) {
+      val bw = bmp.width.toFloat().coerceAtLeast(1f)
+      val bh = bmp.height.toFloat().coerceAtLeast(1f)
+      val scale = maxOf(w / bw, h / bh)
+      val dw = bw * scale
+      val dh = bh * scale
+      val left = (w - dw) * 0.5f
+      val top = (h - dh) * 0.5f
+      canvas.drawBitmap(bmp, null, RectF(left, top, left + dw, top + dh), bgTilePaint)
+    }
   }
 
   fun stickerRenderer(context: Context, preset: StickerPreset): (Canvas, Float, Float) -> Unit = { canvas, w, h ->

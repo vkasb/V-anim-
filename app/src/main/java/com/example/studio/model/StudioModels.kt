@@ -324,6 +324,14 @@ data class CustomSceneTemplate(
   val createdAtMs: Long = System.currentTimeMillis(),
 )
 
+@Immutable
+data class CustomPropTemplate(
+  val id: String = UUID.randomUUID().toString(),
+  val name: String,
+  val imagePath: String,
+  val createdAtMs: Long = System.currentTimeMillis(),
+)
+
 /**
  * User-defined extra bone attached to any standard skeleton [parentBone] (e.g., tail, wing, horn,
  * extra arm, braid, ear, ribbon). Supports direct position/length/angle adjustment plus optional

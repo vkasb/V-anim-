@@ -1,5 +1,8 @@
 package com.example.studio.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,6 +37,7 @@ import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TextFields
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -43,6 +47,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -94,10 +99,22 @@ fun CharactersToolPanel(
 ) {
   var selectedCategory by remember { mutableStateOf<CharacterCategory?>(null) }
   var showCustomTab by remember { mutableStateOf(false) }
+  var showImportCharDialog by remember { mutableStateOf(false) }
   val allPresets = CharacterPresetCatalog.presets
   val customChars = uiState.customCharacters
   val customScenes = uiState.customScenes
   val totalCustomCount = customChars.size + customScenes.size
+
+  val charZipPicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri ->
+    uri?.let { vm.importCustomPackUri(it) }
+  }
+  val charPngPicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { uri ->
+    uri?.let { vm.importCustomCharacterPngUri(it) }
+  }
 
   LaunchedEffect(uiState.openCustomListSignal) {
     if (uiState.openCustomListSignal > 0) {
@@ -152,90 +169,71 @@ fun CharactersToolPanel(
     }
 
     if (showCustomTab) {
-      if (customChars.isEmpty() && customScenes.isEmpty()) {
-        Surface(
-          color = StudioSurfaceElevated,
-          shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Icon(Icons.Default.PersonAdd, contentDescription = null, tint = EmeraldAudio, modifier = Modifier.size(28.dp))
-            Text("No custom characters or scenes yet", fontSize = 12.sp, color = TextPrimary)
-            Text(
-              "Use Create or Import (.zip) from the ≡ menu. To modify or delete saved items, open Edit in ≡ menu.",
-              fontSize = 10.sp,
-              color = TextSecondary,
-            )
-          }
+      Text("Custom Characters (${customChars.size})", fontSize = 10.sp, color = EmeraldAudio)
+      LazyVerticalGrid(
+        columns = GridCells.Fixed(3),
+        modifier = Modifier.fillMaxWidth().height(165.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        items(customChars, key = { it.id }) { tpl ->
+          val thumb = rememberItemPreviewBitmap(
+            key = "custom_char_${tpl.id}",
+            darkBackdrop = false,
+            renderer = remember(tpl) { StudioItemPreviewCache.customCharacterRenderer(tpl) },
+          )
+          SquarePreviewGridTile(
+            label = tpl.name,
+            bitmap = thumb,
+            accent = EmeraldAudio,
+            selected = selected?.rigStyle?.customCharacterId == tpl.id,
+            testTag = "add_custom_char_${tpl.id}",
+            onDelete = { vm.deleteCustomCharacter(tpl.id) },
+            onClick = { vm.addCustomCharacterToStage(tpl) },
+          )
         }
-      } else {
-        if (customChars.isNotEmpty()) {
-          Text("Custom Characters (${customChars.size})", fontSize = 10.sp, color = EmeraldAudio)
-          LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            modifier = Modifier.fillMaxWidth().height(155.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            items(customChars, key = { it.id }) { tpl ->
-              val thumb = rememberItemPreviewBitmap(
-                key = "custom_char_${tpl.id}",
-                darkBackdrop = false,
-                renderer = remember(tpl) { StudioItemPreviewCache.customCharacterRenderer(tpl) },
-              )
-              SquarePreviewGridTile(
-                label = tpl.name,
-                bitmap = thumb,
-                accent = EmeraldAudio,
-                selected = selected?.rigStyle?.customCharacterId == tpl.id,
-                testTag = "add_custom_char_${tpl.id}",
-                onClick = {
-                  vm.addCustomCharacterToStage(tpl)
-                },
-              )
-            }
-          }
+        item(key = "import_char_custom_tile") {
+          AddImportGridTile(
+            label = "Import",
+            accent = EmeraldAudio,
+            testTag = "btn_import_character_tile",
+            onClick = { showImportCharDialog = true },
+          )
         }
+      }
 
-        if (customScenes.isNotEmpty()) {
-          Text("Custom Scenes (${customScenes.size})", fontSize = 10.sp, color = CyanElectric)
-          Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-          ) {
-            customScenes.forEach { scene ->
-              Surface(
-                color = StudioSurfaceElevated,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                  .width(120.dp)
-                  .testTag("add_custom_scene_${scene.id}"),
-                onClick = {
-                  vm.applyCustomSceneToStage(scene)
-                },
+      if (customScenes.isNotEmpty()) {
+        Text("Custom Scenes (${customScenes.size})", fontSize = 10.sp, color = CyanElectric)
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        ) {
+          customScenes.forEach { scene ->
+            Surface(
+              color = StudioSurfaceElevated,
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier
+                .width(120.dp)
+                .testTag("add_custom_scene_${scene.id}"),
+              onClick = { vm.applyCustomSceneToStage(scene) },
+            ) {
+              Row(
+                modifier = Modifier.padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
               ) {
-                Row(
-                  modifier = Modifier.padding(10.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                  Icon(Icons.Default.Landscape, contentDescription = null, tint = CyanElectric, modifier = Modifier.size(18.dp))
-                  Text(scene.name, fontSize = 10.sp, color = TextPrimary, maxLines = 1)
-                }
+                Icon(Icons.Default.Landscape, contentDescription = null, tint = CyanElectric, modifier = Modifier.size(18.dp))
+                Text(scene.name, fontSize = 10.sp, color = TextPrimary, maxLines = 1)
               }
             }
           }
         }
-        Text(
-          "Tap to add to timeline. Use Edit in ≡ menu to modify, copy, export, or delete.",
-          fontSize = 10.sp,
-          color = TextSecondary,
-        )
       }
+      Text(
+        "Tap + Import to save characters permanently. Tap trash icon to delete.",
+        fontSize = 10.sp,
+        color = TextSecondary,
+      )
     } else {
       LazyVerticalGrid(
         columns = GridCells.Fixed(3),
@@ -258,7 +256,72 @@ fun CharactersToolPanel(
             onClick = { vm.addCharacter(preset) },
           )
         }
+        if (selectedCategory == null) {
+          items(customChars, key = { "all_cc_${it.id}" }) { tpl ->
+            val thumb = rememberItemPreviewBitmap(
+              key = "custom_char_${tpl.id}",
+              darkBackdrop = false,
+              renderer = remember(tpl) { StudioItemPreviewCache.customCharacterRenderer(tpl) },
+            )
+            SquarePreviewGridTile(
+              label = tpl.name,
+              bitmap = thumb,
+              accent = EmeraldAudio,
+              selected = selected?.rigStyle?.customCharacterId == tpl.id,
+              testTag = "add_all_custom_char_${tpl.id}",
+              onDelete = { vm.deleteCustomCharacter(tpl.id) },
+              onClick = { vm.addCustomCharacterToStage(tpl) },
+            )
+          }
+        }
+        item(key = "import_char_all_tile") {
+          AddImportGridTile(
+            label = "Import",
+            accent = EmeraldAudio,
+            testTag = "btn_import_character_all_tile",
+            onClick = { showImportCharDialog = true },
+          )
+        }
       }
+    }
+
+    if (showImportCharDialog) {
+      AlertDialog(
+        onDismissRequest = { showImportCharDialog = false },
+        containerColor = StudioSurfaceElevated,
+        title = { Text("Import Character", color = TextPrimary, fontSize = 15.sp) },
+        text = {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+              onClick = {
+                showImportCharDialog = false
+                charZipPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+              },
+              colors = ButtonDefaults.buttonColors(containerColor = EmeraldAudio, contentColor = StudioVoid),
+              modifier = Modifier.fillMaxWidth().testTag("btn_import_char_zip"),
+            ) {
+              Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(6.dp))
+              Text("Import Character Pack (.zip)", fontSize = 12.sp)
+            }
+            OutlinedButton(
+              onClick = {
+                showImportCharDialog = false
+                charPngPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+              },
+              modifier = Modifier.fillMaxWidth().testTag("btn_import_char_png"),
+            ) {
+              Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(6.dp))
+              Text("Import Full-Body PNG", fontSize = 12.sp)
+            }
+          }
+        },
+        confirmButton = {},
+        dismissButton = {
+          TextButton(onClick = { showImportCharDialog = false }) { Text("Cancel", color = TextSecondary) }
+        },
+      )
     }
 
     if (selected != null && selected.type == StageElementType.CHARACTER) {
@@ -382,14 +445,22 @@ fun DailyPropsToolPanel(
   vm: StudioViewModel,
 ) {
   var selectedGroup by remember { mutableStateOf<PropGroup?>(null) }
+  var showCustomPropsOnly by remember { mutableStateOf(false) }
+  val propPngPicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { uri ->
+    uri?.let { vm.importCustomPropUri(it) }
+  }
   val selectedProp = uiState.project.elements.firstOrNull {
     it.id == uiState.selectedElementId && it.type == StageElementType.PROP_VEHICLE && !it.propCategory.isVehicle
   }
-  val dailyProps = remember(selectedGroup) {
-    PropCategory.entries.filter {
+  val dailyProps = remember(selectedGroup, showCustomPropsOnly) {
+    if (showCustomPropsOnly) emptyList()
+    else PropCategory.entries.filter {
       !it.isVehicle && it != PropCategory.CUSTOM_PNG && (selectedGroup == null || it.propGroup == selectedGroup)
     }
   }
+  val customProps = uiState.customProps
 
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
 
@@ -418,11 +489,22 @@ fun DailyPropsToolPanel(
     }
 
     FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-      FilterChip(selected = selectedGroup == null, onClick = { selectedGroup = null }, label = { Text("All (${PropCategory.entries.count { !it.isVehicle && it != PropCategory.CUSTOM_PNG }})", fontSize = 10.sp) })
+      FilterChip(
+        selected = !showCustomPropsOnly && selectedGroup == null,
+        onClick = { showCustomPropsOnly = false; selectedGroup = null },
+        label = { Text("All (${PropCategory.entries.count { !it.isVehicle && it != PropCategory.CUSTOM_PNG } + customProps.size})", fontSize = 10.sp) },
+      )
+      FilterChip(
+        selected = showCustomPropsOnly,
+        onClick = { showCustomPropsOnly = true; selectedGroup = null },
+        label = { Text("Custom (${customProps.size})", fontSize = 10.sp) },
+        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = EmeraldAudio, selectedLabelColor = StudioVoid),
+        modifier = Modifier.testTag("prop_group_custom"),
+      )
       PropGroup.entries.forEach { grp ->
         FilterChip(
-          selected = selectedGroup == grp,
-          onClick = { selectedGroup = grp },
+          selected = !showCustomPropsOnly && selectedGroup == grp,
+          onClick = { showCustomPropsOnly = false; selectedGroup = grp },
           label = { Text(grp.label, fontSize = 10.sp) },
           colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AmberKeyframe, selectedLabelColor = StudioVoid),
           modifier = Modifier.testTag("prop_group_${grp.name.lowercase()}"),
@@ -451,11 +533,39 @@ fun DailyPropsToolPanel(
           onClick = { vm.addPropOrVehicle(cat) },
         )
       }
+      if (showCustomPropsOnly || selectedGroup == null) {
+        items(customProps, key = { "cp_${it.id}" }) { prop ->
+          val thumb = rememberItemPreviewBitmap(
+            key = "custom_prop_${prop.id}",
+            darkBackdrop = false,
+            renderer = remember(prop.imagePath) { StudioItemPreviewCache.customPropRenderer(prop.imagePath) },
+          )
+          SquarePreviewGridTile(
+            label = prop.name,
+            bitmap = thumb,
+            accent = EmeraldAudio,
+            selected = selectedProp?.mediaPath == prop.imagePath,
+            testTag = "add_custom_prop_${prop.id}",
+            onDelete = { vm.deleteCustomProp(prop.id) },
+            onClick = { vm.addCustomPropToStage(prop) },
+          )
+        }
+      }
+      item(key = "import_prop_tile") {
+        AddImportGridTile(
+          label = "Import PNG",
+          accent = AmberKeyframe,
+          testTag = "btn_import_prop_tile",
+          onClick = {
+            propPngPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+          },
+        )
+      }
     }
   }
 }
 
-private val BG_CATEGORIES = listOf("All", "Gaon", "Shahar", "Nature", "Camp/Public", "School/Med", "Home/Travel")
+private val BG_CATEGORIES = listOf("All", "Custom", "Gaon", "Shahar", "Nature", "Camp/Public", "School/Med", "Home/Travel")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -465,18 +575,34 @@ fun ScenesToolPanel(
 ) {
   var selectedCat by remember { mutableStateOf("All") }
   var addNewAtPlayhead by remember { mutableStateOf(true) }
+  var showImportSceneDialog by remember { mutableStateOf(false) }
+
+  val sceneImagePicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { uri ->
+    uri?.let { vm.importCustomSceneImageUri(it) }
+  }
+  val sceneZipPicker = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri ->
+    uri?.let { vm.importCustomPackUri(it) }
+  }
+
   val t = uiState.playheadMs
-  val activeBg = uiState.project.elements.lastOrNull {
+  val activeBgEl = uiState.project.elements.lastOrNull {
     it.type == StageElementType.BACKGROUND && t in it.startMs..it.endMs
-  }?.backgroundPreset
+  }
+  val activeBg = activeBgEl?.backgroundPreset
   val selectedBgEl = uiState.project.elements.firstOrNull {
     it.id == uiState.selectedElementId && it.type == StageElementType.BACKGROUND
   }
   val builtInScenes = remember(selectedCat) {
-    BackgroundPreset.entries.filter { preset ->
+    if (selectedCat == "Custom") emptyList()
+    else BackgroundPreset.entries.filter { preset ->
       preset != BackgroundPreset.CUSTOM_IMAGE && (selectedCat == "All" || preset.category == selectedCat)
     }
   }
+  val customScenes = uiState.customScenes
 
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
 
@@ -502,16 +628,19 @@ fun ScenesToolPanel(
       modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
     ) {
       BG_CATEGORIES.forEach { cat ->
-        val count = if (cat == "All") {
-          BackgroundPreset.entries.count { it != BackgroundPreset.CUSTOM_IMAGE }
-        } else {
-          BackgroundPreset.entries.count { it.category == cat }
+        val count = when (cat) {
+          "All" -> BackgroundPreset.entries.count { it != BackgroundPreset.CUSTOM_IMAGE } + customScenes.size
+          "Custom" -> customScenes.size
+          else -> BackgroundPreset.entries.count { it.category == cat }
         }
         FilterChip(
           selected = selectedCat == cat,
           onClick = { selectedCat = cat },
           label = { Text("$cat ($count)", fontSize = 10.sp) },
-          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = AmberKeyframe, selectedLabelColor = StudioVoid),
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = if (cat == "Custom") EmeraldAudio else AmberKeyframe,
+            selectedLabelColor = StudioVoid,
+          ),
           modifier = Modifier.testTag("bg_cat_${cat.lowercase().replace("/", "_")}"),
         )
       }
@@ -539,6 +668,79 @@ fun ScenesToolPanel(
           onClick = { vm.setBackgroundPreset(preset, addNewClip = addNewAtPlayhead) },
         )
       }
+      if (selectedCat == "All" || selectedCat == "Custom") {
+        items(customScenes, key = { "cs_${it.id}" }) { scene ->
+          val thumb = rememberItemPreviewBitmap(
+            key = "custom_scene_${scene.id}",
+            darkBackdrop = false,
+            renderer = remember(scene) { StudioItemPreviewCache.customSceneRenderer(scene) },
+          )
+          SquarePreviewGridTile(
+            label = scene.name,
+            bitmap = thumb,
+            accent = EmeraldAudio,
+            selected = activeBg == BackgroundPreset.CUSTOM_IMAGE && activeBgEl?.mediaPath == scene.imagePath,
+            cropImage = true,
+            fallbackIcon = Icons.Default.Landscape,
+            testTag = "bg_custom_${scene.id}",
+            onDelete = { vm.deleteCustomScene(scene.id) },
+            onClick = {
+              if (addNewAtPlayhead) {
+                vm.setBackgroundPreset(BackgroundPreset.CUSTOM_IMAGE, customPath = scene.imagePath, addNewClip = true)
+              } else {
+                vm.applyCustomSceneToStage(scene)
+              }
+            },
+          )
+        }
+      }
+      item(key = "import_scene_tile") {
+        AddImportGridTile(
+          label = "Import",
+          accent = CyanElectric,
+          testTag = "btn_import_scene_tile",
+          onClick = { showImportSceneDialog = true },
+        )
+      }
+    }
+
+    if (showImportSceneDialog) {
+      AlertDialog(
+        onDismissRequest = { showImportSceneDialog = false },
+        containerColor = StudioSurfaceElevated,
+        title = { Text("Import Scene / Background", color = TextPrimary, fontSize = 15.sp) },
+        text = {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+              onClick = {
+                showImportSceneDialog = false
+                sceneImagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+              },
+              colors = ButtonDefaults.buttonColors(containerColor = CyanElectric, contentColor = StudioVoid),
+              modifier = Modifier.fillMaxWidth().testTag("btn_import_scene_img"),
+            ) {
+              Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(6.dp))
+              Text("Import Background Photo / PNG", fontSize = 12.sp)
+            }
+            OutlinedButton(
+              onClick = {
+                showImportSceneDialog = false
+                sceneZipPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+              },
+              modifier = Modifier.fillMaxWidth().testTag("btn_import_scene_zip"),
+            ) {
+              Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(6.dp))
+              Text("Import Scene Pack (.zip)", fontSize = 12.sp)
+            }
+          }
+        },
+        confirmButton = {},
+        dismissButton = {
+          TextButton(onClick = { showImportSceneDialog = false }) { Text("Cancel", color = TextSecondary) }
+        },
+      )
     }
 
     if (selectedBgEl != null) {

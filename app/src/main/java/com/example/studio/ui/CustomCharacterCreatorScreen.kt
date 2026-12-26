@@ -49,6 +49,8 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Layers
@@ -150,6 +152,29 @@ private enum class CreatorControlTab(val label: String, val icon: ImageVector) {
   BONES("Bones", Icons.Default.AccessibilityNew),
 }
 
+private enum class CreatorBoneSubTool(val label: String) {
+  MOVE("Move"),
+  ROTATE("Rotate"),
+  PART("Part"),
+}
+
+private fun matchingSlotForBone(bone: BoneId): SpriteSlot? = when (bone) {
+  BoneId.HEAD, BoneId.NECK -> SpriteSlot.HEAD
+  BoneId.TORSO -> SpriteSlot.TORSO
+  BoneId.UPPER_ARM_L -> SpriteSlot.UPPER_ARM_L
+  BoneId.LOWER_ARM_L -> SpriteSlot.LOWER_ARM_L
+  BoneId.HAND_L -> SpriteSlot.HAND_L
+  BoneId.UPPER_ARM_R -> SpriteSlot.UPPER_ARM_R
+  BoneId.LOWER_ARM_R -> SpriteSlot.LOWER_ARM_R
+  BoneId.HAND_R -> SpriteSlot.HAND_R
+  BoneId.UPPER_LEG_L -> SpriteSlot.UPPER_LEG_L
+  BoneId.LOWER_LEG_L -> SpriteSlot.LOWER_LEG_L
+  BoneId.FOOT_L -> SpriteSlot.FOOT_L
+  BoneId.UPPER_LEG_R -> SpriteSlot.UPPER_LEG_R
+  BoneId.LOWER_LEG_R -> SpriteSlot.LOWER_LEG_R
+  BoneId.FOOT_R -> SpriteSlot.FOOT_R
+}
+
 private data class BaseRigChoice(val label: String, val presetId: String?)
 
 private fun baseChoicesFor(kind: CustomCreatorKind): List<BaseRigChoice> = when (kind) {
@@ -214,6 +239,11 @@ fun CustomCharacterCreatorScreen(
   var showOverflowMenu by remember { mutableStateOf(false) }
   var activeSlot by remember { mutableStateOf(SpriteSlot.HEAD) }
   var activeTab by remember { mutableStateOf(CreatorControlTab.MOVE) }
+  var isBottomExpanded by remember { mutableStateOf(true) }
+  var boneSubTool by remember { mutableStateOf(CreatorBoneSubTool.MOVE) }
+  var boneAxisIsY by remember { mutableStateOf(false) }
+  var showBoneMenu by remember { mutableStateOf(false) }
+  var customBoneSizeIsScale by remember { mutableStateOf(false) }
   var selectedBoneId by remember { mutableStateOf(BoneId.HEAD) }
   var selectedCustomBoneId by remember { mutableStateOf<String?>(null) }
   var showAddCustomBoneDialog by remember { mutableStateOf(false) }
@@ -903,8 +933,11 @@ fun CustomCharacterCreatorScreen(
             ) {
               CreatorControlTab.entries.forEach { tab ->
                 FilterChip(
-                  selected = activeTab == tab,
-                  onClick = { activeTab = tab },
+                  selected = isBottomExpanded && activeTab == tab,
+                  onClick = {
+                    activeTab = tab
+                    isBottomExpanded = true
+                  },
                   label = { Text(tab.label, fontSize = 10.sp, maxLines = 1, softWrap = false) },
                   colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = if (tab == CreatorControlTab.BONES) VioletRig else CyanElectric,
@@ -913,6 +946,17 @@ fun CustomCharacterCreatorScreen(
                   modifier = Modifier.testTag("creator_tab_${tab.name.lowercase()}"),
                 )
               }
+            }
+            IconButton(
+              onClick = { isBottomExpanded = !isBottomExpanded },
+              modifier = Modifier.testTag("creator_panel_toggle"),
+            ) {
+              Icon(
+                if (isBottomExpanded) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
+                contentDescription = if (isBottomExpanded) "Collapse controls" else "Expand controls",
+                tint = TextSecondary,
+                modifier = Modifier.size(20.dp),
+              )
             }
             IconButton(
               onClick = {
@@ -937,8 +981,8 @@ fun CustomCharacterCreatorScreen(
             }
           }
 
-          // Active Tab Controls (only 2 compact rows — ZERO vertical scrolling!)
-          when (activeTab) {
+          // Active Tab Controls (one compact function visible at a time)
+          if (isBottomExpanded) when (activeTab) {
             CreatorControlTab.MOVE -> {
               Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1024,86 +1068,264 @@ fun CustomCharacterCreatorScreen(
               }
             }
             CreatorControlTab.BONES -> {
-              // Row 1: + Add Custom Bone + Custom Bones + Standard Bones
+              // Row 1: Compact Bone Selector dropdown + Single-function pills (Move / Rotate / Part)
               Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
               ) {
-                FilterChip(
-                  selected = false,
+                Box {
+                  FilterChip(
+                    selected = false,
+                    onClick = { showBoneMenu = true },
+                    label = {
+                      val labelTxt = activeCustomBone?.name ?: selectedBoneId.label
+                      Text(
+                        "$labelTxt ▾",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (activeCustomBone != null) AmberKeyframe else VioletRig,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                      )
+                    },
+                    modifier = Modifier.testTag("creator_bone_selector"),
+                  )
+                  DropdownMenu(
+                    expanded = showBoneMenu,
+                    onDismissRequest = { showBoneMenu = false },
+                    containerColor = StudioSurfaceElevated,
+                  ) {
+                    DropdownMenuItem(
+                      text = { Text("+ Add Custom Bone", color = EmeraldAudio, fontSize = 12.sp, fontWeight = FontWeight.Bold) },
+                      onClick = {
+                        showBoneMenu = false
+                        newBoneName = "Bone ${draft.customBones.size + 1}"
+                        newBoneParent = selectedBoneId
+                        showAddCustomBoneDialog = true
+                      },
+                    )
+                    if (draft.customBones.isNotEmpty()) {
+                      HorizontalDivider()
+                      draft.customBones.forEach { cb ->
+                        DropdownMenuItem(
+                          text = {
+                            Text(
+                              "★ ${cb.name}",
+                              color = if (selectedCustomBoneId == cb.id) AmberKeyframe else TextPrimary,
+                              fontSize = 12.sp,
+                              fontWeight = if (selectedCustomBoneId == cb.id) FontWeight.Bold else FontWeight.Normal,
+                            )
+                          },
+                          onClick = {
+                            selectedCustomBoneId = cb.id
+                            showBoneMenu = false
+                          },
+                        )
+                      }
+                    }
+                    HorizontalDivider()
+                    BoneId.entries.forEach { bone ->
+                      DropdownMenuItem(
+                        text = {
+                          Text(
+                            bone.label,
+                            color = if (selectedCustomBoneId == null && selectedBoneId == bone) VioletRig else TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = if (selectedCustomBoneId == null && selectedBoneId == bone) FontWeight.Bold else FontWeight.Normal,
+                          )
+                        },
+                        onClick = {
+                          selectedCustomBoneId = null
+                          selectedBoneId = bone
+                          showBoneMenu = false
+                        },
+                      )
+                    }
+                  }
+                }
+
+                IconButton(
                   onClick = {
                     newBoneName = "Bone ${draft.customBones.size + 1}"
                     newBoneParent = selectedBoneId
                     showAddCustomBoneDialog = true
                   },
-                  leadingIcon = {
-                    Icon(Icons.Default.Add, contentDescription = "Add custom bone", tint = StudioVoid, modifier = Modifier.size(14.dp))
-                  },
-                  label = { Text("Add Bone", fontSize = 10.sp, color = StudioVoid, fontWeight = FontWeight.Bold) },
-                  colors = FilterChipDefaults.filterChipColors(containerColor = EmeraldAudio),
                   modifier = Modifier.testTag("creator_add_custom_bone"),
-                )
-                draft.customBones.forEach { cb ->
-                  FilterChip(
-                    selected = selectedCustomBoneId == cb.id,
-                    onClick = { selectedCustomBoneId = cb.id },
-                    label = { Text(cb.name, fontSize = 10.sp, maxLines = 1) },
-                    colors = FilterChipDefaults.filterChipColors(
-                      selectedContainerColor = AmberKeyframe,
-                      selectedLabelColor = StudioVoid,
-                    ),
-                    modifier = Modifier.testTag("creator_custom_bone_${cb.id}"),
-                  )
+                ) {
+                  Icon(Icons.Default.Add, contentDescription = "Add custom bone", tint = EmeraldAudio, modifier = Modifier.size(18.dp))
                 }
-                BoneId.entries.forEach { bone ->
-                  FilterChip(
-                    selected = selectedCustomBoneId == null && selectedBoneId == bone,
-                    onClick = {
-                      selectedCustomBoneId = null
-                      selectedBoneId = bone
-                    },
-                    label = { Text(bone.label, fontSize = 10.sp, maxLines = 1) },
-                    colors = FilterChipDefaults.filterChipColors(
-                      selectedContainerColor = VioletRig,
-                      selectedLabelColor = StudioVoid,
-                    ),
-                    modifier = Modifier.testTag("creator_std_bone_${bone.name.lowercase()}"),
-                  )
+
+                Row(
+                  modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  CreatorBoneSubTool.entries.forEach { sub ->
+                    FilterChip(
+                      selected = boneSubTool == sub,
+                      onClick = { boneSubTool = sub },
+                      label = { Text(sub.label, fontSize = 10.sp, maxLines = 1) },
+                      colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = if (activeCustomBone != null) AmberKeyframe else VioletRig,
+                        selectedLabelColor = StudioVoid,
+                      ),
+                      modifier = Modifier.testTag("creator_bone_sub_${sub.name.lowercase()}"),
+                    )
+                  }
                 }
               }
 
-              // Row 2: Selected bone L/R/U/D controls (standard bone) OR custom bone editor
-              if (activeCustomBone != null) {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                  Column(modifier = Modifier.weight(1f)) {
-                    CreatorCompactSlider("Len", "${(activeCustomBone.lengthNorm * 100).roundToInt()}", activeCustomBone.lengthNorm, 0.03f..1.2f) {
-                      updateCustomBone(activeCustomBone.id, recordUndo = false) { b -> b.copy(lengthNorm = it) }
+              // Row 2: ONLY the active bone function (compact single row!)
+              when (boneSubTool) {
+                CreatorBoneSubTool.MOVE -> {
+                  val curX = activeCustomBone?.offsetXNorm ?: (draft.boneXOffsets[selectedBoneId] ?: 0f)
+                  val curY = activeCustomBone?.offsetYNorm ?: (draft.boneYOffsets[selectedBoneId] ?: 0f)
+                  val step = 0.015f
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                  ) {
+                    IconButton(
+                      onClick = {
+                        if (activeCustomBone != null) {
+                          updateCustomBone(activeCustomBone.id) { b -> b.copy(offsetXNorm = (b.offsetXNorm - step).coerceIn(-0.6f, 0.6f)) }
+                        } else updateStandardBoneOffset(selectedBoneId, dx = -step)
+                      },
+                      modifier = Modifier.testTag("creator_bone_left"),
+                    ) {
+                      Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Bone Left", tint = VioletRig, modifier = Modifier.size(18.dp))
                     }
-                    CreatorCompactSlider("Scale", "${"%.1f".format(activeCustomBone.scale)}x", activeCustomBone.scale, 0.15f..12.0f) {
-                      updateCustomBone(activeCustomBone.id, recordUndo = false) { b -> b.copy(scale = it) }
+                    IconButton(
+                      onClick = {
+                        if (activeCustomBone != null) {
+                          updateCustomBone(activeCustomBone.id) { b -> b.copy(offsetYNorm = (b.offsetYNorm - step).coerceIn(-0.6f, 0.6f)) }
+                        } else updateStandardBoneOffset(selectedBoneId, dy = -step)
+                      },
+                      modifier = Modifier.testTag("creator_bone_up"),
+                    ) {
+                      Icon(Icons.Default.ArrowUpward, contentDescription = "Bone Up", tint = VioletRig, modifier = Modifier.size(18.dp))
                     }
-                    CreatorCompactSlider("Ang", "${activeCustomBone.angleDeg.roundToInt()}°", activeCustomBone.angleDeg, -180f..180f) {
-                      updateCustomBone(activeCustomBone.id, recordUndo = false) { b -> b.copy(angleDeg = it) }
+                    IconButton(
+                      onClick = {
+                        if (activeCustomBone != null) {
+                          updateCustomBone(activeCustomBone.id) { b -> b.copy(offsetYNorm = (b.offsetYNorm + step).coerceIn(-0.6f, 0.6f)) }
+                        } else updateStandardBoneOffset(selectedBoneId, dy = step)
+                      },
+                      modifier = Modifier.testTag("creator_bone_down"),
+                    ) {
+                      Icon(Icons.Default.ArrowDownward, contentDescription = "Bone Down", tint = VioletRig, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                      onClick = {
+                        if (activeCustomBone != null) {
+                          updateCustomBone(activeCustomBone.id) { b -> b.copy(offsetXNorm = (b.offsetXNorm + step).coerceIn(-0.6f, 0.6f)) }
+                        } else updateStandardBoneOffset(selectedBoneId, dx = step)
+                      },
+                      modifier = Modifier.testTag("creator_bone_right"),
+                    ) {
+                      Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Bone Right", tint = VioletRig, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                      onClick = {
+                        if (activeCustomBone != null) {
+                          updateCustomBone(activeCustomBone.id) { b -> b.copy(offsetXNorm = 0f, offsetYNorm = 0f) }
+                        } else resetStandardBoneOffset(selectedBoneId)
+                      },
+                      modifier = Modifier.testTag("creator_bone_reset"),
+                    ) {
+                      Icon(Icons.Default.Refresh, contentDescription = "Reset Bone", tint = TextPrimary, modifier = Modifier.size(16.dp))
+                    }
+                    FilterChip(
+                      selected = !boneAxisIsY,
+                      onClick = { boneAxisIsY = false },
+                      label = { Text("X", fontSize = 10.sp) },
+                    )
+                    FilterChip(
+                      selected = boneAxisIsY,
+                      onClick = { boneAxisIsY = true },
+                      label = { Text("Y", fontSize = 10.sp) },
+                    )
+                    val axisVal = if (boneAxisIsY) curY else curX
+                    Slider(
+                      value = axisVal.coerceIn(-0.45f, 0.45f),
+                      onValueChange = { next ->
+                        if (activeCustomBone != null) {
+                          updateCustomBone(activeCustomBone.id, recordUndo = false) { b ->
+                            if (boneAxisIsY) b.copy(offsetYNorm = next) else b.copy(offsetXNorm = next)
+                          }
+                        } else {
+                          if (boneAxisIsY) updateStandardBoneOffset(selectedBoneId, dy = next - curY, recordUndo = false)
+                          else updateStandardBoneOffset(selectedBoneId, dx = next - curX, recordUndo = false)
+                        }
+                      },
+                      valueRange = -0.45f..0.45f,
+                      colors = SliderDefaults.colors(thumbColor = VioletRig, activeTrackColor = VioletRig),
+                      modifier = Modifier.weight(1f),
+                    )
+                  }
+                }
+
+                CreatorBoneSubTool.ROTATE -> {
+                  val targetSlot = matchingSlotForBone(selectedBoneId)
+                  val curDeg = if (activeCustomBone != null) {
+                    activeCustomBone.angleDeg
+                  } else if (targetSlot != null) {
+                    partFor(targetSlot).rotationDeg
+                  } else 0f
+                  fun applyDeg(nextDeg: Float, recordUndo: Boolean) {
+                    val wrapped = com.example.studio.rig.CustomRigEngine.wrapDeg(nextDeg)
+                    if (activeCustomBone != null) {
+                      updateCustomBone(activeCustomBone.id, recordUndo = recordUndo) { b -> b.copy(angleDeg = wrapped) }
+                    } else if (targetSlot != null) {
+                      updatePart(targetSlot, recordUndo = recordUndo) { p -> p.copy(rotationDeg = wrapped) }
                     }
                   }
-                  Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                  ) {
+                    TextButton(onClick = { applyDeg(curDeg - 15f, true) }) {
+                      Text("-15°", color = CyanElectric, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(onClick = { applyDeg(curDeg - 1f, true) }) {
+                      Text("-1°", color = TextPrimary, fontSize = 11.sp)
+                    }
+                    Slider(
+                      value = curDeg.coerceIn(-180f, 180f),
+                      onValueChange = { applyDeg(it, false) },
+                      valueRange = -180f..180f,
+                      colors = SliderDefaults.colors(thumbColor = AmberKeyframe, activeTrackColor = AmberKeyframe),
+                      modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { applyDeg(curDeg + 1f, true) }) {
+                      Text("+1°", color = TextPrimary, fontSize = 11.sp)
+                    }
+                    TextButton(onClick = { applyDeg(curDeg + 15f, true) }) {
+                      Text("+15°", color = CyanElectric, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                  }
+                }
+
+                CreatorBoneSubTool.PART -> {
+                  if (activeCustomBone != null) {
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                       IconButton(
                         onClick = { customBonePhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         modifier = Modifier.testTag("creator_custom_bone_png"),
                       ) {
                         Icon(Icons.Default.AddPhotoAlternate, contentDescription = "Bone PNG", tint = EmeraldAudio, modifier = Modifier.size(18.dp))
                       }
-                      IconButton(
-                        onClick = { updateCustomBone(activeCustomBone.id) { b -> b.copy(visible = !b.visible) } },
-                      ) {
+                      IconButton(onClick = { updateCustomBone(activeCustomBone.id) { b -> b.copy(flipH = !b.flipH) } }) {
+                        Icon(Icons.Default.Flip, contentDescription = "Flip bone PNG", tint = TextPrimary, modifier = Modifier.size(18.dp))
+                      }
+                      IconButton(onClick = { updateCustomBone(activeCustomBone.id) { b -> b.copy(visible = !b.visible) } }) {
                         Icon(
                           if (activeCustomBone.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
                           contentDescription = "Toggle bone visibility",
@@ -1111,21 +1333,8 @@ fun CustomCharacterCreatorScreen(
                           modifier = Modifier.size(18.dp),
                         )
                       }
-                      IconButton(
-                        onClick = {
-                          updateCustomBone(activeCustomBone.id) { b ->
-                            b.copy(layerOffset = if (b.layerOffset < 0) 1 else -1)
-                          }
-                        },
-                      ) {
+                      IconButton(onClick = { updateCustomBone(activeCustomBone.id) { b -> b.copy(layerOffset = if (b.layerOffset < 0) 1 else -1) } }) {
                         Icon(Icons.Default.Layers, contentDescription = "Front/Behind", tint = AmberKeyframe, modifier = Modifier.size(18.dp))
-                      }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                      IconButton(
-                        onClick = { updateCustomBone(activeCustomBone.id) { b -> b.copy(flipH = !b.flipH) } },
-                      ) {
-                        Icon(Icons.Default.Flip, contentDescription = "Flip bone PNG", tint = TextPrimary, modifier = Modifier.size(18.dp))
                       }
                       IconButton(
                         onClick = {
@@ -1137,57 +1346,56 @@ fun CustomCharacterCreatorScreen(
                       ) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete custom bone", tint = RoseAlert, modifier = Modifier.size(18.dp))
                       }
+                      FilterChip(
+                        selected = !customBoneSizeIsScale,
+                        onClick = { customBoneSizeIsScale = false },
+                        label = { Text("Len", fontSize = 10.sp) },
+                      )
+                      FilterChip(
+                        selected = customBoneSizeIsScale,
+                        onClick = { customBoneSizeIsScale = true },
+                        label = { Text("Size", fontSize = 10.sp) },
+                      )
+                      if (customBoneSizeIsScale) {
+                        Slider(
+                          value = activeCustomBone.scale.coerceIn(0.15f, 12.0f),
+                          onValueChange = { v -> updateCustomBone(activeCustomBone.id, recordUndo = false) { b -> b.copy(scale = v) } },
+                          valueRange = 0.15f..12.0f,
+                          modifier = Modifier.weight(1f),
+                        )
+                      } else {
+                        Slider(
+                          value = activeCustomBone.lengthNorm.coerceIn(0.03f, 1.2f),
+                          onValueChange = { v -> updateCustomBone(activeCustomBone.id, recordUndo = false) { b -> b.copy(lengthNorm = v) } },
+                          valueRange = 0.03f..1.2f,
+                          modifier = Modifier.weight(1f),
+                        )
+                      }
                     }
-                  }
-                }
-              } else {
-                val curBx = draft.boneXOffsets[selectedBoneId] ?: 0f
-                val curBy = draft.boneYOffsets[selectedBoneId] ?: 0f
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                  Column(modifier = Modifier.weight(1f)) {
-                    CreatorCompactSlider("Bone X", "${(curBx * 100).roundToInt()}", curBx, -0.45f..0.45f) {
-                      updateStandardBoneOffset(selectedBoneId, dx = it - curBx, recordUndo = false)
-                    }
-                    CreatorCompactSlider("Bone Y", "${(curBy * 100).roundToInt()}", curBy, -0.45f..0.45f) {
-                      updateStandardBoneOffset(selectedBoneId, dy = it - curBy, recordUndo = false)
-                    }
-                  }
-                  Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    IconButton(
-                      onClick = { updateStandardBoneOffset(selectedBoneId, dy = -0.015f) },
-                      modifier = Modifier.testTag("creator_bone_up"),
+                  } else {
+                    val slot = matchingSlotForBone(selectedBoneId)
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                      Icon(Icons.Default.ArrowUpward, contentDescription = "Bone Up", tint = VioletRig, modifier = Modifier.size(18.dp))
-                    }
-                    Row {
-                      IconButton(
-                        onClick = { updateStandardBoneOffset(selectedBoneId, dx = -0.015f) },
-                        modifier = Modifier.testTag("creator_bone_left"),
-                      ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Bone Left", tint = VioletRig, modifier = Modifier.size(18.dp))
+                      Text(
+                        if (slot != null) "Attached slot: ${slot.label}" else "Standard joint",
+                        fontSize = 10.sp,
+                        color = TextSecondary,
+                        modifier = Modifier.weight(1f),
+                      )
+                      if (slot != null) {
+                        FilterChip(
+                          selected = false,
+                          onClick = {
+                            activeSlot = slot
+                            activeTab = CreatorControlTab.SIZE
+                          },
+                          label = { Text("Edit Part", fontSize = 10.sp) },
+                          colors = FilterChipDefaults.filterChipColors(containerColor = CyanElectric.copy(alpha = 0.2f), labelColor = CyanElectric),
+                        )
                       }
-                      IconButton(
-                        onClick = { resetStandardBoneOffset(selectedBoneId) },
-                        modifier = Modifier.testTag("creator_bone_reset"),
-                      ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Reset Bone", tint = TextPrimary, modifier = Modifier.size(16.dp))
-                      }
-                      IconButton(
-                        onClick = { updateStandardBoneOffset(selectedBoneId, dx = 0.015f) },
-                        modifier = Modifier.testTag("creator_bone_right"),
-                      ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Bone Right", tint = VioletRig, modifier = Modifier.size(18.dp))
-                      }
-                    }
-                    IconButton(
-                      onClick = { updateStandardBoneOffset(selectedBoneId, dy = 0.015f) },
-                      modifier = Modifier.testTag("creator_bone_down"),
-                    ) {
-                      Icon(Icons.Default.ArrowDownward, contentDescription = "Bone Down", tint = VioletRig, modifier = Modifier.size(18.dp))
                     }
                   }
                 }

@@ -2449,4 +2449,52 @@ class StudioEngineUnitTest {
     assertEquals(humanBones.size, restoredRig.bones.size)
     assertEquals(BoneId.HEAD, restoredRig.bones.first { it.id == "head" }.standardRole)
   }
+
+  @Test
+  fun testBoneTranslateRotateAndCustomPropPersistence() {
+    val bone = com.example.studio.model.RigBoneNode(
+      id = "b_arm",
+      name = "Arm",
+      startXNorm = 0.40f,
+      startYNorm = 0.40f,
+      endXNorm = 0.40f,
+      endYNorm = 0.60f,
+    )
+    val origLen = kotlin.math.hypot(bone.endXNorm - bone.startXNorm, bone.endYNorm - bone.startYNorm)
+
+    // Translate moves both start & end together and preserves length
+    val moved = com.example.studio.rig.CustomRigEngine.translateBone(bone, 0.12f, -0.05f)
+    assertEquals(0.52f, moved.startXNorm, 0.001f)
+    assertEquals(0.35f, moved.startYNorm, 0.001f)
+    assertEquals(0.52f, moved.endXNorm, 0.001f)
+    assertEquals(0.55f, moved.endYNorm, 0.001f)
+
+    // Clamp keeps bone intact inside [0.01, 0.99]
+    val clamped = com.example.studio.rig.CustomRigEngine.translateBone(bone, -1.0f, 1.0f)
+    assertEquals(0.01f, clamped.startXNorm, 0.001f)
+    assertEquals(0.01f, clamped.endXNorm, 0.001f)
+    assertEquals(0.99f, clamped.endYNorm, 0.001f)
+    assertEquals(origLen, clamped.endYNorm - clamped.startYNorm, 0.001f)
+
+    // Rotate preserves bone length and updates angle accurately
+    val startDeg = com.example.studio.rig.CustomRigEngine.boneAngleDeg(bone)
+    assertEquals(90f, startDeg, 0.1f)
+    val rotated = com.example.studio.rig.CustomRigEngine.rotateBoneBy(bone, -90f)
+    assertEquals(bone.startXNorm, rotated.startXNorm, 0.0001f)
+    assertEquals(bone.startYNorm, rotated.startYNorm, 0.0001f)
+    assertEquals(0f, com.example.studio.rig.CustomRigEngine.boneAngleDeg(rotated), 0.2f)
+    val rotLen = kotlin.math.hypot(rotated.endXNorm - rotated.startXNorm, rotated.endYNorm - rotated.startYNorm)
+    assertEquals(origLen, rotLen, 0.001f)
+
+    // CustomPropRepository JSON round-trip
+    val props = listOf(
+      com.example.studio.model.CustomPropTemplate(id = "p1", name = "Matka", imagePath = "/files/custom_props/p1.png", createdAtMs = 12345L),
+      com.example.studio.model.CustomPropTemplate(id = "p2", name = "Tree Cutout", imagePath = "/files/custom_props/p2.png", createdAtMs = 67890L),
+    )
+    val json = com.example.studio.data.CustomPropRepository.serializePropsJson(props)
+    val restoredProps = com.example.studio.data.CustomPropRepository.deserializePropsJson(json)
+    assertEquals(2, restoredProps.size)
+    assertEquals("Matka", restoredProps[0].name)
+    assertEquals("/files/custom_props/p2.png", restoredProps[1].imagePath)
+  }
 }
