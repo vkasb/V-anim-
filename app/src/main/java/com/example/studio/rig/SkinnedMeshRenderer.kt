@@ -63,11 +63,12 @@ object SkinnedMeshRenderer {
     val waistMidX = (uLegL.startX + uLegR.startX) * 0.5f
     val waistMidY = (uLegL.startY + uLegR.startY) * 0.5f
 
-    val sideSign = if (rig.flipX != part.flipH) -1f else 1f
+    val rigFlipSign = if (rig.flipX) -1f else 1f
+    val partFlipSign = if (part.flipH) -1f else 1f
     val rotRad = part.rotationDeg * (PI.toFloat() / 180f)
     val cosR = cos(rotRad)
     val sinR = sin(rotRad)
-    val shiftX = part.offsetXNorm * charHeightPx * 0.45f * (if (rig.flipX) -1f else 1f)
+    val shiftX = part.offsetXNorm * charHeightPx * 0.45f * rigFlipSign
     val shiftY = part.offsetYNorm * charHeightPx * 0.45f
 
     val kneeV = (avgThigh / legSpan).coerceIn(0.38f, 0.62f)
@@ -92,23 +93,23 @@ object SkinnedMeshRenderer {
 
       for (c in 0..cols) {
         val u = c.toFloat() / cols.toFloat()
-        val xFromMid = (u - part.pivotX) * drawW
+        val xFromMid = (u - part.pivotX) * drawW * partFlipSign
 
         val restX = xFromMid * cosR - yFromWaist * sinR
         val restY = xFromMid * sinR + yFromWaist * cosR
 
-        val acrossL = restX - (uLegCenterL - part.pivotX) * drawW
-        val acrossR = restX - (uLegCenterR - part.pivotX) * drawW
+        val acrossL = restX - (uLegCenterL - part.pivotX) * drawW * partFlipSign
+        val acrossR = restX - (uLegCenterR - part.pivotX) * drawW * partFlipSign
 
-        val (lxThigh, lyThigh) = projectAlongBone(uLegL, restY, acrossL, sideSign)
-        val (lxShin, lyShin) = projectAlongBone(lLegL, restY - thighLenL, acrossL, sideSign)
-        val (lxFoot, lyFoot) = projectAlongBone(footL, restY - thighLenL - shinLenL, acrossL, sideSign)
+        val (lxThigh, lyThigh) = projectAlongBone(uLegL, restY, acrossL, rigFlipSign)
+        val (lxShin, lyShin) = projectAlongBone(lLegL, restY - thighLenL, acrossL, rigFlipSign)
+        val (lxFoot, lyFoot) = projectAlongBone(footL, restY - thighLenL - shinLenL, acrossL, rigFlipSign)
         val lx = lerp(lerp(lxThigh, lxShin, thighToShin), lxFoot, shinToFoot * 0.45f)
         val ly = lerp(lerp(lyThigh, lyShin, thighToShin), lyFoot, shinToFoot * 0.45f)
 
-        val (rxThigh, ryThigh) = projectAlongBone(uLegR, restY, acrossR, sideSign)
-        val (rxShin, ryShin) = projectAlongBone(lLegR, restY - thighLenR, acrossR, sideSign)
-        val (rxFoot, ryFoot) = projectAlongBone(footR, restY - thighLenR - shinLenR, acrossR, sideSign)
+        val (rxThigh, ryThigh) = projectAlongBone(uLegR, restY, acrossR, rigFlipSign)
+        val (rxShin, ryShin) = projectAlongBone(lLegR, restY - thighLenR, acrossR, rigFlipSign)
+        val (rxFoot, ryFoot) = projectAlongBone(footR, restY - thighLenR - shinLenR, acrossR, rigFlipSign)
         val rx = lerp(lerp(rxThigh, rxShin, thighToShin), rxFoot, shinToFoot * 0.45f)
         val ry = lerp(lerp(ryThigh, ryShin, thighToShin), ryFoot, shinToFoot * 0.45f)
 
@@ -118,7 +119,7 @@ object SkinnedMeshRenderer {
         val legsX = lx * wL + rx * wR
         val legsY = ly * wL + ry * wR
 
-        val pinX = waistMidX + restX * sideSign
+        val pinX = waistMidX + restX * rigFlipSign
         val pinY = waistMidY + restY
 
         val outX = lerp(pinX, legsX, hipFollow) + shiftX
@@ -190,11 +191,12 @@ object SkinnedMeshRenderer {
     val drawH = totalLen * 1.12f * scale
     val drawW = drawH * bmpAspect.coerceIn(0.18f, 2.2f)
 
-    val sideSign = if (rig.flipX != part.flipH) -1f else 1f
+    val rigFlipSign = if (rig.flipX) -1f else 1f
+    val partFlipSign = if (part.flipH) -1f else 1f
     val rotRad = part.rotationDeg * (PI.toFloat() / 180f)
     val cosR = cos(rotRad)
     val sinR = sin(rotRad)
-    val shiftX = part.offsetXNorm * charHeightPx * 0.45f * (if (rig.flipX) -1f else 1f)
+    val shiftX = part.offsetXNorm * charHeightPx * 0.45f * rigFlipSign
     val shiftY = part.offsetYNorm * charHeightPx * 0.45f
 
     val vMid = (len1 / totalLen).coerceIn(0.28f, 0.54f)
@@ -211,14 +213,14 @@ object SkinnedMeshRenderer {
 
       for (c in 0..cols) {
         val u = c.toFloat() / cols.toFloat()
-        val xFromPivot = (u - part.pivotX) * drawW
+        val xFromPivot = (u - part.pivotX) * drawW * partFlipSign
 
         val restX = xFromPivot * cosR - yFromPivot * sinR
         val restY = xFromPivot * sinR + yFromPivot * cosR
 
-        val (x1, y1) = projectAlongBone(upper, restY, restX, sideSign)
-        val (x2, y2) = projectAlongBone(lower, restY - len1, restX, sideSign)
-        val (x3, y3) = projectAlongBone(tip, restY - len1 - len2, restX, sideSign)
+        val (x1, y1) = projectAlongBone(upper, restY, restX, rigFlipSign)
+        val (x2, y2) = projectAlongBone(lower, restY - len1, restX, rigFlipSign)
+        val (x3, y3) = projectAlongBone(tip, restY - len1 - len2, restX, rigFlipSign)
 
         val bx = lerp(lerp(x1, x2, w12), x3, w23)
         val by = lerp(lerp(y1, y2, w12), y3, w23)
@@ -317,11 +319,12 @@ object SkinnedMeshRenderer {
     val cosT = cos(torsoTiltRad)
     val sinT = sin(torsoTiltRad)
 
-    val sideSign = if (rig.flipX != part.flipH) -1f else 1f
+    val rigFlipSign = if (rig.flipX) -1f else 1f
+    val partFlipSign = if (part.flipH) -1f else 1f
     val rotRad = part.rotationDeg * (PI.toFloat() / 180f)
     val cosR = cos(rotRad)
     val sinR = sin(rotRad)
-    val shiftX = part.offsetXNorm * charHeightPx * 0.45f * (if (rig.flipX) -1f else 1f)
+    val shiftX = part.offsetXNorm * charHeightPx * 0.45f * rigFlipSign
     val shiftY = part.offsetYNorm * charHeightPx * 0.45f
 
     val vElbow = (avgUpper / armSpan).coerceIn(0.30f, 0.54f)
@@ -341,27 +344,27 @@ object SkinnedMeshRenderer {
 
       for (c in 0..cols) {
         val u = c.toFloat() / cols.toFloat()
-        val xFromPivot = (u - part.pivotX) * drawW
+        val xFromPivot = (u - part.pivotX) * drawW * partFlipSign
 
         val restX = xFromPivot * cosR - yFromPivot * sinR
         val restY = xFromPivot * sinR + yFromPivot * cosR
 
-        val acrossL = restX - (uArmCenterL - part.pivotX) * drawW
-        val acrossR = restX - (uArmCenterR - part.pivotX) * drawW
+        val acrossL = restX - (uArmCenterL - part.pivotX) * drawW * partFlipSign
+        val acrossR = restX - (uArmCenterR - part.pivotX) * drawW * partFlipSign
 
-        val (lx1, ly1) = projectAlongBone(leftU, restY, acrossL, sideSign)
-        val (lx2, ly2) = projectAlongBone(leftL, restY - uLenL, acrossL, sideSign)
-        val (lx3, ly3) = projectAlongBone(leftH, restY - uLenL - lLenL, acrossL, sideSign)
+        val (lx1, ly1) = projectAlongBone(leftU, restY, acrossL, rigFlipSign)
+        val (lx2, ly2) = projectAlongBone(leftL, restY - uLenL, acrossL, rigFlipSign)
+        val (lx3, ly3) = projectAlongBone(leftH, restY - uLenL - lLenL, acrossL, rigFlipSign)
         val lx = lerp(lerp(lx1, lx2, w12), lx3, w23)
         val ly = lerp(lerp(ly1, ly2, w12), ly3, w23)
 
-        val (rx1, ry1) = projectAlongBone(rightU, restY, acrossR, sideSign)
-        val (rx2, ry2) = projectAlongBone(rightL, restY - uLenR, acrossR, sideSign)
-        val (rx3, ry3) = projectAlongBone(rightH, restY - uLenR - lLenR, acrossR, sideSign)
+        val (rx1, ry1) = projectAlongBone(rightU, restY, acrossR, rigFlipSign)
+        val (rx2, ry2) = projectAlongBone(rightL, restY - uLenR, acrossR, rigFlipSign)
+        val (rx3, ry3) = projectAlongBone(rightH, restY - uLenR - lLenR, acrossR, rigFlipSign)
         val rx = lerp(lerp(rx1, rx2, w12), rx3, w23)
         val ry = lerp(lerp(ry1, ry2, w12), ry3, w23)
 
-        val scaledRestX = restX * sideSign
+        val scaledRestX = restX * rigFlipSign
         val pinX = shoulderMidX + (scaledRestX * cosT - restY * sinT)
         val pinY = shoulderMidY + (scaledRestX * sinT + restY * cosT)
 

@@ -101,14 +101,36 @@ object VectorCharacterRenderer {
     showIkHandles: Boolean,
     selectedBone: BoneId? = null,
     boneZOffsets: Map<BoneId, Int> = emptyMap(),
+    sourcePose: SkeletonPose? = null,
+    timeMs: Long = 0L,
   ) {
+    val alphaInt = (255 * opacity).toInt().coerceIn(0, 255)
+    if (alphaInt == 0) return
+
+    val activeCustomRig = style.customRig?.takeIf { it.isActive() }
+    if (activeCustomRig != null) {
+      CustomRigEngine.drawCustomRigCharacter(
+        canvas = canvas,
+        def = activeCustomRig,
+        charHeightPx = charHeightPx,
+        anchorX = anchorX,
+        anchorY = anchorY,
+        alphaInt = alphaInt,
+        flipX = rig.flipX,
+        pose = sourcePose,
+        timeMs = timeMs,
+      )
+      if (showIkHandles) {
+        drawIkHandlesOverlay(canvas, rig, charHeightPx, selectedBone)
+      }
+      return
+    }
+
     val customRig = CustomSpriteSheetCache.getParts(
       path = style.customSpriteSheetPath,
       customCrops = style.customSpriteCrops,
       asSingleBody = style.customPngAsSingleBody,
     )
-    val alphaInt = (255 * opacity).toInt().coerceIn(0, 255)
-    if (alphaInt == 0) return
 
     if (style.customBones.isNotEmpty()) {
       drawCustomBones(canvas, rig, style.customBones.filter { it.layerOffset < 0 }, charHeightPx, alphaInt)
@@ -298,8 +320,8 @@ object VectorCharacterRenderer {
     }
     if (rig.flipX) canvas.scale(-1f, 1f)
     canvas.translate(shiftX, shiftY)
-    if (part.flipH) canvas.scale(-1f, 1f)
     canvas.rotate(part.rotationDeg)
+    if (part.flipH) canvas.scale(-1f, 1f)
 
     when (slot) {
       SpriteSlot.EYES -> {

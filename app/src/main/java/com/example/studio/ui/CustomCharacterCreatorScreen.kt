@@ -561,6 +561,12 @@ fun CustomCharacterCreatorScreen(
               .pointerInput(activeSlot, activeTab, selectedBoneId, selectedCustomBoneId) {
                 detectTransformGestures { _, pan, zoom, rotation ->
                   if (pan == Offset.Zero && zoom == 1f && rotation == 0f) return@detectTransformGestures
+                  fun wrapDeg(deg: Float): Float {
+                    var a = deg
+                    while (a > 180f) a -= 360f
+                    while (a < -180f) a += 360f
+                    return a
+                  }
                   val canvasH = size.height.coerceAtLeast(1).toFloat()
                   val curDraft = latestDraft
                   if (activeTab == CreatorControlTab.BONES) {
@@ -574,7 +580,7 @@ fun CustomCharacterCreatorScreen(
                             offsetYNorm = (cb.offsetYNorm + pan.y / boneNormDiv).coerceIn(-2.5f, 2.5f),
                             lengthNorm = (cb.lengthNorm * zoom).coerceIn(0.03f, 1.2f),
                             scale = if (cb.hasCustomPng()) (cb.scale * zoom).coerceIn(0.15f, 12.0f) else cb.scale,
-                            angleDeg = (cb.angleDeg + rotation).coerceIn(-180f, 180f),
+                            angleDeg = wrapDeg(cb.angleDeg + rotation),
                           )
                         }
                       }
@@ -595,7 +601,7 @@ fun CustomCharacterCreatorScreen(
                         val curPart = curDraft.parts.firstOrNull { it.slot == matchingSlot } ?: CustomPartAttachment(slot = matchingSlot)
                         val updPart = curPart.copy(
                           scale = (curPart.scale * zoom).coerceIn(0.15f, 12.0f),
-                          rotationDeg = (curPart.rotationDeg + rotation).coerceIn(-180f, 180f),
+                          rotationDeg = wrapDeg(curPart.rotationDeg + rotation),
                         )
                         nextParts = curDraft.parts.filterNot { it.slot == matchingSlot } + updPart
                       }
@@ -611,7 +617,7 @@ fun CustomCharacterCreatorScreen(
                       offsetXNorm = (curPart.offsetXNorm + pan.x / normDiv).coerceIn(-2.5f, 2.5f),
                       offsetYNorm = (curPart.offsetYNorm + pan.y / normDiv).coerceIn(-2.5f, 2.5f),
                       scale = (curPart.scale * zoom).coerceIn(0.15f, 12.0f),
-                      rotationDeg = (curPart.rotationDeg + rotation).coerceIn(-180f, 180f),
+                      rotationDeg = wrapDeg(curPart.rotationDeg + rotation),
                     )
                     pushHistory(curDraft.copy(parts = curDraft.parts.filterNot { it.slot == activeSlot } + upd), recordUndo = false)
                   }

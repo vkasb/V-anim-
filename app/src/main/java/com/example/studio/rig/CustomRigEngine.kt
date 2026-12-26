@@ -1,0 +1,582 @@
+package com.example.studio.rig
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.RectF
+import com.example.studio.model.BoneId
+import com.example.studio.model.CustomRigDefinition
+import com.example.studio.model.CustomRigMode
+import com.example.studio.model.RigBoneNode
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+
+data class SolvedRigBone(
+  val node: RigBoneNode,
+  val restStartX: Float,
+  val restStartY: Float,
+  val restEndX: Float,
+  val restEndY: Float,
+  val worldStartX: Float,
+  val worldStartY: Float,
+  val worldEndX: Float,
+  val worldEndY: Float,
+  val restAngleRad: Float,
+  val worldAngleRad: Float,
+  val deltaAngleRad: Float,
+)
+
+sealed interface RigHitResult {
+  data class StartHandle(val boneId: String) : RigHitResult
+  data class EndHandle(val boneId: String) : RigHitResult
+  data class BoneBody(val boneId: String) : RigHitResult
+}
+
+/**
+ * Freeform user-authored bone rig engine supporting both:
+ * 1. **Full-Body PNG mode:** smooth 2D Linear Blend Skinning via [Canvas.drawBitmapMesh] over any
+ *    arbitrary parent-child bone tree.
+ * 2. **Multi-Part PNG mode:** individual PNG parts attached to any bone, inheriting full forward
+ *    kinematics from parent bones.
+ */
+object CustomRigEngine {
+
+  private const val DEG_TO_RAD = PI.toFloat() / 180f
+  private const val RAD_TO_DEG = 180f / PI.toFloat()
+
+  fun wrapDeg(deg: Float): Float {
+    var a = deg
+    while (a > 180f) a -= 360f
+    while (a < -180f) a += 360f
+    return a
+  }
+
+  /** Computes the character frame rect inside the stage given bottom-center anchor & height. */
+  fun computeRigFrame(
+    anchorX: Float,
+    anchorY: Float,
+    charHeightPx: Float,
+    aspect: Float,
+  ): RectF {
+    val safeH = charHeightPx.coerceAtLeast(32f)
+    val safeAspect = aspect.coerceIn(0.32f, 2.2f)
+    val drawW = safeH * safeAspect
+    return RectF(
+      anchorX - drawW * 0.5f,
+      anchorY - safeH,
+      anchorX + drawW * 0.5f,
+      anchorY,
+    )
+  }
+
+  /**
+   * Solves forward kinematics for an arbitrary parent->child [RigBoneNode] hierarchy.
+   * Rest pose sits in [frame] (`0..1` normalized coords). If [pose] is supplied, bones with a
+   * [RigBoneNode.standardRole] smoothly inherit animation angles; [testRotOffsetsDeg] adds
+   * direct manual rotation per bone ID (used in the Custom Rig Editor Pose Test mode).
+   */
+  fun solveWorldBones(
+    def: CustomRigDefinition,
+    frame: RectF,
+    flipX: Boolean = false,
+    pose: SkeletonPose? = null,
+    testRotOffsetsDeg: Map<String, Float> = emptyMap(),
+    timeMs: Long = 0L,
+  ): Map<String, SolvedRigBone> {
+    if (def.bones.isEmpty()) return emptyMap()
+    val byId = def.bones.associateBy { it.id }
+    val solved = LinkedHashMap<String, SolvedRigBone>(def.bones.size)
+    val visiting = HashSet<String>()
+    val frameW = frame.width().coerceAtLeast(16f)
+    val frameH = frame.height().coerceAtLeast(16f)
+    val midX = frame.centerX()
+
+    fun restPt(nx: Float, ny: Float): Pair<Float, Float> {
+      val rx = frame.left + nx * frameW
+      val ry = frame.top + ny * frameH
+      return (if (flipX) midX - (rx - midX) else rx) to ry
+    }
+
+    fun localAnimDeltaRad(node: RigBoneNode): Float {
+      val manualDeg = testRotOffsetsDeg[node.id] ?: 0f
+      val poseDeg = if (pose != null && node.standardRole != null) {
+        when (node.standardRole) {
+          BoneId.TORSO -> pose.torsoAngleDeg * 0.65f
+          BoneId.NECK -> pose.headAngleDeg * 0.30f
+          BoneId.HEAD -> pose.headAngleDeg * 0.65f
+          BoneId.UPPER_ARM_L -> pose.upperArmLDeg
+          BoneId.LOWER_ARM_L -> pose.lowerArmLDeg
+          BoneId.HAND_L -> pose.handLDeg * 0.7f
+          BoneId.UPPER_ARM_R -> pose.upperArmRDeg
+          BoneId.LOWER_ARM_R -> pose.lowerArmRDeg
+          BoneId.HAND_R -> pose.handRDeg * 0.7f
+          BoneId.UPPER_LEG_L -> pose.upperLegLDeg
+          BoneId.LOWER_LEG_L -> pose.lowerLegLDeg
+          BoneId.FOOT_L -> pose.footLDeg * 0.6f
+          BoneId.UPPER_LEG_R -> pose.upperLegRDeg
+          BoneId.LOWER_LEG_R -> pose.lowerLegRDeg
+          BoneId.FOOT_R -> pose.footRDeg * 0.6f
+        }
+      } else if (pose != null && node.parentId != null) {
+        // Extra custom bones (tails, capes, wings, braids) gently sway during animation
+        val sway = sin((timeMs * 0.004f) + node.id.hashCode() * 0.13f) * 6f
+        sway
+      } else 0f
+      val rawDeg = manualDeg + poseDeg
+      return (if (flipX) -rawDeg else rawDeg) * DEG_TO_RAD
+    }
+
+    fun solveOne(node: RigBoneNode): SolvedRigBone {
+      solved[node.id]?.let { return it }
+      if (!visiting.add(node.id)) {
+        // Guard against accidental cycles in parent links
+        val (rsx, rsy) = restPt(node.startXNorm, node.startYNorm)
+        val (rex, rey) = restPt(node.endXNorm, node.endYNorm)
+        val ra = atan2(rey - rsy, rex - rsx)
+        return SolvedRigBone(node, rsx, rsy, rex, rey, rsx, rsy, rex, rey, ra, ra, 0f)
+      }
+
+      val (rsx, rsy) = restPt(node.startXNorm, node.startYNorm)
+      val (rex, rey) = restPt(node.endXNorm, node.endYNorm)
+      val restDx = rex - rsx
+      val restDy = rey - rsy
+      val restAngle = atan2(restDy, restDx)
+
+      val parent = node.parentId?.let { byId[it] }?.let { solveOne(it) }
+      val hipBobY = if (pose != null && parent == null) pose.hipOffsetY * frameH * 0.55f else 0f
+      val hipBobX = if (pose != null && parent == null) pose.hipOffsetX * frameW * (if (flipX) -0.45f else 0.45f) else 0f
+
+      val wsx: Float
+      val wsy: Float
+      val inheritedDelta: Float
+      if (parent == null) {
+        wsx = rsx + hipBobX
+        wsy = rsy + hipBobY
+        inheritedDelta = 0f
+      } else {
+        // Rigidly transform rest start by parent's transform (translation + deltaAngle around parent rest start)
+        val relX = rsx - parent.restStartX
+        val relY = rsy - parent.restStartY
+        val cp = cos(parent.deltaAngleRad)
+        val sp = sin(parent.deltaAngleRad)
+        wsx = parent.worldStartX + (relX * cp - relY * sp)
+        wsy = parent.worldStartY + (relX * sp + relY * cp)
+        inheritedDelta = parent.deltaAngleRad
+      }
+
+      val totalDelta = inheritedDelta + localAnimDeltaRad(node)
+      val cd = cos(totalDelta)
+      val sd = sin(totalDelta)
+      val wex = wsx + (restDx * cd - restDy * sd)
+      val wey = wsy + (restDx * sd + restDy * cd)
+      val worldAngle = atan2(wey - wsy, wex - wsx)
+
+      val res = SolvedRigBone(
+        node = node,
+        restStartX = rsx,
+        restStartY = rsy,
+        restEndX = rex,
+        restEndY = rey,
+        worldStartX = wsx,
+        worldStartY = wsy,
+        worldEndX = wex,
+        worldEndY = wey,
+        restAngleRad = restAngle,
+        worldAngleRad = worldAngle,
+        deltaAngleRad = totalDelta,
+      )
+      visiting.remove(node.id)
+      solved[node.id] = res
+      return res
+    }
+
+    def.bones.forEach { solveOne(it) }
+    return solved
+  }
+
+  /**
+   * Pure-math 2D Linear Blend Skinning vertex generator for Full-Body PNGs.
+   * Uses smooth inverse-distance falloff to each bone segment scaled by [RigBoneNode.influenceNorm].
+   */
+  fun computeCustomRigMeshVertices(
+    def: CustomRigDefinition,
+    solved: Map<String, SolvedRigBone>,
+    frame: RectF,
+    cols: Int = def.meshCols.coerceIn(6, 24),
+    rows: Int = def.meshRows.coerceIn(8, 28),
+  ): FloatArray? {
+    val boneList = def.bones.mapNotNull { solved[it.id] }
+    if (boneList.isEmpty()) return null
+
+    val frameW = frame.width().coerceAtLeast(16f)
+    val frameH = frame.height().coerceAtLeast(16f)
+    val maxDim = maxOf(frameW, frameH)
+    val verts = FloatArray((cols + 1) * (rows + 1) * 2)
+    val weights = FloatArray(boneList.size)
+    var idx = 0
+
+    for (r in 0..rows) {
+      val v = r.toFloat() / rows.toFloat()
+      val py = frame.top + v * frameH
+      for (c in 0..cols) {
+        val u = c.toFloat() / cols.toFloat()
+        val px = frame.left + u * frameW
+
+        var wSum = 0f
+        for (i in boneList.indices) {
+          val b = boneList[i]
+          val d = pointToSegmentDist(px, py, b.restStartX, b.restStartY, b.restEndX, b.restEndY)
+          val radius = (b.node.influenceNorm.coerceIn(0.05f, 0.90f) * maxDim).coerceAtLeast(12f)
+          // Smooth Gaussian-like inverse weight with strong locality near the bone
+          val normD = d / radius
+          val w = 1f / (0.04f + normD * normD * normD * normD + normD * normD)
+          weights[i] = w
+          wSum += w
+        }
+
+        if (wSum <= 0.00001f) {
+          verts[idx++] = px
+          verts[idx++] = py
+        } else {
+          var ox = 0f
+          var oy = 0f
+          for (i in boneList.indices) {
+            val w = weights[i] / wSum
+            val b = boneList[i]
+            val rx = px - b.restStartX
+            val ry = py - b.restStartY
+            val cd = cos(b.deltaAngleRad)
+            val sd = sin(b.deltaAngleRad)
+            val tx = b.worldStartX + (rx * cd - ry * sd)
+            val ty = b.worldStartY + (rx * sd + ry * cd)
+            ox += tx * w
+            oy += ty * w
+          }
+          verts[idx++] = ox
+          verts[idx++] = oy
+        }
+      }
+    }
+    return verts
+  }
+
+  /**
+   * Renders a Custom Rig character on Android [Canvas] — Full-Body skinned mesh and/or
+   * bone-attached Multi-Part PNGs sorted by [RigBoneNode.layerOrder].
+   */
+  fun drawCustomRigCharacter(
+    canvas: Canvas,
+    def: CustomRigDefinition,
+    charHeightPx: Float,
+    anchorX: Float,
+    anchorY: Float,
+    alphaInt: Int,
+    flipX: Boolean = false,
+    pose: SkeletonPose? = null,
+    testRotOffsetsDeg: Map<String, Float> = emptyMap(),
+    timeMs: Long = 0L,
+  ): Pair<RectF, Map<String, SolvedRigBone>> {
+    val fullBmp: Bitmap? = if (!def.fullBodyImagePath.isNullOrBlank()) {
+      CustomSpriteSheetCache.loadPartBitmap(def.fullBodyImagePath)
+    } else null
+
+    val aspect = if (fullBmp != null) {
+      (fullBmp.width.toFloat() / fullBmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.35f, 2.0f)
+    } else {
+      0.85f
+    }
+
+    val frame = computeRigFrame(anchorX, anchorY, charHeightPx, aspect)
+    val solved = solveWorldBones(def, frame, flipX, pose, testRotOffsetsDeg, timeMs)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = alphaInt }
+
+    // 1. Draw behind-body multi-part PNGs (layerOrder < 0)
+    def.bones
+      .filter { it.visible && it.hasPartPng() && it.layerOrder < 0 }
+      .sortedBy { it.layerOrder }
+      .forEach { node ->
+        solved[node.id]?.let { sb -> drawBoneAttachedPart(canvas, sb, charHeightPx, flipX, paint) }
+      }
+
+    // 2. Draw Full-Body smooth skinned mesh PNG
+    if (fullBmp != null && def.mode == CustomRigMode.FULL_BODY) {
+      val cols = def.meshCols.coerceIn(6, 24)
+      val rows = def.meshRows.coerceIn(8, 28)
+      val verts = computeCustomRigMeshVertices(def, solved, frame, cols, rows)
+      if (verts != null) {
+        // Flip texture UV horizontally when flipX is true by mirroring the vertex grid columns
+        if (flipX) {
+          val stride = (cols + 1) * 2
+          for (r in 0..rows) {
+            val rowOff = r * stride
+            for (c in 0 until (cols + 1) / 2) {
+              val iL = rowOff + c * 2
+              val iR = rowOff + (cols - c) * 2
+              val tx = verts[iL]; val ty = verts[iL + 1]
+              verts[iL] = verts[iR]; verts[iL + 1] = verts[iR + 1]
+              verts[iR] = tx; verts[iR + 1] = ty
+            }
+          }
+        }
+        canvas.drawBitmapMesh(fullBmp, cols, rows, verts, 0, null, 0, paint)
+      } else {
+        canvas.save()
+        if (flipX) {
+          canvas.translate(frame.centerX(), 0f)
+          canvas.scale(-1f, 1f)
+          canvas.translate(-frame.centerX(), 0f)
+        }
+        canvas.drawBitmap(fullBmp, null, frame, paint)
+        canvas.restore()
+      }
+    }
+
+    // 3. Draw front / main multi-part PNGs (layerOrder >= 0)
+    def.bones
+      .filter { it.visible && it.hasPartPng() && it.layerOrder >= 0 }
+      .sortedBy { it.layerOrder }
+      .forEach { node ->
+        solved[node.id]?.let { sb -> drawBoneAttachedPart(canvas, sb, charHeightPx, flipX, paint) }
+      }
+
+    return frame to solved
+  }
+
+  private fun drawBoneAttachedPart(
+    canvas: Canvas,
+    sb: SolvedRigBone,
+    charHeightPx: Float,
+    flipX: Boolean,
+    paint: Paint,
+  ) {
+    val node = sb.node
+    val bmp = CustomSpriteSheetCache.loadPartBitmap(node.partImagePath) ?: return
+    val boneLen = hypot(sb.worldEndX - sb.worldStartX, sb.worldEndY - sb.worldStartY).coerceAtLeast(12f)
+    val bmpAspect = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.18f, 4.0f)
+    val drawH = boneLen * 1.25f * node.partScale.coerceIn(0.15f, 12.0f)
+    val drawW = drawH * bmpAspect
+    val angleDeg = sb.worldAngleRad * RAD_TO_DEG
+
+    canvas.save()
+    canvas.translate(sb.worldStartX, sb.worldStartY)
+    // Align bone's downward axis (+Y) with worldEnd direction
+    canvas.rotate(angleDeg - 90f)
+    if (flipX) canvas.scale(-1f, 1f)
+    // Rotate BEFORE partFlipH so pinch-rotate always matches finger direction!
+    canvas.rotate(node.partRotationDeg)
+    if (node.partFlipH) canvas.scale(-1f, 1f)
+    val left = -drawW * node.partPivotX
+    val right = drawW * (1f - node.partPivotX)
+    val top = -drawH * node.partPivotY
+    val bottom = drawH * (1f - node.partPivotY)
+    canvas.drawBitmap(bmp, null, RectF(left, top, right, bottom), paint)
+    canvas.restore()
+  }
+
+  /** Draws bone lines, parent-child dashes, start/end draggable joints, and influence circle. */
+  fun drawCustomRigOverlay(
+    canvas: Canvas,
+    def: CustomRigDefinition,
+    frame: RectF,
+    solved: Map<String, SolvedRigBone>,
+    selectedBoneId: String?,
+    showInfluence: Boolean,
+  ) {
+    val maxDim = maxOf(frame.width(), frame.height()).coerceAtLeast(32f)
+    val lineStroke = (maxDim * 0.0085f).coerceIn(2.5f, 6f)
+
+    val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeWidth = 2f
+      color = Color.argb(90, 148, 163, 184)
+      pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+    }
+    canvas.drawRect(frame, framePaint)
+
+    val linkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeWidth = (lineStroke * 0.65f).coerceAtLeast(1.6f)
+      color = Color.argb(145, 192, 132, 252)
+      pathEffect = DashPathEffect(floatArrayOf(8f, 6f), 0f)
+    }
+
+    val bonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeCap = Paint.Cap.ROUND
+      strokeWidth = lineStroke
+      color = Color.argb(215, 226, 232, 240)
+    }
+    val selBonePaint = Paint(bonePaint).apply {
+      strokeWidth = lineStroke * 1.45f
+      color = Color.rgb(34, 211, 238)
+    }
+    val startDotFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.FILL
+      color = Color.rgb(34, 211, 238)
+    }
+    val endDotFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.FILL
+      color = Color.rgb(251, 191, 36)
+    }
+    val dotOutline = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeWidth = (lineStroke * 0.65f).coerceAtLeast(2f)
+      color = Color.rgb(15, 23, 42)
+    }
+    val infFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.FILL
+      color = Color.argb(34, 34, 211, 238)
+    }
+    val infStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      style = Paint.Style.STROKE
+      strokeWidth = 2f
+      color = Color.argb(135, 34, 211, 238)
+      pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+    }
+    val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.rgb(248, 250, 252)
+      textSize = (maxDim * 0.032f).coerceIn(18f, 30f)
+      setShadowLayer(4f, 0f, 2f, Color.BLACK)
+    }
+
+    // Draw influence ring for selected bone in Full-Body mode
+    if (showInfluence && selectedBoneId != null) {
+      solved[selectedBoneId]?.let { sb ->
+        val mx = (sb.worldStartX + sb.worldEndX) * 0.5f
+        val my = (sb.worldStartY + sb.worldEndY) * 0.5f
+        val r = (sb.node.influenceNorm.coerceIn(0.05f, 0.90f) * maxDim)
+        canvas.drawCircle(mx, my, r, infFill)
+        canvas.drawCircle(mx, my, r, infStroke)
+      }
+    }
+
+    // Draw parent->child connector dashes first
+    def.bones.forEach { node ->
+      val pId = node.parentId ?: return@forEach
+      val p = solved[pId] ?: return@forEach
+      val c = solved[node.id] ?: return@forEach
+      if (hypot(c.worldStartX - p.worldEndX, c.worldStartY - p.worldEndY) > 6f) {
+        canvas.drawLine(p.worldEndX, p.worldEndY, c.worldStartX, c.worldStartY, linkPaint)
+      }
+    }
+
+    // Draw bone shafts & handles
+    def.bones.forEach { node ->
+      val sb = solved[node.id] ?: return@forEach
+      val isSel = node.id == selectedBoneId
+      canvas.drawLine(sb.worldStartX, sb.worldStartY, sb.worldEndX, sb.worldEndY, if (isSel) selBonePaint else bonePaint)
+
+      val sr = if (isSel) (maxDim * 0.025f).coerceIn(9f, 18f) else (maxDim * 0.017f).coerceIn(6f, 12f)
+      val er = if (isSel) (maxDim * 0.023f).coerceIn(8f, 16f) else (maxDim * 0.015f).coerceIn(5.5f, 11f)
+      canvas.drawCircle(sb.worldStartX, sb.worldStartY, sr, startDotFill)
+      canvas.drawCircle(sb.worldStartX, sb.worldStartY, sr, dotOutline)
+      canvas.drawCircle(sb.worldEndX, sb.worldEndY, er, endDotFill)
+      canvas.drawCircle(sb.worldEndX, sb.worldEndY, er, dotOutline)
+
+      if (isSel) {
+        canvas.drawText(node.name, sb.worldEndX + er + 8f, sb.worldEndY + 6f, labelPaint)
+      }
+    }
+  }
+
+  /** Hit-tests bone handles inside canvas coordinates. */
+  fun hitTestRigHandle(
+    touchX: Float,
+    touchY: Float,
+    solved: Map<String, SolvedRigBone>,
+    handleRadiusPx: Float = 42f,
+  ): RigHitResult? {
+    // 1. Prefer start/end handles closest to touch
+    var bestDist = handleRadiusPx
+    var best: RigHitResult? = null
+    solved.values.forEach { sb ->
+      val dEnd = hypot(touchX - sb.worldEndX, touchY - sb.worldEndY)
+      if (dEnd < bestDist) {
+        bestDist = dEnd
+        best = RigHitResult.EndHandle(sb.node.id)
+      }
+      val dStart = hypot(touchX - sb.worldStartX, touchY - sb.worldStartY)
+      if (dStart < bestDist) {
+        bestDist = dStart
+        best = RigHitResult.StartHandle(sb.node.id)
+      }
+    }
+    if (best != null) return best
+
+    // 2. Fallback to bone shaft proximity
+    var bestLineDist = handleRadiusPx * 0.85f
+    solved.values.forEach { sb ->
+      val d = pointToSegmentDist(touchX, touchY, sb.worldStartX, sb.worldStartY, sb.worldEndX, sb.worldEndY)
+      if (d < bestLineDist) {
+        bestLineDist = d
+        best = RigHitResult.BoneBody(sb.node.id)
+      }
+    }
+    return best
+  }
+
+  private fun pointToSegmentDist(px: Float, py: Float, ax: Float, ay: Float, bx: Float, by: Float): Float {
+    val dx = bx - ax
+    val dy = by - ay
+    val lenSq = dx * dx + dy * dy
+    if (lenSq < 0.0001f) return hypot(px - ax, py - ay)
+    val t = (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0f, 1f)
+    return hypot(px - (ax + t * dx), py - (ay + t * dy))
+  }
+
+  fun defaultHumanRigNodes(): List<RigBoneNode> = listOf(
+    RigBoneNode(id = "torso", name = "Torso", parentId = null, startXNorm = 0.50f, startYNorm = 0.56f, endXNorm = 0.50f, endYNorm = 0.34f, influenceNorm = 0.25f, layerOrder = 2, standardRole = BoneId.TORSO),
+    RigBoneNode(id = "neck", name = "Neck", parentId = "torso", startXNorm = 0.50f, startYNorm = 0.34f, endXNorm = 0.50f, endYNorm = 0.27f, influenceNorm = 0.14f, layerOrder = 1, standardRole = BoneId.NECK),
+    RigBoneNode(id = "head", name = "Head", parentId = "neck", startXNorm = 0.50f, startYNorm = 0.27f, endXNorm = 0.50f, endYNorm = 0.09f, influenceNorm = 0.24f, layerOrder = 4, standardRole = BoneId.HEAD),
+    RigBoneNode(id = "arm_l_u", name = "L Upper Arm", parentId = "torso", startXNorm = 0.37f, startYNorm = 0.36f, endXNorm = 0.26f, endYNorm = 0.49f, influenceNorm = 0.17f, layerOrder = 0, standardRole = BoneId.UPPER_ARM_L),
+    RigBoneNode(id = "arm_l_l", name = "L Forearm", parentId = "arm_l_u", startXNorm = 0.26f, startYNorm = 0.49f, endXNorm = 0.18f, endYNorm = 0.62f, influenceNorm = 0.15f, layerOrder = 0, standardRole = BoneId.LOWER_ARM_L),
+    RigBoneNode(id = "hand_l", name = "L Hand", parentId = "arm_l_l", startXNorm = 0.18f, startYNorm = 0.62f, endXNorm = 0.14f, endYNorm = 0.69f, influenceNorm = 0.12f, layerOrder = 0, standardRole = BoneId.HAND_L),
+    RigBoneNode(id = "arm_r_u", name = "R Upper Arm", parentId = "torso", startXNorm = 0.63f, startYNorm = 0.36f, endXNorm = 0.74f, endYNorm = 0.49f, influenceNorm = 0.17f, layerOrder = 5, standardRole = BoneId.UPPER_ARM_R),
+    RigBoneNode(id = "arm_r_l", name = "R Forearm", parentId = "arm_r_u", startXNorm = 0.74f, startYNorm = 0.49f, endXNorm = 0.82f, endYNorm = 0.62f, influenceNorm = 0.15f, layerOrder = 5, standardRole = BoneId.LOWER_ARM_R),
+    RigBoneNode(id = "hand_r", name = "R Hand", parentId = "arm_r_l", startXNorm = 0.82f, startYNorm = 0.62f, endXNorm = 0.86f, endYNorm = 0.69f, influenceNorm = 0.12f, layerOrder = 5, standardRole = BoneId.HAND_R),
+    RigBoneNode(id = "leg_l_u", name = "L Thigh", parentId = "torso", startXNorm = 0.43f, startYNorm = 0.56f, endXNorm = 0.41f, endYNorm = 0.74f, influenceNorm = 0.19f, layerOrder = -1, standardRole = BoneId.UPPER_LEG_L),
+    RigBoneNode(id = "leg_l_l", name = "L Shin", parentId = "leg_l_u", startXNorm = 0.41f, startYNorm = 0.74f, endXNorm = 0.40f, endYNorm = 0.90f, influenceNorm = 0.17f, layerOrder = -1, standardRole = BoneId.LOWER_LEG_L),
+    RigBoneNode(id = "foot_l", name = "L Foot", parentId = "leg_l_l", startXNorm = 0.40f, startYNorm = 0.90f, endXNorm = 0.34f, endYNorm = 0.96f, influenceNorm = 0.13f, layerOrder = -1, standardRole = BoneId.FOOT_L),
+    RigBoneNode(id = "leg_r_u", name = "R Thigh", parentId = "torso", startXNorm = 0.57f, startYNorm = 0.56f, endXNorm = 0.59f, endYNorm = 0.74f, influenceNorm = 0.19f, layerOrder = 1, standardRole = BoneId.UPPER_LEG_R),
+    RigBoneNode(id = "leg_r_l", name = "R Shin", parentId = "leg_r_u", startXNorm = 0.59f, startYNorm = 0.74f, endXNorm = 0.60f, endYNorm = 0.90f, influenceNorm = 0.17f, layerOrder = 1, standardRole = BoneId.LOWER_LEG_R),
+    RigBoneNode(id = "foot_r", name = "R Foot", parentId = "leg_r_l", startXNorm = 0.60f, startYNorm = 0.90f, endXNorm = 0.66f, endYNorm = 0.96f, influenceNorm = 0.13f, layerOrder = 1, standardRole = BoneId.FOOT_R),
+  )
+
+  fun defaultAnimalRigNodes(): List<RigBoneNode> = listOf(
+    RigBoneNode(id = "body", name = "Body", parentId = null, startXNorm = 0.32f, startYNorm = 0.50f, endXNorm = 0.66f, endYNorm = 0.48f, influenceNorm = 0.28f, layerOrder = 2, standardRole = BoneId.TORSO),
+    RigBoneNode(id = "neck", name = "Neck", parentId = "body", startXNorm = 0.66f, startYNorm = 0.48f, endXNorm = 0.78f, endYNorm = 0.35f, influenceNorm = 0.18f, layerOrder = 3, standardRole = BoneId.NECK),
+    RigBoneNode(id = "head", name = "Head", parentId = "neck", startXNorm = 0.78f, startYNorm = 0.35f, endXNorm = 0.90f, endYNorm = 0.31f, influenceNorm = 0.22f, layerOrder = 4, standardRole = BoneId.HEAD),
+    RigBoneNode(id = "tail", name = "Tail", parentId = "body", startXNorm = 0.32f, startYNorm = 0.50f, endXNorm = 0.12f, endYNorm = 0.42f, influenceNorm = 0.16f, layerOrder = -1, standardRole = null),
+    RigBoneNode(id = "leg_fl", name = "Front Leg L", parentId = "body", startXNorm = 0.60f, startYNorm = 0.52f, endXNorm = 0.62f, endYNorm = 0.88f, influenceNorm = 0.16f, layerOrder = -1, standardRole = BoneId.UPPER_ARM_L),
+    RigBoneNode(id = "leg_fr", name = "Front Leg R", parentId = "body", startXNorm = 0.66f, startYNorm = 0.52f, endXNorm = 0.70f, endYNorm = 0.89f, influenceNorm = 0.16f, layerOrder = 3, standardRole = BoneId.UPPER_ARM_R),
+    RigBoneNode(id = "leg_bl", name = "Back Leg L", parentId = "body", startXNorm = 0.34f, startYNorm = 0.53f, endXNorm = 0.32f, endYNorm = 0.88f, influenceNorm = 0.17f, layerOrder = -1, standardRole = BoneId.UPPER_LEG_L),
+    RigBoneNode(id = "leg_br", name = "Back Leg R", parentId = "body", startXNorm = 0.40f, startYNorm = 0.53f, endXNorm = 0.41f, endYNorm = 0.89f, influenceNorm = 0.17f, layerOrder = 3, standardRole = BoneId.UPPER_LEG_R),
+  )
+
+  fun defaultBirdRigNodes(): List<RigBoneNode> = listOf(
+    RigBoneNode(id = "body", name = "Body", parentId = null, startXNorm = 0.44f, startYNorm = 0.58f, endXNorm = 0.60f, endYNorm = 0.42f, influenceNorm = 0.25f, layerOrder = 2, standardRole = BoneId.TORSO),
+    RigBoneNode(id = "head", name = "Head", parentId = "body", startXNorm = 0.60f, startYNorm = 0.42f, endXNorm = 0.72f, endYNorm = 0.28f, influenceNorm = 0.20f, layerOrder = 4, standardRole = BoneId.HEAD),
+    RigBoneNode(id = "wing_l", name = "Wing L", parentId = "body", startXNorm = 0.50f, startYNorm = 0.48f, endXNorm = 0.22f, endYNorm = 0.26f, influenceNorm = 0.24f, layerOrder = -1, standardRole = BoneId.UPPER_ARM_L),
+    RigBoneNode(id = "wing_r", name = "Wing R", parentId = "body", startXNorm = 0.54f, startYNorm = 0.50f, endXNorm = 0.84f, endYNorm = 0.28f, influenceNorm = 0.24f, layerOrder = 5, standardRole = BoneId.UPPER_ARM_R),
+    RigBoneNode(id = "tail", name = "Tail", parentId = "body", startXNorm = 0.44f, startYNorm = 0.58f, endXNorm = 0.24f, endYNorm = 0.70f, influenceNorm = 0.18f, layerOrder = -1, standardRole = null),
+    RigBoneNode(id = "leg_l", name = "Leg L", parentId = "body", startXNorm = 0.48f, startYNorm = 0.64f, endXNorm = 0.46f, endYNorm = 0.90f, influenceNorm = 0.13f, layerOrder = 0, standardRole = BoneId.UPPER_LEG_L),
+    RigBoneNode(id = "leg_r", name = "Leg R", parentId = "body", startXNorm = 0.56f, startYNorm = 0.64f, endXNorm = 0.58f, endYNorm = 0.90f, influenceNorm = 0.13f, layerOrder = 1, standardRole = BoneId.UPPER_LEG_R),
+  )
+
+  fun defaultBlankRigNodes(): List<RigBoneNode> = listOf(
+    RigBoneNode(id = "root", name = "Root Bone", parentId = null, startXNorm = 0.50f, startYNorm = 0.60f, endXNorm = 0.50f, endYNorm = 0.36f, influenceNorm = 0.30f, layerOrder = 0, standardRole = BoneId.TORSO),
+  )
+
+  fun defaultStarterDefinition(mode: CustomRigMode = CustomRigMode.FULL_BODY): CustomRigDefinition =
+    CustomRigDefinition(
+      mode = mode,
+      fullBodyImagePath = null,
+      bones = defaultHumanRigNodes(),
+    )
+}

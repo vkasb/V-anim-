@@ -9,6 +9,9 @@ import com.example.studio.model.CustomBoneAttachment
 import com.example.studio.model.CustomCharacterTemplate
 import com.example.studio.model.CustomCreatorKind
 import com.example.studio.model.CustomPartAttachment
+import com.example.studio.model.CustomRigDefinition
+import com.example.studio.model.CustomRigMode
+import com.example.studio.model.RigBoneNode
 import com.example.studio.model.SpriteSlot
 import com.example.studio.rig.CustomSpriteSheetCache
 import org.json.JSONArray
@@ -197,6 +200,9 @@ object CustomCharacterRepository {
     }.getOrNull()
   }
 
+  fun importCustomRigPng(context: Context, uri: Uri, tag: String): String? =
+    importCustomBonePng(context, uri, "rig_$tag")
+
   private fun persistAll(context: Context, list: List<CustomCharacterTemplate>) {
     indexFile(context).writeText(serializeTemplatesJson(list))
   }
@@ -220,6 +226,7 @@ object CustomCharacterRepository {
         put("boneXOffsets", serializeBoneOffsets(t.boneXOffsets))
         put("boneYOffsets", serializeBoneOffsets(t.boneYOffsets))
         put("customBones", serializeCustomBonesJsonArray(t.customBones))
+        t.customRig?.let { put("customRig", serializeCustomRigJson(it)) }
       }
       arr.put(obj)
     }
@@ -249,6 +256,7 @@ object CustomCharacterRepository {
         boneXOffsets = deserializeBoneOffsets(o.optJSONObject("boneXOffsets")),
         boneYOffsets = deserializeBoneOffsets(o.optJSONObject("boneYOffsets")),
         customBones = deserializeCustomBonesJsonArray(o.optJSONArray("customBones")),
+        customRig = deserializeCustomRigJson(o.optJSONObject("customRig")),
       )
     }
     return result
@@ -369,5 +377,74 @@ object CustomCharacterRepository {
       )
     }
     return list
+  }
+
+  fun serializeCustomRigJson(rig: CustomRigDefinition): JSONObject = JSONObject().apply {
+    put("mode", rig.mode.name)
+    put("fullBodyImagePath", rig.fullBodyImagePath ?: "")
+    put("meshCols", rig.meshCols)
+    put("meshRows", rig.meshRows)
+    val bonesArr = JSONArray()
+    rig.bones.forEach { b ->
+      bonesArr.put(
+        JSONObject().apply {
+          put("id", b.id)
+          put("name", b.name)
+          put("parentId", b.parentId ?: "")
+          put("startXNorm", b.startXNorm.toDouble())
+          put("startYNorm", b.startYNorm.toDouble())
+          put("endXNorm", b.endXNorm.toDouble())
+          put("endYNorm", b.endYNorm.toDouble())
+          put("influenceNorm", b.influenceNorm.toDouble())
+          put("partImagePath", b.partImagePath ?: "")
+          put("partScale", b.partScale.toDouble())
+          put("partRotationDeg", b.partRotationDeg.toDouble())
+          put("partPivotX", b.partPivotX.toDouble())
+          put("partPivotY", b.partPivotY.toDouble())
+          put("partFlipH", b.partFlipH)
+          put("layerOrder", b.layerOrder)
+          put("visible", b.visible)
+          put("standardRole", b.standardRole?.name ?: "")
+        },
+      )
+    }
+    put("bones", bonesArr)
+  }
+
+  fun deserializeCustomRigJson(o: JSONObject?): CustomRigDefinition? {
+    if (o == null) return null
+    val mode = runCatching { CustomRigMode.valueOf(o.optString("mode")) }.getOrDefault(CustomRigMode.FULL_BODY)
+    val arr = o.optJSONArray("bones") ?: JSONArray()
+    val bones = mutableListOf<RigBoneNode>()
+    for (i in 0 until arr.length()) {
+      val b = arr.optJSONObject(i) ?: continue
+      val roleStr = b.optString("standardRole")
+      bones += RigBoneNode(
+        id = b.optString("id").ifBlank { UUID.randomUUID().toString() },
+        name = b.optString("name", "Bone"),
+        parentId = b.optString("parentId").takeIf { it.isNotBlank() },
+        startXNorm = b.optDouble("startXNorm", 0.5).toFloat(),
+        startYNorm = b.optDouble("startYNorm", 0.5).toFloat(),
+        endXNorm = b.optDouble("endXNorm", 0.5).toFloat(),
+        endYNorm = b.optDouble("endYNorm", 0.36).toFloat(),
+        influenceNorm = b.optDouble("influenceNorm", 0.22).toFloat(),
+        partImagePath = b.optString("partImagePath").takeIf { it.isNotBlank() },
+        partScale = b.optDouble("partScale", 1.0).toFloat(),
+        partRotationDeg = b.optDouble("partRotationDeg", 0.0).toFloat(),
+        partPivotX = b.optDouble("partPivotX", 0.5).toFloat(),
+        partPivotY = b.optDouble("partPivotY", 0.12).toFloat(),
+        partFlipH = b.optBoolean("partFlipH", false),
+        layerOrder = b.optInt("layerOrder", 0),
+        visible = b.optBoolean("visible", true),
+        standardRole = if (roleStr.isBlank()) null else runCatching { BoneId.valueOf(roleStr) }.getOrNull(),
+      )
+    }
+    return CustomRigDefinition(
+      mode = mode,
+      fullBodyImagePath = o.optString("fullBodyImagePath").takeIf { it.isNotBlank() },
+      meshCols = o.optInt("meshCols", 14).coerceIn(6, 24),
+      meshRows = o.optInt("meshRows", 18).coerceIn(8, 28),
+      bones = bones,
+    )
   }
 }

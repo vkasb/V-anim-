@@ -243,9 +243,65 @@ object CustomPackManager {
       val bxObj = JSONObject().apply { template.boneXOffsets.forEach { (k, v) -> put(k.name, v.toDouble()) } }
       val byObj = JSONObject().apply { template.boneYOffsets.forEach { (k, v) -> put(k.name, v.toDouble()) } }
 
+      val customRigObj: JSONObject? = template.customRig?.let { cr ->
+        var fullBodyEntry = ""
+        val fbPath = cr.fullBodyImagePath
+        if (!fbPath.isNullOrBlank()) {
+          val f = File(fbPath)
+          if (f.exists()) {
+            fullBodyEntry = "assets/rig_fullbody.png"
+            zos.putNextEntry(ZipEntry(fullBodyEntry))
+            f.inputStream().use { it.copyTo(zos) }
+            zos.closeEntry()
+          }
+        }
+        val bonesArr = JSONArray()
+        cr.bones.forEachIndexed { idx, b ->
+          var partEntry = ""
+          val pPath = b.partImagePath
+          if (!pPath.isNullOrBlank()) {
+            val f = File(pPath)
+            if (f.exists()) {
+              partEntry = "assets/rig_bone_$idx.png"
+              zos.putNextEntry(ZipEntry(partEntry))
+              f.inputStream().use { it.copyTo(zos) }
+              zos.closeEntry()
+            }
+          }
+          bonesArr.put(
+            JSONObject().apply {
+              put("id", b.id)
+              put("name", b.name)
+              put("parentId", b.parentId ?: "")
+              put("startXNorm", b.startXNorm.toDouble())
+              put("startYNorm", b.startYNorm.toDouble())
+              put("endXNorm", b.endXNorm.toDouble())
+              put("endYNorm", b.endYNorm.toDouble())
+              put("influenceNorm", b.influenceNorm.toDouble())
+              put("assetEntry", partEntry)
+              put("partScale", b.partScale.toDouble())
+              put("partRotationDeg", b.partRotationDeg.toDouble())
+              put("partPivotX", b.partPivotX.toDouble())
+              put("partPivotY", b.partPivotY.toDouble())
+              put("partFlipH", b.partFlipH)
+              put("layerOrder", b.layerOrder)
+              put("visible", b.visible)
+              put("standardRole", b.standardRole?.name ?: "")
+            },
+          )
+        }
+        JSONObject().apply {
+          put("mode", cr.mode.name)
+          put("fullBodyEntry", fullBodyEntry)
+          put("meshCols", cr.meshCols)
+          put("meshRows", cr.meshRows)
+          put("bones", bonesArr)
+        }
+      }
+
       val manifest = JSONObject().apply {
         put("packType", TYPE_CHARACTER)
-        put("version", 2)
+        put("version", 3)
         put("name", template.name)
         put("roleTag", template.roleTag)
         put("categoryKind", template.categoryKind.name)
@@ -259,6 +315,7 @@ object CustomPackManager {
         put("boneXOffsets", bxObj)
         put("boneYOffsets", byObj)
         put("customBones", customBonesArr)
+        if (customRigObj != null) put("customRig", customRigObj)
       }
       zos.putNextEntry(ZipEntry(MANIFEST_NAME))
       zos.write(manifest.toString(2).toByteArray(Charsets.UTF_8))
@@ -415,6 +472,55 @@ object CustomPackManager {
               boneYOffsets[id] = by.optDouble(k, 0.0).toFloat()
             }
           }
+          val importedCustomRig = o.optJSONObject("customRig")?.let { crObj ->
+            val mode = runCatching { com.example.studio.model.CustomRigMode.valueOf(crObj.optString("mode")) }
+              .getOrDefault(com.example.studio.model.CustomRigMode.FULL_BODY)
+            val fbEntry = crObj.optString("fullBodyEntry")
+            val fbPath = extractedBytes[fbEntry]?.let { bytes ->
+              val dst = File(characterPartsDir, "imp_rig_full_${UUID.randomUUID()}.png")
+              dst.writeBytes(bytes)
+              dst.absolutePath
+            }
+            val bArr = crObj.optJSONArray("bones") ?: JSONArray()
+            val rigBones = mutableListOf<com.example.studio.model.RigBoneNode>()
+            for (i in 0 until bArr.length()) {
+              val b = bArr.optJSONObject(i) ?: continue
+              val entry = b.optString("assetEntry")
+              val localPath = extractedBytes[entry]?.let { bytes ->
+                val dst = File(characterPartsDir, "imp_rig_bone_${UUID.randomUUID()}.png")
+                dst.writeBytes(bytes)
+                dst.absolutePath
+              }
+              val roleStr = b.optString("standardRole")
+              rigBones += com.example.studio.model.RigBoneNode(
+                id = b.optString("id").ifBlank { UUID.randomUUID().toString() },
+                name = b.optString("name", "Bone"),
+                parentId = b.optString("parentId").takeIf { it.isNotBlank() },
+                startXNorm = b.optDouble("startXNorm", 0.5).toFloat(),
+                startYNorm = b.optDouble("startYNorm", 0.5).toFloat(),
+                endXNorm = b.optDouble("endXNorm", 0.5).toFloat(),
+                endYNorm = b.optDouble("endYNorm", 0.36).toFloat(),
+                influenceNorm = b.optDouble("influenceNorm", 0.22).toFloat(),
+                partImagePath = localPath,
+                partScale = b.optDouble("partScale", 1.0).toFloat(),
+                partRotationDeg = b.optDouble("partRotationDeg", 0.0).toFloat(),
+                partPivotX = b.optDouble("partPivotX", 0.5).toFloat(),
+                partPivotY = b.optDouble("partPivotY", 0.12).toFloat(),
+                partFlipH = b.optBoolean("partFlipH", false),
+                layerOrder = b.optInt("layerOrder", 0),
+                visible = b.optBoolean("visible", true),
+                standardRole = if (roleStr.isBlank()) null else runCatching { BoneId.valueOf(roleStr) }.getOrNull(),
+              )
+            }
+            com.example.studio.model.CustomRigDefinition(
+              mode = mode,
+              fullBodyImagePath = fbPath,
+              meshCols = crObj.optInt("meshCols", 14).coerceIn(6, 24),
+              meshRows = crObj.optInt("meshRows", 18).coerceIn(8, 28),
+              bones = rigBones,
+            )
+          }
+
           val template = CustomCharacterTemplate(
             id = UUID.randomUUID().toString(),
             name = o.optString("name", "Imported Character"),
@@ -426,6 +532,7 @@ object CustomPackManager {
             boneXOffsets = boneXOffsets,
             boneYOffsets = boneYOffsets,
             customBones = customBones,
+            customRig = importedCustomRig,
             skinColorHex = o.optLong("skinColorHex", 0xFFE2AB83),
             shirtColorHex = o.optLong("shirtColorHex", 0xFF3B82F6),
             pantsColorHex = o.optLong("pantsColorHex", 0xFF1E293B),

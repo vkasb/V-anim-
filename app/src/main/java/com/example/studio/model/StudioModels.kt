@@ -349,6 +349,51 @@ data class CustomBoneAttachment(
   fun hasCustomPng(): Boolean = !imagePath.isNullOrBlank()
 }
 
+enum class CustomRigMode(val label: String) {
+  FULL_BODY("Full Body"),
+  MULTI_PART("Multi-Part"),
+}
+
+/**
+ * Node in a user-authored freeform bone hierarchy created in the Custom Rig Editor.
+ * Supports both Full-Body single-PNG smooth mesh skinning (via [influenceNorm]) and
+ * Multi-Part PNG attachment per bone (via [partImagePath]).
+ */
+@Immutable
+data class RigBoneNode(
+  val id: String = UUID.randomUUID().toString(),
+  val name: String,
+  val parentId: String? = null,
+  val startXNorm: Float = 0.50f,
+  val startYNorm: Float = 0.55f,
+  val endXNorm: Float = 0.50f,
+  val endYNorm: Float = 0.38f,
+  val influenceNorm: Float = 0.22f,
+  val partImagePath: String? = null,
+  val partScale: Float = 1.0f,
+  val partRotationDeg: Float = 0f,
+  val partPivotX: Float = 0.5f,
+  val partPivotY: Float = 0.12f,
+  val partFlipH: Boolean = false,
+  val layerOrder: Int = 0,
+  val visible: Boolean = true,
+  val standardRole: BoneId? = null,
+) {
+  fun hasPartPng(): Boolean = !partImagePath.isNullOrBlank()
+}
+
+@Immutable
+data class CustomRigDefinition(
+  val mode: CustomRigMode = CustomRigMode.FULL_BODY,
+  val fullBodyImagePath: String? = null,
+  val meshCols: Int = 14,
+  val meshRows: Int = 18,
+  val bones: List<RigBoneNode> = emptyList(),
+) {
+  fun isActive(): Boolean = bones.isNotEmpty() &&
+    (!fullBodyImagePath.isNullOrBlank() || bones.any { it.hasPartPng() })
+}
+
 @Immutable
 data class CustomCharacterTemplate(
   val id: String = UUID.randomUUID().toString(),
@@ -360,6 +405,7 @@ data class CustomCharacterTemplate(
   val boneXOffsets: Map<BoneId, Float> = emptyMap(),
   val boneYOffsets: Map<BoneId, Float> = emptyMap(),
   val customBones: List<CustomBoneAttachment> = emptyList(),
+  val customRig: CustomRigDefinition? = null,
   val skinColorHex: Long = 0xFFE2AB83,
   val shirtColorHex: Long = 0xFF3B82F6,
   val pantsColorHex: Long = 0xFF1E293B,
@@ -384,7 +430,8 @@ data class CustomCharacterTemplate(
       customBoneXOffsets = boneXOffsets,
       customBoneYOffsets = boneYOffsets,
       customBones = customBones,
-      customHideUnassignedBase = baseTemplateId.isNullOrBlank(),
+      customRig = customRig,
+      customHideUnassignedBase = baseTemplateId.isNullOrBlank() || (customRig?.isActive() == true),
       customSpriteSheetPath = null,
       customPngAsSingleBody = false,
       customSpriteCrops = emptyList(),
@@ -1237,6 +1284,7 @@ data class CharacterRigStyle(
   val customBoneXOffsets: Map<BoneId, Float> = emptyMap(),
   val customBoneYOffsets: Map<BoneId, Float> = emptyMap(),
   val customBones: List<CustomBoneAttachment> = emptyList(),
+  val customRig: CustomRigDefinition? = null,
   val customHideUnassignedBase: Boolean = false,
   val handProp: HandHeldProp = HandHeldProp.NONE,
   val isFrontView: Boolean = false,
@@ -1244,7 +1292,7 @@ data class CharacterRigStyle(
   val faceStyle: FaceStyle = FaceStyle.DEFAULT_CARTOON,
 ) {
   fun hasCustomPartOverrides(): Boolean =
-    customParts.any { it.hasCustomPng() || !it.visible } || customHideUnassignedBase
+    customParts.any { it.hasCustomPng() || !it.visible } || customHideUnassignedBase || (customRig?.isActive() == true)
 
   fun resolvedHandProp(): HandHeldProp = when {
     handProp != HandHeldProp.NONE -> handProp

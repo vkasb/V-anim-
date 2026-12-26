@@ -674,6 +674,35 @@ object LocalProjectRepository {
           "visible" to b.visible,
         )
       },
+      "customRig" to e.rigStyle.customRig?.let { cr ->
+        mapOf(
+          "mode" to cr.mode.name,
+          "fullBodyImagePath" to (cr.fullBodyImagePath ?: ""),
+          "meshCols" to cr.meshCols,
+          "meshRows" to cr.meshRows,
+          "bones" to cr.bones.map { n ->
+            mapOf(
+              "id" to n.id,
+              "name" to n.name,
+              "parentId" to (n.parentId ?: ""),
+              "startXNorm" to n.startXNorm,
+              "startYNorm" to n.startYNorm,
+              "endXNorm" to n.endXNorm,
+              "endYNorm" to n.endYNorm,
+              "influenceNorm" to n.influenceNorm,
+              "partImagePath" to (n.partImagePath ?: ""),
+              "partScale" to n.partScale,
+              "partRotationDeg" to n.partRotationDeg,
+              "partPivotX" to n.partPivotX,
+              "partPivotY" to n.partPivotY,
+              "partFlipH" to n.partFlipH,
+              "layerOrder" to n.layerOrder,
+              "visible" to n.visible,
+              "standardRole" to (n.standardRole?.name ?: ""),
+            )
+          },
+        )
+      },
     ),
     "propCategory" to e.propCategory.name,
     "backgroundPreset" to e.backgroundPreset.name,
@@ -835,6 +864,40 @@ object LocalProjectRepository {
             flipH = b.bool("flipH", false),
             layerOffset = b.lng("layerOffset", 1L).toInt(),
             visible = b.bool("visible", true),
+          )
+        },
+        customRig = (rs["customRig"] as? Map<*, *>)?.let { crRaw ->
+          @Suppress("UNCHECKED_CAST")
+          val cr = crRaw as Map<String, Any?>
+          val mode = enumOrDefault(cr.str("mode"), com.example.studio.model.CustomRigMode.FULL_BODY)
+          val bones = cr.listOfMaps("bones").map { n ->
+            val roleStr = n.str("standardRole")
+            com.example.studio.model.RigBoneNode(
+              id = n.str("id").ifBlank { java.util.UUID.randomUUID().toString() },
+              name = n.str("name", "Bone"),
+              parentId = n.str("parentId").takeIf { it.isNotBlank() },
+              startXNorm = n.flt("startXNorm", 0.5f),
+              startYNorm = n.flt("startYNorm", 0.5f),
+              endXNorm = n.flt("endXNorm", 0.5f),
+              endYNorm = n.flt("endYNorm", 0.36f),
+              influenceNorm = n.flt("influenceNorm", 0.22f),
+              partImagePath = n.str("partImagePath").takeIf { it.isNotBlank() },
+              partScale = n.flt("partScale", 1.0f),
+              partRotationDeg = n.flt("partRotationDeg", 0f),
+              partPivotX = n.flt("partPivotX", 0.5f),
+              partPivotY = n.flt("partPivotY", 0.12f),
+              partFlipH = n.bool("partFlipH", false),
+              layerOrder = n.lng("layerOrder", 0L).toInt(),
+              visible = n.bool("visible", true),
+              standardRole = if (roleStr.isBlank()) null else runCatching { BoneId.valueOf(roleStr) }.getOrNull(),
+            )
+          }
+          com.example.studio.model.CustomRigDefinition(
+            mode = mode,
+            fullBodyImagePath = cr.str("fullBodyImagePath").takeIf { it.isNotBlank() },
+            meshCols = cr.lng("meshCols", 14L).toInt().coerceIn(6, 24),
+            meshRows = cr.lng("meshRows", 18L).toInt().coerceIn(8, 28),
+            bones = bones,
           )
         },
         handProp = enumOrDefault(

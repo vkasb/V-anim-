@@ -2379,4 +2379,74 @@ class StudioEngineUnitTest {
     assertTrue(SpriteSlot.JOINED_ARMS in restoredSlots)
     assertTrue(SpriteSlot.DHOTI_LEGS_SEATED in restoredSlots)
   }
+
+  @Test
+  fun testFlippedMeshRotationAndCustomRigPersistence() {
+    // 1. Verify wrapDeg wraps smoothly across ±180°
+    assertEquals(-170f, com.example.studio.rig.CustomRigEngine.wrapDeg(190f), 0.01f)
+    assertEquals(170f, com.example.studio.rig.CustomRigEngine.wrapDeg(-190f), 0.01f)
+    assertEquals(45f, com.example.studio.rig.CustomRigEngine.wrapDeg(405f), 0.01f)
+
+    // 2. Verify flipped part rotates in the SAME clockwise screen direction as unflipped part
+    val idlePose = ChromaToonsRigEngine.evaluateProceduralPose(CharacterAction.IDLE, 0L, isFrontView = true)
+    val rig = ChromaToonsRigEngine.computeWorldSkeleton(
+      pose = idlePose,
+      anchorX = 500f, anchorY = 700f, charHeightPx = 400f,
+      rootRotationDeg = 0f, flipX = false, flipY = false,
+      expression = FacialExpression.IDLE, mouthShape = MouthShape.CLOSED, isBlinking = false,
+      isFrontView = true,
+    )
+    val basePart = CustomPartAttachment(slot = SpriteSlot.DHOTI_LEGS, imagePath = "/fake/d.png", rotationDeg = 0f, flipH = false)
+    val rotPart = basePart.copy(rotationDeg = 25f, flipH = false)
+    val flipBase = basePart.copy(rotationDeg = 0f, flipH = true)
+    val flipRot = basePart.copy(rotationDeg = 25f, flipH = true)
+    val vBase = com.example.studio.rig.SkinnedMeshRenderer.computeDhotiMeshVertices(rig, basePart, 1.0f, 400f, gentleSeatedSway = true)!!
+    val vRot = com.example.studio.rig.SkinnedMeshRenderer.computeDhotiMeshVertices(rig, rotPart, 1.0f, 400f, gentleSeatedSway = true)!!
+    val vFlipBase = com.example.studio.rig.SkinnedMeshRenderer.computeDhotiMeshVertices(rig, flipBase, 1.0f, 400f, gentleSeatedSway = true)!!
+    val vFlipRot = com.example.studio.rig.SkinnedMeshRenderer.computeDhotiMeshVertices(rig, flipRot, 1.0f, 400f, gentleSeatedSway = true)!!
+    val botMidIdx = 14 * (15 * 2) + 7 * 2
+    val dxNormal = vRot[botMidIdx] - vBase[botMidIdx]
+    val dxFlipped = vFlipRot[botMidIdx] - vFlipBase[botMidIdx]
+    assertTrue("Clockwise +25° must shift bottom center left when unflipped ($dxNormal)", dxNormal < -5f)
+    assertTrue("Clockwise +25° must shift bottom center in SAME direction when flipped ($dxFlipped)", dxFlipped < -5f)
+
+    // 3. Verify starter rig definitions & project JSON round-trip
+    val humanBones = com.example.studio.rig.CustomRigEngine.defaultHumanRigNodes()
+    val animalBones = com.example.studio.rig.CustomRigEngine.defaultAnimalRigNodes()
+    val birdBones = com.example.studio.rig.CustomRigEngine.defaultBirdRigNodes()
+    assertTrue(humanBones.size >= 15)
+    assertTrue(animalBones.size >= 8)
+    assertTrue(birdBones.size >= 7)
+
+    val customRigDef = com.example.studio.model.CustomRigDefinition(
+      mode = com.example.studio.model.CustomRigMode.FULL_BODY,
+      fullBodyImagePath = "/fake/hero_full.png",
+      meshCols = 14,
+      meshRows = 18,
+      bones = humanBones,
+    )
+    assertTrue(customRigDef.isActive())
+    val tpl = CustomCharacterTemplate(
+      name = "Hero Rig",
+      roleTag = "Custom Rig",
+      baseTemplateId = null,
+      customRig = customRigDef,
+    )
+    val proj = StudioProject(
+      elements = listOf(
+        StageElement(
+          id = "rig_el",
+          name = tpl.name,
+          type = StageElementType.CHARACTER,
+          rigStyle = tpl.toRigStyle(),
+        ),
+      ),
+    )
+    val restored = LocalProjectRepository.deserializeProjectFromString(LocalProjectRepository.serializeProjectToString(proj))
+    val restoredRig = restored.elements.first().rigStyle.customRig!!
+    assertEquals(com.example.studio.model.CustomRigMode.FULL_BODY, restoredRig.mode)
+    assertEquals("/fake/hero_full.png", restoredRig.fullBodyImagePath)
+    assertEquals(humanBones.size, restoredRig.bones.size)
+    assertEquals(BoneId.HEAD, restoredRig.bones.first { it.id == "head" }.standardRole)
+  }
 }

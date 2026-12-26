@@ -27,6 +27,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -62,6 +63,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccessibilityNew
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -168,6 +170,7 @@ import com.example.studio.timeline.EvaluatedCamera
 import com.example.studio.timeline.EvaluatedElementState
 import com.example.studio.timeline.TimelineAndCameraMath
 import com.example.studio.ui.CustomCharacterCreatorScreen
+import com.example.studio.ui.CustomRigEditorScreen
 import com.example.studio.ui.CustomSceneCreatorScreen
 import com.example.studio.ui.ExportMp4Sheet
 import com.example.studio.ui.ExportUiState
@@ -451,6 +454,7 @@ fun VectorAnimStudioApp(
       uiState.showEditModeDialog ||
       uiState.showCreateKindDialog ||
       uiState.showCustomCharacterCreator ||
+      uiState.showCustomRigEditor ||
       uiState.showCustomSceneCreator ||
       uiState.isFullscreenPreview ||
       uiState.activeCategory != null ||
@@ -464,6 +468,7 @@ fun VectorAnimStudioApp(
       uiState.activeSubMenuCategory != null -> vm.closeSubMenuDialog()
       uiState.isMainMenuOpen -> vm.closeMainMenu()
       uiState.showCustomSceneCreator -> vm.closeCustomSceneCreator()
+      uiState.showCustomRigEditor -> vm.closeCustomRigEditor()
       uiState.showCustomCharacterCreator -> vm.closeCustomCharacterCreator()
       uiState.spriteEditorElementId != null -> vm.closeSpriteSheetEditor()
       uiState.showExportSheet -> vm.closeExportSheet()
@@ -479,7 +484,15 @@ fun VectorAnimStudioApp(
     contentWindowInsets = WindowInsets.safeDrawing,
   ) { innerPadding ->
     Box(modifier = Modifier.fillMaxSize()) {
-      if (uiState.showCustomCharacterCreator) {
+      if (uiState.showCustomRigEditor) {
+        CustomRigEditorScreen(
+          initialTemplate = uiState.editingRigCharacter,
+          onSaveAndImport = { template, addToStage ->
+            vm.saveCustomCharacter(template, addToStage)
+          },
+          onDismiss = vm::closeCustomRigEditor,
+        )
+      } else if (uiState.showCustomCharacterCreator) {
         CustomCharacterCreatorScreen(
           initialTemplate = uiState.editingCustomCharacter,
           initialKind = uiState.creatorInitialKind,
@@ -635,6 +648,7 @@ fun VectorAnimStudioApp(
           licenseLabel = licenseStatus.planLabel,
           onCategoryClick = vm::selectMenuCategory,
           onOpenCreate = vm::openCreateKindDialog,
+          onOpenRigEditor = { vm.openCustomRigEditor(null) },
           onImportPack = ::launchImportCustomPack,
           onOpenEditMode = vm::openEditMode,
           onOpenHome = vm::openHomeScreen,
@@ -688,7 +702,9 @@ fun VectorAnimStudioApp(
   if (uiState.showEditModeDialog) {
     CustomEditModeDialog(
       uiState = uiState,
-      onEditCharacter = { tpl -> vm.openCustomCharacterCreator(tpl, tpl.categoryKind) },
+      onEditCharacter = { tpl ->
+        if (tpl.customRig != null) vm.openCustomRigEditor(tpl) else vm.openCustomCharacterCreator(tpl, tpl.categoryKind)
+      },
       onExportCharacter = ::launchExportCharacterPack,
       onDuplicateCharacter = vm::duplicateCustomCharacter,
       onDeleteCharacter = vm::deleteCustomCharacter,
@@ -855,6 +871,8 @@ private fun StageViewport(
             var activeDragTarget: StageHitTarget? = null
             var lastPos = downPos
             var activePinchScale: Float? = null
+            var activePinchRot: Float? = null
+            var pinchRotAccum = 0f
 
             while (true) {
               val event = awaitPointerEvent()
@@ -865,6 +883,7 @@ private fun StageViewport(
                 wasMultiTouch = true
                 val zoomChange = event.calculateZoom()
                 val panChange = event.calculatePan()
+                val rotChange = event.calculateRotation()
                 val selectedId = latestUiState.selectedElementId
                 val selectedState = if (selectedId != null) {
                   latestStates.firstOrNull { it.element.id == selectedId }
@@ -878,6 +897,17 @@ private fun StageViewport(
                     val nextScale = (baseScale * zoomChange).coerceIn(0.05f, 12.0f)
                     activePinchScale = nextScale
                     vm.updateSelectedTransform(scale = nextScale, recordUndo = false)
+                  }
+                  if (rotChange != 0f) {
+                    pinchRotAccum += rotChange
+                    if (activePinchRot != null || kotlin.math.abs(pinchRotAccum) > 6f) {
+                      val baseRot = activePinchRot ?: selectedState.worldRotationDeg
+                      var nextRot = baseRot + rotChange
+                      while (nextRot > 180f) nextRot -= 360f
+                      while (nextRot < -180f) nextRot += 360f
+                      activePinchRot = nextRot
+                      vm.updateSelectedTransform(rotationDeg = nextRot, recordUndo = false)
+                    }
                   }
                   if (panChange != Offset.Zero) {
                     val dxStage = panChange.x / totalZoom
@@ -1848,6 +1878,7 @@ private fun StudioBottomNavBar(
   licenseLabel: String,
   onCategoryClick: (BottomMenuCategory) -> Unit,
   onOpenCreate: () -> Unit,
+  onOpenRigEditor: () -> Unit,
   onImportPack: () -> Unit,
   onOpenEditMode: () -> Unit,
   onOpenHome: () -> Unit,
@@ -1900,6 +1931,12 @@ private fun StudioBottomNavBar(
             leadingIcon = { Icon(Icons.Default.AddCircleOutline, contentDescription = null, tint = VioletRig, modifier = Modifier.size(18.dp)) },
             onClick = { showStudioMenu = false; onOpenCreate() },
             modifier = Modifier.testTag("menu_create_button"),
+          )
+          DropdownMenuItem(
+            text = { Text("Custom Rig Editor (Full Body / Parts)", fontSize = 12.sp, color = AmberKeyframe, fontWeight = FontWeight.Bold) },
+            leadingIcon = { Icon(Icons.Default.AccountTree, contentDescription = null, tint = AmberKeyframe, modifier = Modifier.size(18.dp)) },
+            onClick = { showStudioMenu = false; onOpenRigEditor() },
+            modifier = Modifier.testTag("menu_custom_rig_editor"),
           )
           DropdownMenuItem(
             text = { Text("Import Custom Pack (.zip)", fontSize = 12.sp, color = EmeraldAudio, fontWeight = FontWeight.SemiBold) },

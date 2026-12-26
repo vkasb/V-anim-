@@ -281,6 +281,8 @@ object StudioStageRenderer {
               showIkHandles = showIk,
               selectedBone = if (el.id == selectedElementId) selectedBone else null,
               boneZOffsets = el.boneZOffsets,
+              sourcePose = state.basePose,
+              timeMs = timeMs,
             )
           }
         }
