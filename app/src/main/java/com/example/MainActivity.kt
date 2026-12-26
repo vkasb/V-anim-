@@ -239,6 +239,7 @@ private fun OfflineLicenseGate(
   var activationError by remember { mutableStateOf<String?>(null) }
   var showLicenseDialog by remember { mutableStateOf(false) }
   var showSettingsDialog by remember { mutableStateOf(false) }
+  var secretUnlockTrigger by remember { mutableStateOf(0) }
 
   // Re-verify clock & expiry every time the app returns to foreground.
   DisposableEffect(lifecycleOwner, store) {
@@ -265,6 +266,7 @@ private fun OfflineLicenseGate(
       licenseStatus = currentStatus,
       onOpenLicenseInfo = { showLicenseDialog = true },
       onOpenSettings = { showSettingsDialog = true },
+      secretUnlockTrigger = secretUnlockTrigger,
     )
     if (showSettingsDialog) {
       StudioSettingsDialog(
@@ -273,6 +275,7 @@ private fun OfflineLicenseGate(
         onUpdateSettings = onUpdateSettings,
         onOpenLicenseInfo = { showLicenseDialog = true },
         onDismiss = { showSettingsDialog = false },
+        onSecretCreatorUnlock = { secretUnlockTrigger += 1 },
       )
     }
     if (showLicenseDialog) {
@@ -317,6 +320,7 @@ fun VectorAnimStudioApp(
   licenseStatus: LicenseStatus.Activated,
   onOpenLicenseInfo: () -> Unit,
   onOpenSettings: () -> Unit,
+  secretUnlockTrigger: Int = 0,
   vm: StudioViewModel = viewModel(),
 ) {
   val uiState by vm.uiState.collectAsStateWithLifecycle()
@@ -455,10 +459,15 @@ fun VectorAnimStudioApp(
     }
   }
 
-  var showStudioMenu by remember { mutableStateOf(false) }
+  var showSecretCreatorDialog by remember { mutableStateOf(false) }
+  LaunchedEffect(secretUnlockTrigger) {
+    if (secretUnlockTrigger > 0) {
+      showSecretCreatorDialog = true
+    }
+  }
 
   BackHandler(
-    enabled = showStudioMenu ||
+    enabled = showSecretCreatorDialog ||
       !uiState.showHomeScreen ||
       uiState.isMainMenuOpen ||
       uiState.activeSubMenuCategory != null ||
@@ -475,7 +484,7 @@ fun VectorAnimStudioApp(
       uiState.spriteEditorElementId != null,
   ) {
     when {
-      showStudioMenu -> showStudioMenu = false
+      showSecretCreatorDialog -> showSecretCreatorDialog = false
       uiState.showCreateKindDialog -> vm.closeCreateKindDialog()
       uiState.showEditModeDialog -> vm.closeEditMode()
       uiState.activeSubMenuCategory != null -> vm.closeSubMenuDialog()
@@ -664,55 +673,17 @@ fun VectorAnimStudioApp(
           }
       }
 
-      // 2. Classic 5-Tab Bottom Bar with Three-Dot Menu (Create, Import, Edit/Export, Home, Undo, Redo, Fullscreen)
+      // 2. Classic 5-Tab Bottom Bar
       if (!uiState.isFullscreenPreview) {
         StudioBottomNavBar(
           uiState = uiState,
           onCategoryClick = vm::selectMenuCategory,
-          onOpenStudioMenu = { showStudioMenu = true },
           onSelectAspectRatio = vm::updateAspectRatio,
           onTogglePlay = vm::togglePlayPause,
           onOpenExport = vm::openExportSheet,
         )
       }
       }
-      }
-
-      // Full-Height Left-Side Block Menu Drawer (opened by Three-Dot ⋮ button)
-      AnimatedVisibility(
-        visible = showStudioMenu && !uiState.showHomeScreen,
-        enter = fadeIn(),
-        exit = fadeOut(),
-      ) {
-        Box(
-          modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.56f))
-            .clickable { showStudioMenu = false },
-        )
-      }
-      AnimatedVisibility(
-        visible = showStudioMenu && !uiState.showHomeScreen,
-        enter = slideInHorizontally { -it },
-        exit = slideOutHorizontally { -it },
-        modifier = Modifier.align(Alignment.CenterStart),
-      ) {
-        StudioLeftBlockMenuDrawer(
-          uiState = uiState,
-          licenseLabel = licenseStatus.planLabel,
-          innerPadding = innerPadding,
-          onClose = { showStudioMenu = false },
-          onOpenCreate = { showStudioMenu = false; vm.openCreateKindDialog() },
-          onOpenRigEditor = { showStudioMenu = false; vm.openCustomRigEditor(null) },
-          onOpenVehicleCreator = { showStudioMenu = false; vm.openCustomVehicleCreator(null) },
-          onImportPack = { showStudioMenu = false; launchImportCustomPack() },
-          onOpenEditMode = { showStudioMenu = false; vm.openEditMode() },
-          onOpenHome = { showStudioMenu = false; vm.openHomeScreen() },
-          onOpenLicenseInfo = { showStudioMenu = false; onOpenLicenseInfo() },
-          onUndo = { showStudioMenu = false; vm.undo() },
-          onRedo = { showStudioMenu = false; vm.redo() },
-          onToggleFullscreen = { showStudioMenu = false; vm.toggleFullscreenPreview() },
-        )
       }
 
       // Floating status banner for save / delete / export / import feedback
@@ -764,6 +735,74 @@ fun VectorAnimStudioApp(
       onDuplicateScene = vm::duplicateCustomScene,
       onDeleteScene = vm::deleteCustomScene,
       onDismiss = vm::closeEditMode,
+    )
+  }
+
+  if (showSecretCreatorDialog) {
+    val customCount = uiState.customCharacters.size + uiState.customScenes.size
+    AlertDialog(
+      onDismissRequest = { showSecretCreatorDialog = false },
+      containerColor = StudioSurfaceElevated,
+      title = { Text("Character Creator", color = TextPrimary, fontWeight = FontWeight.Bold) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            StudioMenuBlockTile(
+              label = "Character\nCreator",
+              subtitle = "Human / Animal / Scene",
+              icon = Icons.Default.AddCircleOutline,
+              accent = VioletRig,
+              testTag = "secret_open_creator",
+              onClick = {
+                showSecretCreatorDialog = false
+                vm.openCreateKindDialog()
+              },
+              modifier = Modifier.weight(1f),
+            )
+            StudioMenuBlockTile(
+              label = "Custom Rig\nEditor",
+              subtitle = "Full Body / Parts",
+              icon = Icons.Default.AccountTree,
+              accent = AmberKeyframe,
+              testTag = "secret_open_rig_editor",
+              onClick = {
+                showSecretCreatorDialog = false
+                vm.openCustomRigEditor(null)
+              },
+              modifier = Modifier.weight(1f),
+            )
+          }
+          StudioMenuBlockTile(
+            label = if (customCount > 0) "Edit / Export Custom ($customCount)" else "Edit / Export Custom",
+            subtitle = "Manage saved characters & scenes",
+            icon = Icons.Default.Edit,
+            accent = CyanElectric,
+            testTag = "secret_open_edit_mode",
+            onClick = {
+              showSecretCreatorDialog = false
+              vm.openEditMode()
+            },
+            wide = true,
+          )
+          StudioMenuBlockTile(
+            label = "Import Custom Pack (.zip)",
+            subtitle = "Load saved character or scene pack",
+            icon = Icons.Default.FileDownload,
+            accent = EmeraldAudio,
+            testTag = "secret_import_pack",
+            onClick = {
+              showSecretCreatorDialog = false
+              launchImportCustomPack()
+            },
+            wide = true,
+          )
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showSecretCreatorDialog = false }) {
+          Text("Close", color = CyanElectric, fontWeight = FontWeight.Bold)
+        }
+      },
     )
   }
 
@@ -1845,199 +1884,7 @@ private fun CreateKindDialog(
   )
 }
 
-@Composable
-private fun StudioLeftBlockMenuDrawer(
-  uiState: StudioUiState,
-  licenseLabel: String,
-  innerPadding: PaddingValues,
-  onClose: () -> Unit,
-  onOpenCreate: () -> Unit,
-  onOpenRigEditor: () -> Unit,
-  onOpenVehicleCreator: () -> Unit,
-  onImportPack: () -> Unit,
-  onOpenEditMode: () -> Unit,
-  onOpenHome: () -> Unit,
-  onOpenLicenseInfo: () -> Unit,
-  onUndo: () -> Unit,
-  onRedo: () -> Unit,
-  onToggleFullscreen: () -> Unit,
-) {
-  val customCount = uiState.customCharacters.size + uiState.customScenes.size
-  Surface(
-    color = StudioSurface,
-    tonalElevation = 10.dp,
-    shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp),
-    modifier = Modifier
-      .width(276.dp)
-      .fillMaxHeight()
-      .border(1.dp, StudioBorder, RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp))
-      .testTag("studio_left_block_menu"),
-  ) {
-    Column(
-      modifier = Modifier
-        .fillMaxSize()
-        .padding(innerPadding)
-        .padding(horizontal = 12.dp, vertical = 10.dp)
-        .verticalScroll(rememberScrollState()),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      // Top Header with Close Button in corner
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Text(
-          text = "Studio Menu",
-          color = TextPrimary,
-          fontSize = 16.sp,
-          fontWeight = FontWeight.Bold,
-        )
-        IconButton(
-          onClick = onClose,
-          modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(StudioSurfaceHighest)
-            .testTag("menu_close_button"),
-        ) {
-          Icon(
-            Icons.Default.Close,
-            contentDescription = "Close menu",
-            tint = TextPrimary,
-            modifier = Modifier.size(20.dp),
-          )
-        }
-      }
 
-      HorizontalDivider(color = StudioBorder)
-
-      // Creators Section (each creator shown ONCE — zero duplicates!)
-      Text(
-        text = "CREATORS & PACKS",
-        color = TextSecondary,
-        fontSize = 10.sp,
-        fontWeight = FontWeight.Bold,
-      )
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-          StudioMenuBlockTile(
-            label = "Character\nCreator",
-            subtitle = "Human / Animal / Scene",
-            icon = Icons.Default.AddCircleOutline,
-            accent = VioletRig,
-            testTag = "menu_create_button",
-            onClick = onOpenCreate,
-            modifier = Modifier.weight(1f),
-          )
-          StudioMenuBlockTile(
-            label = "Custom Rig\nEditor",
-            subtitle = "Full Body / Parts",
-            icon = Icons.Default.AccountTree,
-            accent = AmberKeyframe,
-            testTag = "menu_custom_rig_editor",
-            onClick = onOpenRigEditor,
-            modifier = Modifier.weight(1f),
-          )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-          StudioMenuBlockTile(
-            label = "Vehicle\nCreator",
-            subtitle = "Wheels & Rotor",
-            icon = Icons.Default.DirectionsCar,
-            accent = CyanElectric,
-            testTag = "menu_custom_vehicle_creator",
-            onClick = onOpenVehicleCreator,
-            modifier = Modifier.weight(1f),
-          )
-          StudioMenuBlockTile(
-            label = "Import Pack",
-            subtitle = ".zip custom pack",
-            icon = Icons.Default.FileDownload,
-            accent = EmeraldAudio,
-            testTag = "menu_import_button",
-            onClick = onImportPack,
-            modifier = Modifier.weight(1f),
-          )
-        }
-        StudioMenuBlockTile(
-          label = if (customCount > 0) "Edit / Export Custom ($customCount)" else "Edit / Export Custom",
-          subtitle = "Manage saved characters & scenes",
-          icon = Icons.Default.Edit,
-          accent = CyanElectric,
-          testTag = "menu_edit_mode_button",
-          onClick = onOpenEditMode,
-          wide = true,
-        )
-      }
-
-      HorizontalDivider(color = StudioBorder)
-
-      // Workspace Section
-      Text(
-        text = "WORKSPACE",
-        color = TextSecondary,
-        fontSize = 10.sp,
-        fontWeight = FontWeight.Bold,
-      )
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-          StudioMenuBlockTile(
-            label = "Home",
-            subtitle = "Main screen",
-            icon = Icons.Default.Home,
-            accent = CyanElectric,
-            testTag = "menu_home_screen",
-            onClick = onOpenHome,
-            modifier = Modifier.weight(1f),
-          )
-          StudioMenuBlockTile(
-            label = "Fullscreen",
-            subtitle = "Preview stage",
-            icon = Icons.Default.Fullscreen,
-            accent = VioletRig,
-            testTag = "btn_fullscreen_toggle",
-            onClick = onToggleFullscreen,
-            modifier = Modifier.weight(1f),
-          )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-          StudioMenuBlockTile(
-            label = stringResource(R.string.action_undo),
-            subtitle = "Step back",
-            icon = Icons.AutoMirrored.Filled.Undo,
-            accent = TextPrimary,
-            enabled = uiState.canUndo,
-            testTag = "btn_undo",
-            onClick = onUndo,
-            modifier = Modifier.weight(1f),
-          )
-          StudioMenuBlockTile(
-            label = stringResource(R.string.action_redo),
-            subtitle = "Step forward",
-            icon = Icons.AutoMirrored.Filled.Redo,
-            accent = TextPrimary,
-            enabled = uiState.canRedo,
-            testTag = "btn_redo",
-            onClick = onRedo,
-            modifier = Modifier.weight(1f),
-          )
-        }
-      }
-
-      HorizontalDivider(color = StudioBorder)
-
-      StudioMenuBlockTile(
-        label = "License ($licenseLabel)",
-        subtitle = "Subscription & activation details",
-        icon = Icons.Default.VerifiedUser,
-        accent = EmeraldAudio,
-        testTag = "menu_license_info",
-        onClick = onOpenLicenseInfo,
-        wide = true,
-      )
-    }
-  }
-}
 
 @Composable
 private fun StudioMenuBlockTile(
@@ -2113,7 +1960,6 @@ private fun StudioMenuBlockTile(
 private fun StudioBottomNavBar(
   uiState: StudioUiState,
   onCategoryClick: (BottomMenuCategory) -> Unit,
-  onOpenStudioMenu: () -> Unit,
   onSelectAspectRatio: (AspectRatioPreset) -> Unit,
   onTogglePlay: () -> Unit,
   onOpenExport: () -> Unit,
@@ -2134,18 +1980,6 @@ private fun StudioBottomNavBar(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-      // Three-Dot Studio Menu (opens left-side full-height block drawer)
-      IconButton(
-        onClick = onOpenStudioMenu,
-        modifier = Modifier.testTag("bottom_studio_menu"),
-      ) {
-        Icon(
-          Icons.Default.MoreVert,
-          contentDescription = "Open Studio Menu",
-          tint = TextPrimary,
-          modifier = Modifier.size(20.dp),
-        )
-      }
 
       // Compact Screen Ratio Picker
       Box {
