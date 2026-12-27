@@ -131,16 +131,14 @@ object VectorCharacterRenderer {
     val customRig = CustomSpriteSheetCache.getParts(
       path = style.customSpriteSheetPath,
       customCrops = style.customSpriteCrops,
-      asSingleBody = style.customPngAsSingleBody,
+      asSingleBody = false,
     )
 
     if (style.customBones.isNotEmpty()) {
       drawCustomBones(canvas, rig, style.customBones.filter { it.layerOffset < 0 }, charHeightPx, alphaInt, timeMs, speedMultiplier)
     }
 
-    if (customRig?.fullBodyBitmap != null) {
-      drawSingleBodyPngCharacter(canvas, rig, customRig.fullBodyBitmap, charHeightPx, anchorX, anchorY, alphaInt)
-    } else if (customRig != null && customRig.bones.isNotEmpty()) {
+    if (customRig != null && customRig.bones.isNotEmpty()) {
       drawCustomSpriteCharacter(canvas, rig, customRig, charHeightPx, alphaInt)
     } else if (style.hasCustomPartOverrides()) {
       val partMap = style.customParts.associateBy { it.slot }
@@ -206,10 +204,16 @@ object VectorCharacterRenderer {
     partMap: Map<SpriteSlot, CustomPartAttachment>,
   ): Boolean {
     if (!part.visible || !part.hasCustomPng()) return false
-    if (part.slot == SpriteSlot.DHOTI_LEGS_SEATED) return rig.isSeatedPalthi
-    if (part.slot == SpriteSlot.DHOTI_LEGS) {
-      val hasActiveSeatedDhoti = partMap[SpriteSlot.DHOTI_LEGS_SEATED]?.let { it.visible && it.hasCustomPng() } == true
-      if (rig.isSeatedPalthi && hasActiveSeatedDhoti) return false
+    fun hasActive(slot: SpriteSlot): Boolean =
+      partMap[slot]?.let { it.visible && it.hasCustomPng() } == true
+    when (part.slot) {
+      SpriteSlot.UPPER_ARM_L, SpriteSlot.LOWER_ARM_L, SpriteSlot.HAND_L -> if (hasActive(SpriteSlot.FULL_ARM_L)) return false
+      SpriteSlot.UPPER_ARM_R, SpriteSlot.LOWER_ARM_R, SpriteSlot.HAND_R -> if (hasActive(SpriteSlot.FULL_ARM_R)) return false
+      SpriteSlot.UPPER_LEG_L, SpriteSlot.LOWER_LEG_L, SpriteSlot.FOOT_L -> if (hasActive(SpriteSlot.FULL_LEG_L)) return false
+      SpriteSlot.UPPER_LEG_R, SpriteSlot.LOWER_LEG_R, SpriteSlot.FOOT_R -> if (hasActive(SpriteSlot.FULL_LEG_R)) return false
+      SpriteSlot.DHOTI_LEGS_SEATED -> return rig.isSeatedPalthi
+      SpriteSlot.DHOTI_LEGS -> if (rig.isSeatedPalthi && hasActive(SpriteSlot.DHOTI_LEGS_SEATED)) return false
+      else -> Unit
     }
     return true
   }

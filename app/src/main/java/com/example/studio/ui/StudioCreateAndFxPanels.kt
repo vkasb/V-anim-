@@ -305,17 +305,6 @@ fun CharactersToolPanel(
               Spacer(Modifier.width(6.dp))
               Text("Import Character Pack (.zip)", fontSize = 12.sp)
             }
-            OutlinedButton(
-              onClick = {
-                showImportCharDialog = false
-                charPngPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-              },
-              modifier = Modifier.fillMaxWidth().testTag("btn_import_char_png"),
-            ) {
-              Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(16.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("Import Full-Body PNG", fontSize = 12.sp)
-            }
           }
         },
         confirmButton = {},
@@ -340,31 +329,14 @@ fun CharactersToolPanel(
           )
         }
         if (!selected.rigStyle.customSpriteSheetPath.isNullOrBlank()) {
-          Text("Custom PNG Mode (Auto-Trimmed)", fontSize = 10.sp, color = AmberKeyframe)
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(
-              selected = selected.rigStyle.customPngAsSingleBody,
-              onClick = { vm.setCustomPngMode(selected.id, singleBody = true) },
-              label = { Text("Full Body", fontSize = 10.sp) },
-              colors = FilterChipDefaults.filterChipColors(selectedContainerColor = CyanElectric, selectedLabelColor = StudioVoid),
-            )
-            FilterChip(
-              selected = !selected.rigStyle.customPngAsSingleBody,
-              onClick = { vm.setCustomPngMode(selected.id, singleBody = false) },
-              label = { Text("Sprite Sheet", fontSize = 10.sp) },
-              colors = FilterChipDefaults.filterChipColors(selectedContainerColor = VioletRig, selectedLabelColor = StudioVoid),
-            )
-          }
-          if (!selected.rigStyle.customPngAsSingleBody) {
-            Button(
-              onClick = { vm.openSpriteSheetEditor(selected.id) },
-              colors = ButtonDefaults.buttonColors(containerColor = AmberKeyframe, contentColor = StudioVoid),
-              modifier = Modifier.fillMaxWidth().testTag("btn_open_sprite_slicer"),
-            ) {
-              Icon(Icons.Default.Crop, contentDescription = null, modifier = Modifier.size(15.dp))
-              Spacer(Modifier.width(5.dp))
-              Text("Open Sprite Sheet Slicer", fontSize = 11.sp)
-            }
+          Button(
+            onClick = { vm.openSpriteSheetEditor(selected.id) },
+            colors = ButtonDefaults.buttonColors(containerColor = AmberKeyframe, contentColor = StudioVoid),
+            modifier = Modifier.fillMaxWidth().testTag("btn_open_sprite_slicer"),
+          ) {
+            Icon(Icons.Default.Crop, contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(5.dp))
+            Text("Open Sprite Sheet Slicer", fontSize = 11.sp)
           }
         }
       }

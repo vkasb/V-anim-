@@ -288,6 +288,7 @@ fun CustomCharacterCreatorScreen(
   initialTemplate: CustomCharacterTemplate?,
   initialKind: CustomCreatorKind = CustomCreatorKind.HUMAN,
   existingCharacters: List<CustomCharacterTemplate> = emptyList(),
+  onSwitchToVehicle: (() -> Unit)? = null,
   onSaveAndImport: (CustomCharacterTemplate, Boolean) -> Unit,
   onDismiss: () -> Unit,
 ) {
@@ -337,7 +338,9 @@ fun CustomCharacterCreatorScreen(
   var charRole by remember(initialTemplate?.id, initialKind) {
     mutableStateOf(initialTemplate?.roleTag ?: initialKind.label)
   }
-  val categoryKind = initialTemplate?.categoryKind ?: initialKind
+  var categoryKind by remember(initialTemplate?.id, initialKind) {
+    mutableStateOf(initialTemplate?.categoryKind ?: initialKind)
+  }
 
   var draft by remember(initialTemplate?.id, initialKind) {
     val activeVd = if (activeIsFront) frontViewDraft else sideViewDraft
@@ -540,10 +543,27 @@ fun CustomCharacterCreatorScreen(
           if (path != null && com.example.studio.rig.CustomSpriteSheetCache.loadPartBitmap(path) != null) path else null
         }
         if (savedPath != null) {
-          updatePart(slotToBind, recordUndo = true) {
-            it.copy(imagePath = savedPath, visible = true)
+          val conflictSlots: Set<SpriteSlot> = when (slotToBind) {
+            SpriteSlot.FULL_ARM_L -> setOf(SpriteSlot.UPPER_ARM_L, SpriteSlot.LOWER_ARM_L, SpriteSlot.HAND_L)
+            SpriteSlot.UPPER_ARM_L, SpriteSlot.LOWER_ARM_L, SpriteSlot.HAND_L -> setOf(SpriteSlot.FULL_ARM_L)
+            SpriteSlot.FULL_ARM_R -> setOf(SpriteSlot.UPPER_ARM_R, SpriteSlot.LOWER_ARM_R, SpriteSlot.HAND_R)
+            SpriteSlot.UPPER_ARM_R, SpriteSlot.LOWER_ARM_R, SpriteSlot.HAND_R -> setOf(SpriteSlot.FULL_ARM_R)
+            SpriteSlot.FULL_LEG_L -> setOf(SpriteSlot.UPPER_LEG_L, SpriteSlot.LOWER_LEG_L, SpriteSlot.FOOT_L)
+            SpriteSlot.UPPER_LEG_L, SpriteSlot.LOWER_LEG_L, SpriteSlot.FOOT_L -> setOf(SpriteSlot.FULL_LEG_L)
+            SpriteSlot.FULL_LEG_R -> setOf(SpriteSlot.UPPER_LEG_R, SpriteSlot.LOWER_LEG_R, SpriteSlot.FOOT_R)
+            SpriteSlot.UPPER_LEG_R, SpriteSlot.LOWER_LEG_R, SpriteSlot.FOOT_R -> setOf(SpriteSlot.FULL_LEG_R)
+            else -> emptySet()
           }
-          statusToast = "${slotToBind.label} PNG imported"
+          val updatedParts = draft.parts
+            .filterNot { it.slot == slotToBind }
+            .map { p -> if (p.slot in conflictSlots) p.copy(visible = false) else p } +
+            partFor(slotToBind).copy(imagePath = savedPath, visible = true)
+          pushHistory(draft.copy(parts = updatedParts), recordUndo = true)
+          statusToast = if (conflictSlots.isNotEmpty() && draft.parts.any { it.slot in conflictSlots && it.visible && it.hasCustomPng() }) {
+            "${slotToBind.label} imported (conflicting parts hidden)"
+          } else {
+            "${slotToBind.label} PNG imported"
+          }
         } else {
           statusToast = "Could not load image"
         }
@@ -801,6 +821,52 @@ fun CustomCharacterCreatorScreen(
         }
       }
 
+      // Unified Creator Mode Bar: Human | Animal | Bird | Vehicle
+      if (initialTemplate == null || onSwitchToVehicle != null) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(StudioSurface)
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          listOf(
+            CustomCreatorKind.HUMAN to "Human",
+            CustomCreatorKind.ANIMAL to "Animal",
+            CustomCreatorKind.BIRD to "Bird",
+          ).forEach { (kind, label) ->
+            val selected = categoryKind == kind
+            FilterChip(
+              selected = selected,
+              onClick = {
+                if (categoryKind != kind) {
+                  categoryKind = kind
+                  val defaultBase = kind.defaultPresetId
+                  pushHistory(draft.copy(categoryKind = kind, baseTemplateId = defaultBase))
+                  statusToast = "Switched to $label"
+                }
+              },
+              label = { Text(label, fontSize = 10.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = VioletRig,
+                selectedLabelColor = StudioVoid,
+              ),
+              modifier = Modifier.testTag("creator_mode_${kind.name.lowercase()}"),
+            )
+          }
+          if (onSwitchToVehicle != null) {
+            FilterChip(
+              selected = false,
+              onClick = onSwitchToVehicle,
+              label = { Text("Vehicle", fontSize = 10.sp, maxLines = 1) },
+              modifier = Modifier.testTag("creator_mode_vehicle"),
+            )
+          }
+        }
+      }
+
       // ─── Central Live Preview Stage (Direct Bone Tap + Transform Gestures) ──
       Box(
         modifier = Modifier
@@ -995,42 +1061,12 @@ fun CustomCharacterCreatorScreen(
             boneScales = draft.boneScales,
             boneRotations = draft.boneRotations,
           )
-          // In Rest/IDLE edit mode, draw PNGs strictly on the unmodified rest skeleton so moving,
-          // scaling, stretching, or rotating ANY bone NEVER stretches or pulls the PNG artwork!
-          val renderRig = if (previewPose == CreatorPreviewPose.IDLE) {
-            ChromaToonsRigEngine.computeWorldSkeleton(
-              pose = pose,
-              anchorX = anchorX,
-              anchorY = anchorY,
-              charHeightPx = charH,
-              rootRotationDeg = 0f,
-              flipX = false,
-              flipY = false,
-              expression = FacialExpression.HAPPY,
-              mouthShape = mouthShape,
-              isBlinking = false,
-              bodyForm = style.bodyForm,
-              creatureSpecies = style.creatureSpecies,
-              bodyBuild = style.bodyBuild,
-              isElder = false,
-              timeMs = animTimeMs,
-              boneXOffsets = emptyMap(),
-              boneYOffsets = emptyMap(),
-              isFrontView = activeIsFront,
-              widthFactor = style.widthFactor,
-              enableSecondarySway = false,
-              isSeatedPalthi = false,
-              boneScales = emptyMap(),
-              boneRotations = emptyMap(),
-            )
-          } else {
-            rig
-          }
+          // Single source of truth: IDLE, WALK, PALTHI, WAVE, TALK, Stage & Export all render the EXACT same rig!
           lastRigWorld = rig
 
           VectorCharacterRenderer.drawCharacter(
             canvas = nc,
-            rig = renderRig,
+            rig = rig,
             style = style,
             charHeightPx = charH,
             opacity = 1f,
@@ -1185,17 +1221,34 @@ fun CustomCharacterCreatorScreen(
                 )
               }
             } else {
-              val coreSlots = listOf(
+              val allOrderedSlots = listOf(
                 SpriteSlot.HEAD,
+                SpriteSlot.HAIR,
                 SpriteSlot.EYES,
                 SpriteSlot.MOUTH,
+                SpriteSlot.NECK,
                 SpriteSlot.TORSO,
                 SpriteSlot.FULL_ARM_L,
+                SpriteSlot.UPPER_ARM_L,
+                SpriteSlot.LOWER_ARM_L,
+                SpriteSlot.HAND_L,
                 SpriteSlot.FULL_ARM_R,
+                SpriteSlot.UPPER_ARM_R,
+                SpriteSlot.LOWER_ARM_R,
+                SpriteSlot.HAND_R,
                 SpriteSlot.FULL_LEG_L,
+                SpriteSlot.UPPER_LEG_L,
+                SpriteSlot.LOWER_LEG_L,
+                SpriteSlot.FOOT_L,
                 SpriteSlot.FULL_LEG_R,
+                SpriteSlot.UPPER_LEG_R,
+                SpriteSlot.LOWER_LEG_R,
+                SpriteSlot.FOOT_R,
+                SpriteSlot.JOINED_ARMS,
+                SpriteSlot.DHOTI_LEGS,
+                SpriteSlot.DHOTI_LEGS_SEATED,
               )
-              coreSlots.forEach { slot ->
+              allOrderedSlots.forEach { slot ->
                 val p = partFor(slot)
                 val isSel = !isBoneEditMode && activeSlot == slot
                 val dotColor = when {
@@ -1205,14 +1258,30 @@ fun CustomCharacterCreatorScreen(
                 }
                 val displayLabel = when (slot) {
                   SpriteSlot.HEAD -> "Head"
+                  SpriteSlot.HAIR -> "Hair"
                   SpriteSlot.EYES -> "Eyes"
                   SpriteSlot.MOUTH -> "Lip / Mouth"
-                  SpriteSlot.TORSO -> "Torso / Dhad"
+                  SpriteSlot.NECK -> "Neck"
+                  SpriteSlot.TORSO -> "Torso"
                   SpriteSlot.FULL_ARM_L -> "Full Arm L"
+                  SpriteSlot.UPPER_ARM_L -> "L Upper Arm"
+                  SpriteSlot.LOWER_ARM_L -> "L Forearm"
+                  SpriteSlot.HAND_L -> "L Hand/Palm"
                   SpriteSlot.FULL_ARM_R -> "Full Arm R"
+                  SpriteSlot.UPPER_ARM_R -> "R Upper Arm"
+                  SpriteSlot.LOWER_ARM_R -> "R Forearm"
+                  SpriteSlot.HAND_R -> "R Hand/Palm"
                   SpriteSlot.FULL_LEG_L -> "Full Leg L"
+                  SpriteSlot.UPPER_LEG_L -> "L Thigh"
+                  SpriteSlot.LOWER_LEG_L -> "L Shin"
+                  SpriteSlot.FOOT_L -> "L Foot"
                   SpriteSlot.FULL_LEG_R -> "Full Leg R"
-                  else -> slot.label
+                  SpriteSlot.UPPER_LEG_R -> "R Thigh"
+                  SpriteSlot.LOWER_LEG_R -> "R Shin"
+                  SpriteSlot.FOOT_R -> "R Foot"
+                  SpriteSlot.JOINED_ARMS -> "Both Arms"
+                  SpriteSlot.DHOTI_LEGS -> "Dhoti Legs"
+                  SpriteSlot.DHOTI_LEGS_SEATED -> "Seated Dhoti"
                 }
                 FilterChip(
                   selected = isSel,

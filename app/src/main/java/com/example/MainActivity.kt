@@ -176,7 +176,6 @@ import com.example.studio.timeline.EvaluatedElementState
 import com.example.studio.timeline.TimelineAndCameraMath
 import com.example.studio.ui.CustomCharacterCreatorScreen
 import com.example.studio.ui.CustomVehicleCreatorScreen
-import com.example.studio.ui.CustomRigEditorScreen
 import com.example.studio.ui.CustomSceneCreatorScreen
 import com.example.studio.ui.ExportMp4Sheet
 import com.example.studio.ui.ExportUiState
@@ -474,7 +473,6 @@ fun VectorAnimStudioApp(
       uiState.showEditModeDialog ||
       uiState.showCreateKindDialog ||
       uiState.showCustomCharacterCreator ||
-      uiState.showCustomRigEditor ||
       uiState.showCustomSceneCreator ||
       uiState.showCustomVehicleCreator ||
       uiState.isFullscreenPreview ||
@@ -491,7 +489,6 @@ fun VectorAnimStudioApp(
       uiState.isMainMenuOpen -> vm.closeMainMenu()
       uiState.showCustomVehicleCreator -> vm.closeCustomVehicleCreator()
       uiState.showCustomSceneCreator -> vm.closeCustomSceneCreator()
-      uiState.showCustomRigEditor -> vm.closeCustomRigEditor()
       uiState.showCustomCharacterCreator -> vm.closeCustomCharacterCreator()
       uiState.spriteEditorElementId != null -> vm.closeSpriteSheetEditor()
       uiState.showExportSheet -> vm.closeExportSheet()
@@ -507,20 +504,15 @@ fun VectorAnimStudioApp(
     contentWindowInsets = WindowInsets.safeDrawing,
   ) { innerPadding ->
     Box(modifier = Modifier.fillMaxSize()) {
-      if (uiState.showCustomRigEditor) {
-        CustomRigEditorScreen(
-          initialTemplate = uiState.editingRigCharacter,
-          existingCharacters = uiState.customCharacters,
-          onSaveAndImport = { template, addToStage ->
-            vm.saveCustomCharacter(template, addToStage)
-          },
-          onDismiss = vm::closeCustomRigEditor,
-        )
-      } else if (uiState.showCustomCharacterCreator) {
+      if (uiState.showCustomCharacterCreator) {
         CustomCharacterCreatorScreen(
           initialTemplate = uiState.editingCustomCharacter,
           initialKind = uiState.creatorInitialKind,
           existingCharacters = uiState.customCharacters,
+          onSwitchToVehicle = {
+            vm.closeCustomCharacterCreator()
+            vm.openCustomVehicleCreator(null)
+          },
           onSaveAndImport = { template, addToStage ->
             vm.saveCustomCharacter(template, addToStage)
           },
@@ -531,6 +523,10 @@ fun VectorAnimStudioApp(
           initialVehicle = uiState.editingCustomVehicle,
           onImportImage = { uri, prefix -> vm.importVehicleImageUri(uri, prefix) },
           onSave = { vehicle -> vm.saveCustomVehicle(vehicle, addToStageNow = true) },
+          onSwitchToCharacterKind = { kind ->
+            vm.closeCustomVehicleCreator()
+            vm.openCustomCharacterCreator(null, kind)
+          },
           onClose = vm::closeCustomVehicleCreator,
         )
       } else if (uiState.showCustomSceneCreator) {
@@ -725,7 +721,7 @@ fun VectorAnimStudioApp(
     CustomEditModeDialog(
       uiState = uiState,
       onEditCharacter = { tpl ->
-        if (tpl.customRig != null) vm.openCustomRigEditor(tpl) else vm.openCustomCharacterCreator(tpl, tpl.categoryKind)
+        vm.openCustomCharacterCreator(tpl, tpl.categoryKind)
       },
       onExportCharacter = ::launchExportCharacterPack,
       onDuplicateCharacter = vm::duplicateCustomCharacter,
@@ -746,32 +742,18 @@ fun VectorAnimStudioApp(
       title = { Text("Character Creator", color = TextPrimary, fontWeight = FontWeight.Bold) },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            StudioMenuBlockTile(
-              label = "Character\nCreator",
-              subtitle = "Human / Animal / Scene",
-              icon = Icons.Default.AddCircleOutline,
-              accent = VioletRig,
-              testTag = "secret_open_creator",
-              onClick = {
-                showSecretCreatorDialog = false
-                vm.openCreateKindDialog()
-              },
-              modifier = Modifier.weight(1f),
-            )
-            StudioMenuBlockTile(
-              label = "Custom Rig\nEditor",
-              subtitle = "Full Body / Parts",
-              icon = Icons.Default.AccountTree,
-              accent = AmberKeyframe,
-              testTag = "secret_open_rig_editor",
-              onClick = {
-                showSecretCreatorDialog = false
-                vm.openCustomRigEditor(null)
-              },
-              modifier = Modifier.weight(1f),
-            )
-          }
+          StudioMenuBlockTile(
+            label = "Character Creator",
+            subtitle = "Human, Animal, Bird, Vehicle & Scene",
+            icon = Icons.Default.AddCircleOutline,
+            accent = VioletRig,
+            testTag = "secret_open_creator",
+            wide = true,
+            onClick = {
+              showSecretCreatorDialog = false
+              vm.openCreateKindDialog()
+            },
+          )
           StudioMenuBlockTile(
             label = if (customCount > 0) "Edit / Export Custom ($customCount)" else "Edit / Export Custom",
             subtitle = "Manage saved characters & scenes",
@@ -1871,6 +1853,30 @@ private fun CreateKindDialog(
                   fontSize = 10.sp,
                 )
               }
+            }
+          }
+        }
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = StudioSurfaceHighest,
+          modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, StudioBorder, RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(10.dp))
+            .testTag("create_kind_vehicle")
+            .clickable { onPickVehicle() },
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = AmberKeyframe, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Text("Vehicle Creator", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+              Text("Body PNG, spinning wheels & rotor", color = TextSecondary, fontSize = 10.sp)
             }
           }
         }

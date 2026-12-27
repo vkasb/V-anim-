@@ -196,8 +196,8 @@ object SkinnedMeshRenderer {
     val rotRad = part.rotationDeg * (PI.toFloat() / 180f)
     val cosR = cos(rotRad)
     val sinR = sin(rotRad)
-    val shiftX = part.offsetXNorm * charHeightPx * 0.45f * rigFlipSign
-    val shiftY = part.offsetYNorm * charHeightPx * 0.45f
+    val localShiftX = part.offsetXNorm * charHeightPx * 0.45f
+    val localShiftY = part.offsetYNorm * charHeightPx * 0.45f
 
     val vMid = (len1 / totalLen).coerceIn(0.28f, 0.54f)
     val vTip = ((len1 + len2) / totalLen).coerceIn(0.66f, 0.88f)
@@ -215,8 +215,8 @@ object SkinnedMeshRenderer {
         val u = c.toFloat() / cols.toFloat()
         val xFromPivot = (u - part.pivotX) * drawW * partFlipSign
 
-        val restX = xFromPivot * cosR - yFromPivot * sinR
-        val restY = xFromPivot * sinR + yFromPivot * cosR
+        val restX = xFromPivot * cosR - yFromPivot * sinR + localShiftX
+        val restY = xFromPivot * sinR + yFromPivot * cosR + localShiftY
 
         val (x1, y1) = projectAlongBone(upper, restY, restX, rigFlipSign)
         val (x2, y2) = projectAlongBone(lower, restY - len1, restX, rigFlipSign)
@@ -225,8 +225,8 @@ object SkinnedMeshRenderer {
         val bx = lerp(lerp(x1, x2, w12), x3, w23)
         val by = lerp(lerp(y1, y2, w12), y3, w23)
 
-        verts[idx++] = bx + shiftX
-        verts[idx++] = by + shiftY
+        verts[idx++] = bx
+        verts[idx++] = by
       }
     }
     return verts

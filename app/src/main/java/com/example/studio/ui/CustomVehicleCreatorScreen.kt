@@ -74,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.studio.model.BuiltInWheelStyle
+import com.example.studio.model.CustomCreatorKind
 import com.example.studio.model.CustomVehicleTemplate
 import com.example.studio.model.CustomWheelAttachment
 import com.example.studio.render.CustomVehicleRenderer
@@ -106,6 +107,7 @@ fun CustomVehicleCreatorScreen(
   initialVehicle: CustomVehicleTemplate? = null,
   onImportImage: (Uri, String) -> String?,
   onSave: (CustomVehicleTemplate) -> Unit,
+  onSwitchToCharacterKind: ((CustomCreatorKind) -> Unit)? = null,
   onClose: () -> Unit,
 ) {
   BackHandler { onClose() }
@@ -242,6 +244,41 @@ fun CustomVehicleCreatorScreen(
         Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(4.dp))
         Text("Save", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+      }
+    }
+
+    if (onSwitchToCharacterKind != null) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(StudioSurface)
+          .horizontalScroll(rememberScrollState())
+          .padding(horizontal = 6.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        listOf(
+          CustomCreatorKind.HUMAN to "Human",
+          CustomCreatorKind.ANIMAL to "Animal",
+          CustomCreatorKind.BIRD to "Bird",
+        ).forEach { (kind, label) ->
+          FilterChip(
+            selected = false,
+            onClick = { onSwitchToCharacterKind(kind) },
+            label = { Text(label, fontSize = 10.sp, maxLines = 1) },
+            modifier = Modifier.testTag("creator_mode_${kind.name.lowercase()}"),
+          )
+        }
+        FilterChip(
+          selected = true,
+          onClick = {},
+          label = { Text("Vehicle", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = AmberKeyframe,
+            selectedLabelColor = StudioVoid,
+          ),
+          modifier = Modifier.testTag("creator_mode_vehicle"),
+        )
       }
     }
 

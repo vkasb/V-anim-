@@ -124,8 +124,6 @@ data class StudioUiState(
   val showCustomCharacterCreator: Boolean = false,
   val creatorInitialKind: CustomCreatorKind = CustomCreatorKind.HUMAN,
   val editingCustomCharacter: CustomCharacterTemplate? = null,
-  val showCustomRigEditor: Boolean = false,
-  val editingRigCharacter: CustomCharacterTemplate? = null,
   val customCharacters: List<CustomCharacterTemplate> = emptyList(),
   val showCustomSceneCreator: Boolean = false,
   val editingCustomScene: CustomSceneTemplate? = null,
@@ -869,30 +867,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  fun openCustomRigEditor(template: CustomCharacterTemplate? = null) {
-    if (_uiState.value.isPlaying) pausePlayback()
-    _uiState.update {
-      it.copy(
-        isMainMenuOpen = false,
-        activeSubMenuCategory = null,
-        showEditModeDialog = false,
-        showCreateKindDialog = false,
-        showCustomCharacterCreator = false,
-        showCustomRigEditor = true,
-        editingRigCharacter = template,
-      )
-    }
-  }
-
-  fun closeCustomRigEditor() {
-    _uiState.update {
-      it.copy(
-        showCustomRigEditor = false,
-        editingRigCharacter = null,
-      )
-    }
-  }
-
   fun saveCustomCharacter(template: CustomCharacterTemplate, addToStage: Boolean) {
     StudioItemPreviewCache.invalidate("custom_char_${template.id}")
     val updatedList = CustomCharacterRepository.saveTemplate(appContext, template)
@@ -901,8 +875,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         customCharacters = updatedList,
         showCustomCharacterCreator = false,
         editingCustomCharacter = null,
-        showCustomRigEditor = false,
-        editingRigCharacter = null,
         statusBannerMessage = "Saved: ${template.name}",
       )
     }
@@ -1162,15 +1134,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
           ?.take(24)
           ?.ifBlank { null }
           ?: "Character ${_uiState.value.customCharacters.size + 1}"
-        val rig = com.example.studio.rig.CustomRigEngine.defaultStarterDefinition(
-          com.example.studio.model.CustomRigMode.FULL_BODY,
-        ).copy(fullBodyImagePath = path)
+        val part = com.example.studio.model.CustomPartAttachment(
+          slot = com.example.studio.model.SpriteSlot.TORSO,
+          imagePath = path,
+          visible = true,
+        )
         val tpl = CustomCharacterTemplate(
           name = cleanName,
-          roleTag = "Imported PNG",
+          roleTag = "Imported Part",
           categoryKind = CustomCreatorKind.HUMAN,
           baseTemplateId = null,
-          customRig = rig,
+          parts = listOf(part),
           defaultFrontView = true,
         )
         val updated = CustomCharacterRepository.saveTemplate(appContext, tpl)

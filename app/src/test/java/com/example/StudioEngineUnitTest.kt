@@ -2801,4 +2801,86 @@ class StudioEngineUnitTest {
     val rChild = restored.elements.first().rigStyle.customRig!!.bones.first { it.id == "child" }
     assertNull(rChild.pngAnchorXNorm)
   }
+
+  @Test
+  fun testShoulderAndElbowJointsStayLockedDuringWalkRunSit() {
+    val boneXOffsets = mapOf(
+      BoneId.UPPER_ARM_L to -0.06f,
+      BoneId.UPPER_ARM_R to 0.05f,
+      BoneId.LOWER_ARM_L to 0.02f,
+      BoneId.LOWER_LEG_L to -0.025f,
+      BoneId.HEAD to 0.015f,
+    )
+    val boneYOffsets = mapOf(
+      BoneId.UPPER_ARM_L to 0.03f,
+      BoneId.UPPER_ARM_R to -0.02f,
+      BoneId.LOWER_ARM_L to 0.02f,
+      BoneId.LOWER_LEG_L to 0.015f,
+      BoneId.HEAD to -0.02f,
+    )
+    val actions = listOf(
+      CharacterAction.IDLE,
+      CharacterAction.WALK,
+      CharacterAction.RUN,
+      CharacterAction.SIT,
+      CharacterAction.DANCE,
+    )
+    val times = listOf(0L, 180L, 360L, 540L, 720L)
+    for (isFront in listOf(false, true)) {
+      var refShDistL: Float? = null
+      var refShDistR: Float? = null
+      var refElDistL: Float? = null
+      var refKnDistL: Float? = null
+      var refHeadDist: Float? = null
+
+      for (action in actions) {
+        for (t in times) {
+          val pose = ChromaToonsRigEngine.evaluateProceduralPose(action, t, 0f, isFront)
+          val rig = ChromaToonsRigEngine.computeWorldSkeleton(
+            pose = pose,
+            anchorX = 640f,
+            anchorY = 600f,
+            charHeightPx = 320f,
+            rootRotationDeg = 0f,
+            flipX = false,
+            flipY = false,
+            expression = FacialExpression.IDLE,
+            mouthShape = MouthShape.CLOSED,
+            isBlinking = false,
+            isFrontView = isFront,
+            boneXOffsets = boneXOffsets,
+            boneYOffsets = boneYOffsets,
+          )
+          val torso = rig.bones[BoneId.TORSO]!!
+          val neck = rig.bones[BoneId.NECK]!!
+          val head = rig.bones[BoneId.HEAD]!!
+          val uArmL = rig.bones[BoneId.UPPER_ARM_L]!!
+          val lArmL = rig.bones[BoneId.LOWER_ARM_L]!!
+          val uArmR = rig.bones[BoneId.UPPER_ARM_R]!!
+          val uLegL = rig.bones[BoneId.UPPER_LEG_L]!!
+          val lLegL = rig.bones[BoneId.LOWER_LEG_L]!!
+
+          val shDistL = kotlin.math.hypot(uArmL.startX - torso.endX, uArmL.startY - torso.endY)
+          val shDistR = kotlin.math.hypot(uArmR.startX - torso.endX, uArmR.startY - torso.endY)
+          val elDistL = kotlin.math.hypot(lArmL.startX - uArmL.endX, lArmL.startY - uArmL.endY)
+          val knDistL = kotlin.math.hypot(lLegL.startX - uLegL.endX, lLegL.startY - uLegL.endY)
+          val hdDist = kotlin.math.hypot(head.startX - neck.endX, head.startY - neck.endY)
+
+          if (refShDistL == null) {
+            refShDistL = shDistL
+            refShDistR = shDistR
+            refElDistL = elDistL
+            refKnDistL = knDistL
+            refHeadDist = hdDist
+          } else {
+            assertEquals("Left shoulder drifted (front=$isFront, $action@$t)", refShDistL, shDistL, 0.05f)
+            assertEquals("Right shoulder drifted (front=$isFront, $action@$t)", refShDistR!!, shDistR, 0.05f)
+            assertEquals("Left elbow drifted (front=$isFront, $action@$t)", refElDistL!!, elDistL, 0.05f)
+            assertEquals("Left knee drifted (front=$isFront, $action@$t)", refKnDistL!!, knDistL, 0.05f)
+            assertEquals("Head joint drifted (front=$isFront, $action@$t)", refHeadDist!!, hdDist, 0.05f)
+          }
+        }
+      }
+    }
+  }
 }

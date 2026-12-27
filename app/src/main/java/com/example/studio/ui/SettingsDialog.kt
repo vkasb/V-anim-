@@ -513,7 +513,7 @@ fun StudioSettingsDialog(
         if (settings.isCreatorUnlocked) {
           SettingsRowItem(
             title = "Character Creator",
-            subtitle = "Create, Custom Rig, Edit & Import",
+            subtitle = "Human, Animal, Bird, Vehicle & Edit",
             icon = Icons.Default.AccessibilityNew,
             accent = VioletRig,
             testTag = "settings_creator_row",
