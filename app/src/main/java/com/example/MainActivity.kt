@@ -163,11 +163,7 @@ import com.example.studio.render.StageHitTarget
 import com.example.studio.render.StudioStageRenderer
 import com.example.studio.timeline.EvaluatedCamera
 import com.example.studio.timeline.EvaluatedElementState
-import com.example.studio.creator.CharacterCreatorScreen
-import com.example.studio.creator.CreatorCategory
-import com.example.studio.creator.CreatorCategoryPickerDialog
-import com.example.studio.creator.CreatorDraft
-import com.example.studio.creator.CreatorStorage
+import com.example.studio.rigforge.RigForgeHost
 import com.example.studio.timeline.TimelineAndCameraMath
 import com.example.studio.ui.CustomVehicleCreatorScreen
 import com.example.studio.ui.ExportMp4Sheet
@@ -320,31 +316,11 @@ fun VectorAnimStudioApp(
 
   var pendingImageMode by remember { mutableStateOf("PNG_LAYER") }
   var pendingVoiceEffect by remember { mutableStateOf(VoiceEffect.NORMAL) }
-  var showCreatorPicker by remember { mutableStateOf(false) }
-  var activeCreatorCategory by remember { mutableStateOf<CreatorCategory?>(null) }
-  var importedCreatorDraft by remember { mutableStateOf<CreatorDraft?>(null) }
+  var showRigForgeCreator by remember { mutableStateOf(false) }
 
   LaunchedEffect(secretUnlockTrigger) {
     if (secretUnlockTrigger > 0) {
-      showCreatorPicker = true
-    }
-  }
-
-  val creatorReimportLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.OpenDocument(),
-  ) { uri ->
-    if (uri == null) return@rememberLauncherForActivityResult
-    val res = runCatching {
-      context.contentResolver.openInputStream(uri)?.use { ins ->
-        CreatorStorage.reimportZip(context, ins)
-      }
-    }.getOrNull()
-    res?.onSuccess { loaded ->
-      importedCreatorDraft = loaded
-      activeCreatorCategory = loaded.category
-      showCreatorPicker = false
-    }?.onFailure { err ->
-      Toast.makeText(context, err.message ?: "Invalid ZIP pack", Toast.LENGTH_LONG).show()
+      showRigForgeCreator = true
     }
   }
 
@@ -437,8 +413,7 @@ fun VectorAnimStudioApp(
   }
 
   BackHandler(
-    enabled = showCreatorPicker ||
-      activeCreatorCategory != null ||
+    enabled = !showRigForgeCreator && (
       !uiState.showHomeScreen ||
       uiState.isMainMenuOpen ||
       uiState.activeSubMenuCategory != null ||
@@ -447,14 +422,10 @@ fun VectorAnimStudioApp(
       uiState.activeCategory != null ||
       uiState.showProjectsSheet ||
       uiState.showExportSheet ||
-      uiState.spriteEditorElementId != null,
+      uiState.spriteEditorElementId != null
+    ),
   ) {
     when {
-      showCreatorPicker -> showCreatorPicker = false
-      activeCreatorCategory != null -> {
-        activeCreatorCategory = null
-        importedCreatorDraft = null
-      }
       uiState.activeSubMenuCategory != null -> vm.closeSubMenuDialog()
       uiState.isMainMenuOpen -> vm.closeMainMenu()
       uiState.showCustomVehicleCreator -> vm.closeCustomVehicleCreator()
@@ -472,15 +443,9 @@ fun VectorAnimStudioApp(
     contentWindowInsets = WindowInsets.safeDrawing,
   ) { innerPadding ->
     Box(modifier = Modifier.fillMaxSize()) {
-      val creatorCat = activeCreatorCategory
-      if (creatorCat != null) {
-        CharacterCreatorScreen(
-          initialCategory = creatorCat,
-          importedDraftOverride = importedCreatorDraft,
-          onDismiss = {
-            activeCreatorCategory = null
-            importedCreatorDraft = null
-          },
+      if (showRigForgeCreator) {
+        RigForgeHost(
+          onExitToStudio = { showRigForgeCreator = false },
         )
       } else if (uiState.showCustomVehicleCreator) {
         CustomVehicleCreatorScreen(
@@ -667,20 +632,6 @@ fun VectorAnimStudioApp(
         }
       }
     }
-  }
-
-  if (showCreatorPicker) {
-    CreatorCategoryPickerDialog(
-      onPick = { cat ->
-        importedCreatorDraft = null
-        activeCreatorCategory = cat
-        showCreatorPicker = false
-      },
-      onReimportZip = {
-        creatorReimportLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-      },
-      onDismiss = { showCreatorPicker = false },
-    )
   }
 
   if (uiState.showProjectsSheet) {
