@@ -71,20 +71,15 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Diamond
-import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FileDownload
-import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Landscape
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
@@ -162,17 +157,19 @@ import com.example.studio.ui.StudioSettingsDialog
 import com.example.studio.model.AspectRatioPreset
 import com.example.studio.model.BottomMenuCategory
 import com.example.studio.model.BottomSubTool
-import com.example.studio.model.CustomCharacterTemplate
-import com.example.studio.model.CustomSceneTemplate
 import com.example.studio.model.StageElementType
 import com.example.studio.model.VoiceEffect
 import com.example.studio.render.StageHitTarget
 import com.example.studio.render.StudioStageRenderer
 import com.example.studio.timeline.EvaluatedCamera
 import com.example.studio.timeline.EvaluatedElementState
+import com.example.studio.creator.CharacterCreatorScreen
+import com.example.studio.creator.CreatorCategory
+import com.example.studio.creator.CreatorCategoryPickerDialog
+import com.example.studio.creator.CreatorDraft
+import com.example.studio.creator.CreatorStorage
 import com.example.studio.timeline.TimelineAndCameraMath
 import com.example.studio.ui.CustomVehicleCreatorScreen
-import com.example.studio.ui.CustomSceneCreatorScreen
 import com.example.studio.ui.ExportMp4Sheet
 import com.example.studio.ui.ExportUiState
 import com.example.studio.ui.MyProjectsSheet
@@ -323,47 +320,32 @@ fun VectorAnimStudioApp(
 
   var pendingImageMode by remember { mutableStateOf("PNG_LAYER") }
   var pendingVoiceEffect by remember { mutableStateOf(VoiceEffect.NORMAL) }
-  var pendingExportChar by remember { mutableStateOf<CustomCharacterTemplate?>(null) }
-  var pendingExportScene by remember { mutableStateOf<CustomSceneTemplate?>(null) }
+  var showCreatorPicker by remember { mutableStateOf(false) }
+  var activeCreatorCategory by remember { mutableStateOf<CreatorCategory?>(null) }
+  var importedCreatorDraft by remember { mutableStateOf<CreatorDraft?>(null) }
 
-  val exportZipLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.CreateDocument("application/zip"),
-  ) { uri ->
-    val ch = pendingExportChar
-    val sc = pendingExportScene
-    pendingExportChar = null
-    pendingExportScene = null
-    if (uri != null) {
-      when {
-        ch != null -> vm.exportCharacterPackToUri(ch, uri)
-        sc != null -> vm.exportScenePackToUri(sc, uri)
-      }
+  LaunchedEffect(secretUnlockTrigger) {
+    if (secretUnlockTrigger > 0) {
+      showCreatorPicker = true
     }
   }
 
-  val importZipLauncher = rememberLauncherForActivityResult(
+  val creatorReimportLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocument(),
   ) { uri ->
-    uri?.let { vm.importCustomPackUri(it) }
-  }
-
-  fun launchExportCharacterPack(template: CustomCharacterTemplate) {
-    pendingExportChar = template
-    pendingExportScene = null
-    val safeName = template.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "character" }
-    exportZipLauncher.launch("${safeName}_character.zip")
-  }
-
-  fun launchExportScenePack(scene: CustomSceneTemplate) {
-    pendingExportScene = scene
-    pendingExportChar = null
-    val safeName = scene.name.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "scene" }
-    exportZipLauncher.launch("${safeName}_scene.zip")
-  }
-
-  fun launchImportCustomPack() {
-    vm.closeMainMenu()
-    importZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+    if (uri == null) return@rememberLauncherForActivityResult
+    val res = runCatching {
+      context.contentResolver.openInputStream(uri)?.use { ins ->
+        CreatorStorage.reimportZip(context, ins)
+      }
+    }.getOrNull()
+    res?.onSuccess { loaded ->
+      importedCreatorDraft = loaded
+      activeCreatorCategory = loaded.category
+      showCreatorPicker = false
+    }?.onFailure { err ->
+      Toast.makeText(context, err.message ?: "Invalid ZIP pack", Toast.LENGTH_LONG).show()
+    }
   }
 
   LaunchedEffect(uiState.statusBannerMessage) {
@@ -454,20 +436,12 @@ fun VectorAnimStudioApp(
     }
   }
 
-  var showSecretCreatorDialog by remember { mutableStateOf(false) }
-  LaunchedEffect(secretUnlockTrigger) {
-    if (secretUnlockTrigger > 0) {
-      showSecretCreatorDialog = true
-    }
-  }
-
   BackHandler(
-    enabled = showSecretCreatorDialog ||
+    enabled = showCreatorPicker ||
+      activeCreatorCategory != null ||
       !uiState.showHomeScreen ||
       uiState.isMainMenuOpen ||
       uiState.activeSubMenuCategory != null ||
-      uiState.showEditModeDialog ||
-      uiState.showCustomSceneCreator ||
       uiState.showCustomVehicleCreator ||
       uiState.isFullscreenPreview ||
       uiState.activeCategory != null ||
@@ -476,12 +450,14 @@ fun VectorAnimStudioApp(
       uiState.spriteEditorElementId != null,
   ) {
     when {
-      showSecretCreatorDialog -> showSecretCreatorDialog = false
-      uiState.showEditModeDialog -> vm.closeEditMode()
+      showCreatorPicker -> showCreatorPicker = false
+      activeCreatorCategory != null -> {
+        activeCreatorCategory = null
+        importedCreatorDraft = null
+      }
       uiState.activeSubMenuCategory != null -> vm.closeSubMenuDialog()
       uiState.isMainMenuOpen -> vm.closeMainMenu()
       uiState.showCustomVehicleCreator -> vm.closeCustomVehicleCreator()
-      uiState.showCustomSceneCreator -> vm.closeCustomSceneCreator()
       uiState.spriteEditorElementId != null -> vm.closeSpriteSheetEditor()
       uiState.showExportSheet -> vm.closeExportSheet()
       uiState.showProjectsSheet -> vm.closeProjectsSheet()
@@ -496,20 +472,22 @@ fun VectorAnimStudioApp(
     contentWindowInsets = WindowInsets.safeDrawing,
   ) { innerPadding ->
     Box(modifier = Modifier.fillMaxSize()) {
-      if (uiState.showCustomVehicleCreator) {
+      val creatorCat = activeCreatorCategory
+      if (creatorCat != null) {
+        CharacterCreatorScreen(
+          initialCategory = creatorCat,
+          importedDraftOverride = importedCreatorDraft,
+          onDismiss = {
+            activeCreatorCategory = null
+            importedCreatorDraft = null
+          },
+        )
+      } else if (uiState.showCustomVehicleCreator) {
         CustomVehicleCreatorScreen(
           initialVehicle = uiState.editingCustomVehicle,
           onImportImage = { uri, prefix -> vm.importVehicleImageUri(uri, prefix) },
           onSave = { vehicle -> vm.saveCustomVehicle(vehicle, addToStageNow = true) },
           onClose = vm::closeCustomVehicleCreator,
-        )
-      } else if (uiState.showCustomSceneCreator) {
-        CustomSceneCreatorScreen(
-          initialScene = uiState.editingCustomScene,
-          onSaveScene = { scene, applyToStage ->
-            vm.saveCustomScene(scene, applyToStage)
-          },
-          onDismiss = vm::closeCustomSceneCreator,
         )
       } else if (uiState.showHomeScreen) {
         StudioHomeScreen(
@@ -691,83 +669,17 @@ fun VectorAnimStudioApp(
     }
   }
 
-  if (uiState.showEditModeDialog) {
-    CustomEditModeDialog(
-      uiState = uiState,
-      onExportCharacter = ::launchExportCharacterPack,
-      onDuplicateCharacter = vm::duplicateCustomCharacter,
-      onDeleteCharacter = vm::deleteCustomCharacter,
-      onEditScene = { sc -> vm.openCustomSceneCreator(sc) },
-      onExportScene = ::launchExportScenePack,
-      onDuplicateScene = vm::duplicateCustomScene,
-      onDeleteScene = vm::deleteCustomScene,
-      onDismiss = vm::closeEditMode,
-    )
-  }
-
-  if (showSecretCreatorDialog) {
-    val customCount = uiState.customCharacters.size + uiState.customScenes.size
-    AlertDialog(
-      onDismissRequest = { showSecretCreatorDialog = false },
-      containerColor = StudioSurfaceElevated,
-      title = { Text("Custom Packs & Tools", color = TextPrimary, fontWeight = FontWeight.Bold) },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          StudioMenuBlockTile(
-            label = "Import Custom Pack (.zip)",
-            subtitle = "Load character (Human/Animal/Bird) or scene",
-            icon = Icons.Default.FileDownload,
-            accent = EmeraldAudio,
-            testTag = "secret_import_pack",
-            onClick = {
-              showSecretCreatorDialog = false
-              launchImportCustomPack()
-            },
-            wide = true,
-          )
-          StudioMenuBlockTile(
-            label = if (customCount > 0) "Manage / Export Custom ($customCount)" else "Manage / Export Custom",
-            subtitle = "Export, copy, or delete saved items",
-            icon = Icons.Default.Edit,
-            accent = CyanElectric,
-            testTag = "secret_open_edit_mode",
-            onClick = {
-              showSecretCreatorDialog = false
-              vm.openEditMode()
-            },
-            wide = true,
-          )
-          StudioMenuBlockTile(
-            label = "Custom Scene Creator",
-            subtitle = "Photo background, tint & framing",
-            icon = Icons.Default.Landscape,
-            accent = VioletRig,
-            testTag = "secret_open_scene_creator",
-            wide = true,
-            onClick = {
-              showSecretCreatorDialog = false
-              vm.openCustomSceneCreator(null)
-            },
-          )
-          StudioMenuBlockTile(
-            label = "Vehicle Creator",
-            subtitle = "Body PNG, spinning wheels & rotor",
-            icon = Icons.Default.DirectionsCar,
-            accent = AmberKeyframe,
-            testTag = "secret_open_vehicle_creator",
-            wide = true,
-            onClick = {
-              showSecretCreatorDialog = false
-              vm.openCustomVehicleCreator(null)
-            },
-          )
-        }
+  if (showCreatorPicker) {
+    CreatorCategoryPickerDialog(
+      onPick = { cat ->
+        importedCreatorDraft = null
+        activeCreatorCategory = cat
+        showCreatorPicker = false
       },
-      confirmButton = {
-        TextButton(onClick = { showSecretCreatorDialog = false }) {
-          Text("Close", color = CyanElectric, fontWeight = FontWeight.Bold)
-        }
+      onReimportZip = {
+        creatorReimportLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
       },
+      onDismiss = { showCreatorPicker = false },
     )
   }
 
@@ -1641,124 +1553,6 @@ private fun FloatingPillAction(
       softWrap = false,
     )
   }
-}
-
-@Composable
-private fun CustomEditModeDialog(
-  uiState: StudioUiState,
-  onExportCharacter: (CustomCharacterTemplate) -> Unit,
-  onDuplicateCharacter: (String) -> Unit,
-  onDeleteCharacter: (String) -> Unit,
-  onEditScene: (CustomSceneTemplate) -> Unit,
-  onExportScene: (CustomSceneTemplate) -> Unit,
-  onDuplicateScene: (String) -> Unit,
-  onDeleteScene: (String) -> Unit,
-  onDismiss: () -> Unit,
-) {
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    containerColor = StudioSurfaceElevated,
-    title = {
-      Text(
-        text = "Saved Custom Items",
-        color = TextPrimary,
-        fontSize = 16.sp,
-        fontWeight = FontWeight.Bold,
-      )
-    },
-    text = {
-      val chars = uiState.customCharacters
-      val scenes = uiState.customScenes
-      if (chars.isEmpty() && scenes.isEmpty()) {
-        Text(
-          text = "No custom characters or scenes saved yet. Import a .zip pack or create a custom scene.",
-          color = TextSecondary,
-          fontSize = 12.sp,
-        )
-      } else {
-        Column(
-          modifier = Modifier.verticalScroll(rememberScrollState()),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          if (chars.isNotEmpty()) {
-            Text("Custom Characters (${chars.size})", color = EmeraldAudio, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            chars.forEach { tpl ->
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = StudioSurfaceHighest,
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .border(1.dp, StudioBorder, RoundedCornerShape(10.dp)),
-              ) {
-                Row(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Column(modifier = Modifier.weight(1f)) {
-                    Text(tpl.name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(tpl.categoryKind.label, color = TextSecondary, fontSize = 10.sp)
-                  }
-                  IconButton(onClick = { onExportCharacter(tpl) }, modifier = Modifier.testTag("edit_mode_export_char_${tpl.id}")) {
-                    Icon(Icons.Default.FileUpload, contentDescription = "Export ${tpl.name}", tint = EmeraldAudio, modifier = Modifier.size(18.dp))
-                  }
-                  IconButton(onClick = { onDuplicateCharacter(tpl.id) }, modifier = Modifier.testTag("edit_mode_copy_char_${tpl.id}")) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy ${tpl.name}", tint = TextPrimary, modifier = Modifier.size(18.dp))
-                  }
-                  IconButton(onClick = { onDeleteCharacter(tpl.id) }, modifier = Modifier.testTag("edit_mode_delete_char_${tpl.id}")) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete ${tpl.name}", tint = RoseAlert, modifier = Modifier.size(18.dp))
-                  }
-                }
-              }
-            }
-          }
-
-          if (scenes.isNotEmpty()) {
-            Text("Custom Scenes (${scenes.size})", color = CyanElectric, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            scenes.forEach { scene ->
-              Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = StudioSurfaceHighest,
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .border(1.dp, StudioBorder, RoundedCornerShape(10.dp)),
-              ) {
-                Row(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Column(modifier = Modifier.weight(1f)) {
-                    Text(scene.name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("Scene", color = TextSecondary, fontSize = 10.sp)
-                  }
-                  IconButton(onClick = { onEditScene(scene) }, modifier = Modifier.testTag("edit_mode_edit_scene_${scene.id}")) {
-                    Icon(Icons.Default.Edit, contentDescription = "Edit ${scene.name}", tint = CyanElectric, modifier = Modifier.size(18.dp))
-                  }
-                  IconButton(onClick = { onExportScene(scene) }, modifier = Modifier.testTag("edit_mode_export_scene_${scene.id}")) {
-                    Icon(Icons.Default.FileUpload, contentDescription = "Export ${scene.name}", tint = EmeraldAudio, modifier = Modifier.size(18.dp))
-                  }
-                  IconButton(onClick = { onDuplicateScene(scene.id) }, modifier = Modifier.testTag("edit_mode_copy_scene_${scene.id}")) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy ${scene.name}", tint = TextPrimary, modifier = Modifier.size(18.dp))
-                  }
-                  IconButton(onClick = { onDeleteScene(scene.id) }, modifier = Modifier.testTag("edit_mode_delete_scene_${scene.id}")) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete ${scene.name}", tint = RoseAlert, modifier = Modifier.size(18.dp))
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    confirmButton = {
-      TextButton(onClick = onDismiss) {
-        Text("Close", color = CyanElectric, fontWeight = FontWeight.Bold)
-      }
-    },
-  )
 }
 
 @Composable

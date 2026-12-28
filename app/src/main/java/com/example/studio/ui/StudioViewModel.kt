@@ -119,10 +119,7 @@ data class StudioUiState(
   val showHomeScreen: Boolean = true,
   val isMainMenuOpen: Boolean = false,
   val activeSubMenuCategory: BottomMenuCategory? = null,
-  val showEditModeDialog: Boolean = false,
   val customCharacters: List<CustomCharacterTemplate> = emptyList(),
-  val showCustomSceneCreator: Boolean = false,
-  val editingCustomScene: CustomSceneTemplate? = null,
   val customScenes: List<CustomSceneTemplate> = emptyList(),
   val customProps: List<CustomPropTemplate> = emptyList(),
   val customVehicles: List<CustomVehicleTemplate> = emptyList(),
@@ -787,7 +784,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     _uiState.update {
       it.copy(
         isMainMenuOpen = false,
-        showEditModeDialog = false,
         activeSubMenuCategory = category,
       )
     }
@@ -795,20 +791,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   fun closeSubMenuDialog() {
     _uiState.update { it.copy(activeSubMenuCategory = null) }
-  }
-
-  fun openEditMode() {
-    _uiState.update {
-      it.copy(
-        isMainMenuOpen = false,
-        activeSubMenuCategory = null,
-        showEditModeDialog = true,
-      )
-    }
-  }
-
-  fun closeEditMode() {
-    _uiState.update { it.copy(showEditModeDialog = false) }
   }
 
   fun clearStatusBanner() {
@@ -852,36 +834,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     StudioItemPreviewCache.invalidate("custom_char_$templateId")
     val updated = CustomCharacterRepository.deleteTemplate(appContext, templateId)
     _uiState.update { it.copy(customCharacters = updated, statusBannerMessage = "Character deleted") }
-  }
-
-  fun openCustomSceneCreator(scene: CustomSceneTemplate? = null) {
-    if (_uiState.value.isPlaying) pausePlayback()
-    _uiState.update {
-      it.copy(
-        isMainMenuOpen = false,
-        activeSubMenuCategory = null,
-        showEditModeDialog = false,
-        showCustomSceneCreator = true,
-        editingCustomScene = scene,
-      )
-    }
-  }
-
-  fun closeCustomSceneCreator() {
-    _uiState.update { it.copy(showCustomSceneCreator = false, editingCustomScene = null) }
-  }
-
-  fun saveCustomScene(scene: CustomSceneTemplate, applyToStage: Boolean) {
-    val updated = CustomSceneRepository.saveScene(appContext, scene)
-    _uiState.update {
-      it.copy(
-        customScenes = updated,
-        showCustomSceneCreator = false,
-        editingCustomScene = null,
-        statusBannerMessage = "Scene saved: ${scene.name}",
-      )
-    }
-    if (applyToStage) applyCustomSceneToStage(scene)
   }
 
   fun applyCustomSceneToStage(scene: CustomSceneTemplate) {
@@ -1068,32 +1020,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
       } else {
         _uiState.update { it.copy(statusBannerMessage = "Could not import character image") }
-      }
-    }
-  }
-
-  fun exportCharacterPackToUri(template: CustomCharacterTemplate, uri: Uri) {
-    viewModelScope.launch(Dispatchers.IO) {
-      val ok = runCatching {
-        appContext.contentResolver.openOutputStream(uri)?.use { os ->
-          CustomPackManager.exportCharacterZip(template, os)
-        } != null
-      }.getOrDefault(false)
-      _uiState.update {
-        it.copy(statusBannerMessage = if (ok) "Exported: ${template.name}.zip" else "Export failed")
-      }
-    }
-  }
-
-  fun exportScenePackToUri(scene: CustomSceneTemplate, uri: Uri) {
-    viewModelScope.launch(Dispatchers.IO) {
-      val ok = runCatching {
-        appContext.contentResolver.openOutputStream(uri)?.use { os ->
-          CustomPackManager.exportSceneZip(scene, os)
-        } != null
-      }.getOrDefault(false)
-      _uiState.update {
-        it.copy(statusBannerMessage = if (ok) "Exported: ${scene.name}.zip" else "Export failed")
       }
     }
   }
