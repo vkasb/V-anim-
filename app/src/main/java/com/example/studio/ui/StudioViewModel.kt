@@ -120,10 +120,6 @@ data class StudioUiState(
   val isMainMenuOpen: Boolean = false,
   val activeSubMenuCategory: BottomMenuCategory? = null,
   val showEditModeDialog: Boolean = false,
-  val showCreateKindDialog: Boolean = false,
-  val showCustomCharacterCreator: Boolean = false,
-  val creatorInitialKind: CustomCreatorKind = CustomCreatorKind.HUMAN,
-  val editingCustomCharacter: CustomCharacterTemplate? = null,
   val customCharacters: List<CustomCharacterTemplate> = emptyList(),
   val showCustomSceneCreator: Boolean = false,
   val editingCustomScene: CustomSceneTemplate? = null,
@@ -787,26 +783,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     _uiState.update { it.copy(isMainMenuOpen = false) }
   }
 
-  fun openCreateKindDialog() {
-    _uiState.update {
-      it.copy(
-        isMainMenuOpen = false,
-        activeSubMenuCategory = null,
-        showEditModeDialog = false,
-        showCreateKindDialog = true,
-      )
-    }
-  }
-
-  fun closeCreateKindDialog() {
-    _uiState.update { it.copy(showCreateKindDialog = false) }
-  }
-
   fun openSubMenuDialog(category: BottomMenuCategory) {
     _uiState.update {
       it.copy(
         isMainMenuOpen = false,
-        showCreateKindDialog = false,
         showEditModeDialog = false,
         activeSubMenuCategory = category,
       )
@@ -822,7 +802,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       it.copy(
         isMainMenuOpen = false,
         activeSubMenuCategory = null,
-        showCreateKindDialog = false,
         showEditModeDialog = true,
       )
     }
@@ -838,72 +817,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   fun showStatusBanner(msg: String) {
     _uiState.update { it.copy(statusBannerMessage = msg) }
-  }
-
-  fun openCustomCharacterCreator(
-    template: CustomCharacterTemplate? = null,
-    kind: CustomCreatorKind = template?.categoryKind ?: CustomCreatorKind.HUMAN,
-  ) {
-    if (_uiState.value.isPlaying) pausePlayback()
-    _uiState.update {
-      it.copy(
-        isMainMenuOpen = false,
-        activeSubMenuCategory = null,
-        showEditModeDialog = false,
-        showCreateKindDialog = false,
-        showCustomCharacterCreator = true,
-        creatorInitialKind = kind,
-        editingCustomCharacter = template,
-      )
-    }
-  }
-
-  fun closeCustomCharacterCreator() {
-    _uiState.update {
-      it.copy(
-        showCustomCharacterCreator = false,
-        editingCustomCharacter = null,
-      )
-    }
-  }
-
-  fun saveCustomCharacter(template: CustomCharacterTemplate, addToStage: Boolean) {
-    StudioItemPreviewCache.invalidate("custom_char_${template.id}")
-    val updatedList = CustomCharacterRepository.saveTemplate(appContext, template)
-    _uiState.update {
-      it.copy(
-        customCharacters = updatedList,
-        showCustomCharacterCreator = false,
-        editingCustomCharacter = null,
-        statusBannerMessage = "Saved: ${template.name}",
-      )
-    }
-    // Sync any existing stage instances referencing this custom character ID
-    val hasExistingOnStage = _uiState.value.project.elements.any { it.rigStyle.customCharacterId == template.id }
-    if (hasExistingOnStage) {
-      commitProject { proj ->
-        proj.copy(
-          elements = proj.elements.map { el ->
-            if (el.rigStyle.customCharacterId == template.id) {
-              val targetFront = if (template.supportsView(el.rigStyle.isFrontView)) {
-                el.rigStyle.isFrontView
-              } else {
-                template.defaultFrontView
-              }
-              val refreshedStyle = template.toRigStyle(isFront = targetFront).copy(
-                handProp = el.rigStyle.handProp,
-                artStyle = el.rigStyle.artStyle,
-                faceStyle = el.rigStyle.faceStyle,
-              )
-              el.copy(name = template.name, rigStyle = refreshedStyle)
-            } else el
-          },
-        )
-      }
-    }
-    if (addToStage) {
-      addCustomCharacterToStage(template)
-    }
   }
 
   fun addCustomCharacterToStage(template: CustomCharacterTemplate) {
@@ -948,7 +861,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         isMainMenuOpen = false,
         activeSubMenuCategory = null,
         showEditModeDialog = false,
-        showCreateKindDialog = false,
         showCustomSceneCreator = true,
         editingCustomScene = scene,
       )
@@ -3543,7 +3455,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun openCustomVehicleCreator(editing: CustomVehicleTemplate? = null) {
     _uiState.update {
       it.copy(
-        showCreateKindDialog = false,
         showCustomVehicleCreator = true,
         editingCustomVehicle = editing,
       )

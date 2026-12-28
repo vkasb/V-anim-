@@ -512,8 +512,8 @@ fun StudioSettingsDialog(
         ) { subPage = SettingsSubPage.CONTACT }
         if (settings.isCreatorUnlocked) {
           SettingsRowItem(
-            title = "Character Creator",
-            subtitle = "Human, Animal, Bird, Vehicle & Edit",
+            title = "Custom Packs & Tools",
+            subtitle = "Import ZIP, Scene, Vehicle & Export",
             icon = Icons.Default.AccessibilityNew,
             accent = VioletRig,
             testTag = "settings_creator_row",

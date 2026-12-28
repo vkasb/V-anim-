@@ -80,7 +80,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Flip
-import androidx.compose.material.icons.filled.FlutterDash
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
@@ -94,7 +93,6 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Pets
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RotateLeft
 import androidx.compose.material.icons.filled.RotateRight
@@ -165,7 +163,6 @@ import com.example.studio.model.AspectRatioPreset
 import com.example.studio.model.BottomMenuCategory
 import com.example.studio.model.BottomSubTool
 import com.example.studio.model.CustomCharacterTemplate
-import com.example.studio.model.CustomCreatorKind
 import com.example.studio.model.CustomSceneTemplate
 import com.example.studio.model.StageElementType
 import com.example.studio.model.VoiceEffect
@@ -174,7 +171,6 @@ import com.example.studio.render.StudioStageRenderer
 import com.example.studio.timeline.EvaluatedCamera
 import com.example.studio.timeline.EvaluatedElementState
 import com.example.studio.timeline.TimelineAndCameraMath
-import com.example.studio.ui.CustomCharacterCreatorScreen
 import com.example.studio.ui.CustomVehicleCreatorScreen
 import com.example.studio.ui.CustomSceneCreatorScreen
 import com.example.studio.ui.ExportMp4Sheet
@@ -471,8 +467,6 @@ fun VectorAnimStudioApp(
       uiState.isMainMenuOpen ||
       uiState.activeSubMenuCategory != null ||
       uiState.showEditModeDialog ||
-      uiState.showCreateKindDialog ||
-      uiState.showCustomCharacterCreator ||
       uiState.showCustomSceneCreator ||
       uiState.showCustomVehicleCreator ||
       uiState.isFullscreenPreview ||
@@ -483,13 +477,11 @@ fun VectorAnimStudioApp(
   ) {
     when {
       showSecretCreatorDialog -> showSecretCreatorDialog = false
-      uiState.showCreateKindDialog -> vm.closeCreateKindDialog()
       uiState.showEditModeDialog -> vm.closeEditMode()
       uiState.activeSubMenuCategory != null -> vm.closeSubMenuDialog()
       uiState.isMainMenuOpen -> vm.closeMainMenu()
       uiState.showCustomVehicleCreator -> vm.closeCustomVehicleCreator()
       uiState.showCustomSceneCreator -> vm.closeCustomSceneCreator()
-      uiState.showCustomCharacterCreator -> vm.closeCustomCharacterCreator()
       uiState.spriteEditorElementId != null -> vm.closeSpriteSheetEditor()
       uiState.showExportSheet -> vm.closeExportSheet()
       uiState.showProjectsSheet -> vm.closeProjectsSheet()
@@ -504,29 +496,11 @@ fun VectorAnimStudioApp(
     contentWindowInsets = WindowInsets.safeDrawing,
   ) { innerPadding ->
     Box(modifier = Modifier.fillMaxSize()) {
-      if (uiState.showCustomCharacterCreator) {
-        CustomCharacterCreatorScreen(
-          initialTemplate = uiState.editingCustomCharacter,
-          initialKind = uiState.creatorInitialKind,
-          existingCharacters = uiState.customCharacters,
-          onSwitchToVehicle = {
-            vm.closeCustomCharacterCreator()
-            vm.openCustomVehicleCreator(null)
-          },
-          onSaveAndImport = { template, addToStage ->
-            vm.saveCustomCharacter(template, addToStage)
-          },
-          onDismiss = vm::closeCustomCharacterCreator,
-        )
-      } else if (uiState.showCustomVehicleCreator) {
+      if (uiState.showCustomVehicleCreator) {
         CustomVehicleCreatorScreen(
           initialVehicle = uiState.editingCustomVehicle,
           onImportImage = { uri, prefix -> vm.importVehicleImageUri(uri, prefix) },
           onSave = { vehicle -> vm.saveCustomVehicle(vehicle, addToStageNow = true) },
-          onSwitchToCharacterKind = { kind ->
-            vm.closeCustomVehicleCreator()
-            vm.openCustomCharacterCreator(null, kind)
-          },
           onClose = vm::closeCustomVehicleCreator,
         )
       } else if (uiState.showCustomSceneCreator) {
@@ -720,9 +694,6 @@ fun VectorAnimStudioApp(
   if (uiState.showEditModeDialog) {
     CustomEditModeDialog(
       uiState = uiState,
-      onEditCharacter = { tpl ->
-        vm.openCustomCharacterCreator(tpl, tpl.categoryKind)
-      },
       onExportCharacter = ::launchExportCharacterPack,
       onDuplicateCharacter = vm::duplicateCustomCharacter,
       onDeleteCharacter = vm::deleteCustomCharacter,
@@ -739,24 +710,24 @@ fun VectorAnimStudioApp(
     AlertDialog(
       onDismissRequest = { showSecretCreatorDialog = false },
       containerColor = StudioSurfaceElevated,
-      title = { Text("Character Creator", color = TextPrimary, fontWeight = FontWeight.Bold) },
+      title = { Text("Custom Packs & Tools", color = TextPrimary, fontWeight = FontWeight.Bold) },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
           StudioMenuBlockTile(
-            label = "Character Creator",
-            subtitle = "Human, Animal, Bird, Vehicle & Scene",
-            icon = Icons.Default.AddCircleOutline,
-            accent = VioletRig,
-            testTag = "secret_open_creator",
-            wide = true,
+            label = "Import Custom Pack (.zip)",
+            subtitle = "Load character (Human/Animal/Bird) or scene",
+            icon = Icons.Default.FileDownload,
+            accent = EmeraldAudio,
+            testTag = "secret_import_pack",
             onClick = {
               showSecretCreatorDialog = false
-              vm.openCreateKindDialog()
+              launchImportCustomPack()
             },
+            wide = true,
           )
           StudioMenuBlockTile(
-            label = if (customCount > 0) "Edit / Export Custom ($customCount)" else "Edit / Export Custom",
-            subtitle = "Manage saved characters & scenes",
+            label = if (customCount > 0) "Manage / Export Custom ($customCount)" else "Manage / Export Custom",
+            subtitle = "Export, copy, or delete saved items",
             icon = Icons.Default.Edit,
             accent = CyanElectric,
             testTag = "secret_open_edit_mode",
@@ -767,16 +738,28 @@ fun VectorAnimStudioApp(
             wide = true,
           )
           StudioMenuBlockTile(
-            label = "Import Custom Pack (.zip)",
-            subtitle = "Load saved character or scene pack",
-            icon = Icons.Default.FileDownload,
-            accent = EmeraldAudio,
-            testTag = "secret_import_pack",
+            label = "Custom Scene Creator",
+            subtitle = "Photo background, tint & framing",
+            icon = Icons.Default.Landscape,
+            accent = VioletRig,
+            testTag = "secret_open_scene_creator",
+            wide = true,
             onClick = {
               showSecretCreatorDialog = false
-              launchImportCustomPack()
+              vm.openCustomSceneCreator(null)
             },
+          )
+          StudioMenuBlockTile(
+            label = "Vehicle Creator",
+            subtitle = "Body PNG, spinning wheels & rotor",
+            icon = Icons.Default.DirectionsCar,
+            accent = AmberKeyframe,
+            testTag = "secret_open_vehicle_creator",
             wide = true,
+            onClick = {
+              showSecretCreatorDialog = false
+              vm.openCustomVehicleCreator(null)
+            },
           )
         }
       },
@@ -785,20 +768,6 @@ fun VectorAnimStudioApp(
           Text("Close", color = CyanElectric, fontWeight = FontWeight.Bold)
         }
       },
-    )
-  }
-
-  if (uiState.showCreateKindDialog) {
-    CreateKindDialog(
-      onPickKind = { kind ->
-        if (kind == CustomCreatorKind.SCENE) {
-          vm.openCustomSceneCreator(null)
-        } else {
-          vm.openCustomCharacterCreator(template = null, kind = kind)
-        }
-      },
-      onPickVehicle = { vm.openCustomVehicleCreator(null) },
-      onDismiss = vm::closeCreateKindDialog,
     )
   }
 
@@ -1677,7 +1646,6 @@ private fun FloatingPillAction(
 @Composable
 private fun CustomEditModeDialog(
   uiState: StudioUiState,
-  onEditCharacter: (CustomCharacterTemplate) -> Unit,
   onExportCharacter: (CustomCharacterTemplate) -> Unit,
   onDuplicateCharacter: (String) -> Unit,
   onDeleteCharacter: (String) -> Unit,
@@ -1692,7 +1660,7 @@ private fun CustomEditModeDialog(
     containerColor = StudioSurfaceElevated,
     title = {
       Text(
-        text = "Edit Mode — Custom Items",
+        text = "Saved Custom Items",
         color = TextPrimary,
         fontSize = 16.sp,
         fontWeight = FontWeight.Bold,
@@ -1703,7 +1671,7 @@ private fun CustomEditModeDialog(
       val scenes = uiState.customScenes
       if (chars.isEmpty() && scenes.isEmpty()) {
         Text(
-          text = "No custom characters or scenes saved yet. Use Create or Import (.zip) from the ≡ menu.",
+          text = "No custom characters or scenes saved yet. Import a .zip pack or create a custom scene.",
           color = TextSecondary,
           fontSize = 12.sp,
         )
@@ -1731,9 +1699,6 @@ private fun CustomEditModeDialog(
                   Column(modifier = Modifier.weight(1f)) {
                     Text(tpl.name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(tpl.categoryKind.label, color = TextSecondary, fontSize = 10.sp)
-                  }
-                  IconButton(onClick = { onEditCharacter(tpl) }, modifier = Modifier.testTag("edit_mode_edit_char_${tpl.id}")) {
-                    Icon(Icons.Default.Edit, contentDescription = "Edit ${tpl.name}", tint = CyanElectric, modifier = Modifier.size(18.dp))
                   }
                   IconButton(onClick = { onExportCharacter(tpl) }, modifier = Modifier.testTag("edit_mode_export_char_${tpl.id}")) {
                     Icon(Icons.Default.FileUpload, contentDescription = "Export ${tpl.name}", tint = EmeraldAudio, modifier = Modifier.size(18.dp))
@@ -1795,102 +1760,6 @@ private fun CustomEditModeDialog(
     },
   )
 }
-
-@Composable
-private fun CreateKindDialog(
-  onPickKind: (CustomCreatorKind) -> Unit,
-  onPickVehicle: () -> Unit,
-  onDismiss: () -> Unit,
-) {
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    containerColor = StudioSurfaceElevated,
-    title = {
-      Text(
-        text = "Create Custom",
-        color = TextPrimary,
-        fontSize = 17.sp,
-        fontWeight = FontWeight.Bold,
-      )
-    },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-          text = "Select what you want to create and save into Custom:",
-          color = TextSecondary,
-          fontSize = 12.sp,
-        )
-        val entries = listOf(
-          Triple(CustomCreatorKind.HUMAN, "Human Character", Icons.Default.Person),
-          Triple(CustomCreatorKind.ANIMAL, "Animal Character", Icons.Default.Pets),
-          Triple(CustomCreatorKind.BIRD, "Bird Character", Icons.Default.FlutterDash),
-          Triple(CustomCreatorKind.SCENE, "Custom Scene", Icons.Default.Landscape),
-        )
-        entries.forEach { (kind, label, icon) ->
-          Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = StudioSurfaceHighest,
-            modifier = Modifier
-              .fillMaxWidth()
-              .border(1.dp, StudioBorder, RoundedCornerShape(10.dp))
-              .clip(RoundedCornerShape(10.dp))
-              .testTag("create_kind_${kind.name.lowercase()}")
-              .clickable { onPickKind(kind) },
-          ) {
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Icon(icon, contentDescription = null, tint = CyanElectric, modifier = Modifier.size(22.dp))
-              Spacer(Modifier.width(12.dp))
-              Column(modifier = Modifier.weight(1f)) {
-                Text(label, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                  text = if (kind == CustomCreatorKind.SCENE) "Photo background, tint, framing" else "PNG parts, bones, pivot & pose test",
-                  color = TextSecondary,
-                  fontSize = 10.sp,
-                )
-              }
-            }
-          }
-        }
-        Surface(
-          shape = RoundedCornerShape(10.dp),
-          color = StudioSurfaceHighest,
-          modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, StudioBorder, RoundedCornerShape(10.dp))
-            .clip(RoundedCornerShape(10.dp))
-            .testTag("create_kind_vehicle")
-            .clickable { onPickVehicle() },
-        ) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = AmberKeyframe, modifier = Modifier.size(22.dp))
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-              Text("Vehicle Creator", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-              Text("Body PNG, spinning wheels & rotor", color = TextSecondary, fontSize = 10.sp)
-            }
-          }
-        }
-      }
-    },
-    confirmButton = {
-      TextButton(onClick = onDismiss) {
-        Text("Cancel", color = TextSecondary)
-      }
-    },
-  )
-}
-
-
 
 @Composable
 private fun StudioMenuBlockTile(
