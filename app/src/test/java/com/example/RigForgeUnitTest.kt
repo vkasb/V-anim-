@@ -521,5 +521,206 @@ class RigForgeUnitTest {
         assertFalse(eyesObj.getBoolean("visible"))
         assertEquals("", eyesObj.getString("assetEntry"))
     }
+
+    @Test
+    fun creatorToAnimator_exactRestAndConnectorBonePositionsMatch() {
+        val h = 600f
+        val extraScales = mapOf("CLAVICLE_L" to 1.35f, "CLAVICLE_R" to 1.2f, "HIP_L" to 1.4f, "HIP_R" to 1.15f)
+        val extraRots = mapOf("CLAVICLE_L" to 12f, "CLAVICLE_R" to -8f, "HIP_L" to -5f, "HIP_R" to 10f)
+        val boneScales = mapOf(
+            BoneId.TORSO to 1.05f,
+            BoneId.UPPER_ARM_L to 1.12f,
+            BoneId.UPPER_LEG_R to 0.94f,
+        )
+        val boneRots = mapOf(
+            BoneId.TORSO to 6f,
+            BoneId.UPPER_ARM_L to -14f,
+            BoneId.LOWER_ARM_R to 18f,
+            BoneId.UPPER_LEG_L to 9f,
+        )
+
+        val creatorRig = RigTemplates.createProject(StudioCategory.HUMAN).sideView.copy(
+            boneScales = boneScales + extraScales.mapKeys { BoneId.valueOf(it.key) },
+            boneRotations = boneRots + extraRots.mapKeys { BoneId.valueOf(it.key) },
+        )
+        val hipBaseY = -0.355f * h
+        val creatorSolved = RigEngine.solveRig(
+            viewRig = creatorRig,
+            category = StudioCategory.HUMAN,
+            viewSide = ViewSide.SIDE,
+            anchorOrigin = Offset(0f, hipBaseY),
+            rigHeightPx = h,
+            anim = PreviewAnim.IDLE,
+            timeSec = 0f,
+            applyAnimation = false,
+        )
+
+        val animBoneScales = mapOf(
+            com.example.studio.model.BoneId.TORSO to 1.05f,
+            com.example.studio.model.BoneId.UPPER_ARM_L to 1.12f,
+            com.example.studio.model.BoneId.UPPER_LEG_R to 0.94f,
+        )
+        val animBoneRots = mapOf(
+            com.example.studio.model.BoneId.TORSO to 6f,
+            com.example.studio.model.BoneId.UPPER_ARM_L to -14f,
+            com.example.studio.model.BoneId.LOWER_ARM_R to 18f,
+            com.example.studio.model.BoneId.UPPER_LEG_L to 9f,
+        )
+        val animWorld = com.example.studio.rig.ChromaToonsRigEngine.computeWorldSkeleton(
+            anchorX = 0f,
+            anchorY = 0f,
+            charHeightPx = h,
+            rootRotationDeg = 0f,
+            flipX = false,
+            flipY = false,
+            pose = com.example.studio.rig.SkeletonPose(
+                upperArmLDeg = 0f,
+                lowerArmLDeg = 0f,
+                handLDeg = 0f,
+                upperArmRDeg = 0f,
+                lowerArmRDeg = 0f,
+                handRDeg = 0f,
+                upperLegLDeg = 0f,
+                lowerLegLDeg = 0f,
+                footLDeg = 0f,
+                upperLegRDeg = 0f,
+                lowerLegRDeg = 0f,
+                footRDeg = 0f,
+            ),
+            expression = com.example.studio.model.FacialExpression.IDLE,
+            mouthShape = com.example.studio.model.MouthShape.CLOSED,
+            isBlinking = false,
+            boneScales = animBoneScales,
+            boneRotations = animBoneRots,
+            useCreatorExactRig = true,
+            extraBoneScales = extraScales,
+            extraBoneRotations = extraRots,
+        )
+
+        val pairs = listOf(
+            BoneId.TORSO to com.example.studio.model.BoneId.TORSO,
+            BoneId.NECK to com.example.studio.model.BoneId.NECK,
+            BoneId.HEAD to com.example.studio.model.BoneId.HEAD,
+            BoneId.UPPER_ARM_L to com.example.studio.model.BoneId.UPPER_ARM_L,
+            BoneId.LOWER_ARM_L to com.example.studio.model.BoneId.LOWER_ARM_L,
+            BoneId.HAND_L to com.example.studio.model.BoneId.HAND_L,
+            BoneId.UPPER_ARM_R to com.example.studio.model.BoneId.UPPER_ARM_R,
+            BoneId.LOWER_ARM_R to com.example.studio.model.BoneId.LOWER_ARM_R,
+            BoneId.HAND_R to com.example.studio.model.BoneId.HAND_R,
+            BoneId.UPPER_LEG_L to com.example.studio.model.BoneId.UPPER_LEG_L,
+            BoneId.LOWER_LEG_L to com.example.studio.model.BoneId.LOWER_LEG_L,
+            BoneId.FOOT_L to com.example.studio.model.BoneId.FOOT_L,
+            BoneId.UPPER_LEG_R to com.example.studio.model.BoneId.UPPER_LEG_R,
+            BoneId.LOWER_LEG_R to com.example.studio.model.BoneId.LOWER_LEG_R,
+            BoneId.FOOT_R to com.example.studio.model.BoneId.FOOT_R,
+        )
+
+        for ((cId, aId) in pairs) {
+            val cb = creatorSolved.bones[cId]!!
+            val ab = animWorld.bones[aId]!!
+            assertEquals("${cId.name} startX", cb.origin.x, ab.startX, 0.5f)
+            assertEquals("${cId.name} startY", cb.origin.y, ab.startY, 0.5f)
+            assertEquals("${cId.name} endX", cb.end.x, ab.endX, 0.5f)
+            assertEquals("${cId.name} endY", cb.end.y, ab.endY, 0.5f)
+        }
+    }
+
+    @Test
+    fun rotateOnlyBoneDrag_clampsJitterAndPreservesScale() {
+        val rig = RigTemplates.createProject(StudioCategory.HUMAN).sideView
+        val solved = RigEngine.solveRig(
+            viewRig = rig,
+            category = StudioCategory.HUMAN,
+            viewSide = ViewSide.SIDE,
+            anchorOrigin = Offset(200f, 300f),
+            rigHeightPx = 400f,
+            anim = PreviewAnim.IDLE,
+            timeSec = 0f,
+            applyAnimation = false,
+        )
+        val arm = solved.bones[BoneId.UPPER_ARM_R]!!
+        // Too close to origin -> ignored to prevent wild flipping
+        assertEquals(
+            null,
+            RigEngine.solveBoneRotationOnly(
+                BoneId.UPPER_ARM_R,
+                arm.origin + Offset(2f, 2f),
+                arm.origin + Offset(-3f, 4f),
+                solved,
+                currentUserRotDeg = 0f,
+            ),
+        )
+        // Normal circular drag changes rotation smoothly and clamps step to <= 25 deg
+        val nextRot = RigEngine.solveBoneRotationOnly(
+            BoneId.UPPER_ARM_R,
+            arm.origin + Offset(0f, 60f),
+            arm.origin + Offset(60f, 0f),
+            solved,
+            currentUserRotDeg = 0f,
+        )!!
+        assertEquals(-25f, nextRot, 0.05f)
+    }
+
+    @Test
+    fun layerShiftWithChildren_propagatesDeltaIdentically() {
+        val cbChild = CustomBoneConfig(id = "c1", name = "Hat", parentBone = BoneId.HEAD, layerOffset = 2)
+        val cbGrandchild = CustomBoneConfig(id = "c2", name = "Feather", parentBone = BoneId.HEAD, parentCustomBoneId = "c1", layerOffset = 3)
+        val base = RigTemplates.createProject(StudioCategory.HUMAN).sideView.copy(
+            customBones = listOf(cbChild, cbGrandchild),
+        )
+        val shifted = com.example.studio.rigforge.ui.RigHierarchyOps.shiftPartLayerWithChildren(base, PartSlot.HEAD, -4)
+        assertEquals(-4, shifted.getPart(PartSlot.HEAD).layerOffset)
+        assertEquals(-4, shifted.getPart(PartSlot.HAIR).layerOffset)
+        assertEquals(-4, shifted.getPart(PartSlot.EYES).layerOffset)
+        assertEquals(-4, shifted.getPart(PartSlot.MOUTH).layerOffset)
+        assertEquals(-2, shifted.customBones.first { it.id == "c1" }.layerOffset)
+        assertEquals(-1, shifted.customBones.first { it.id == "c2" }.layerOffset)
+        // Unrelated parts remain untouched
+        assertEquals(0, shifted.getPart(PartSlot.TORSO).layerOffset)
+        assertEquals(0, shifted.getPart(PartSlot.FOOT_L).layerOffset)
+    }
+
+    @Test
+    fun headAdjustments_propagateProportionallyToFaceFeatures() {
+        val base = RigTemplates.createProject(StudioCategory.HUMAN).sideView
+            .updatePart(PartSlot.EYES) { it.copy(offsetXNorm = 0.04f, offsetYNorm = -0.02f, scale = 1.0f) }
+            .updatePart(PartSlot.MOUTH) { it.copy(offsetXNorm = 0.02f, offsetYNorm = 0.06f, scale = 0.9f) }
+            .updatePart(PartSlot.HAIR) { it.copy(offsetXNorm = 0.0f, offsetYNorm = -0.05f, scale = 1.1f) }
+
+        val updated = com.example.studio.rigforge.ui.RigHierarchyOps.applyPartTransformWithFaceSync(base, PartSlot.HEAD) {
+            it.copy(offsetXNorm = 0.1f, offsetYNorm = -0.08f, scale = 1.5f)
+        }
+        val eyes = updated.getPart(PartSlot.EYES)
+        val mouth = updated.getPart(PartSlot.MOUTH)
+        val hair = updated.getPart(PartSlot.HAIR)
+        assertEquals(1.5f, eyes.scale, 0.001f)
+        assertEquals(1.35f, mouth.scale, 0.001f)
+        assertEquals(1.65f, hair.scale, 0.001f)
+        assertEquals(0.16f, eyes.offsetXNorm, 0.001f)
+        assertEquals(-0.11f, eyes.offsetYNorm, 0.001f)
+        assertEquals(0.13f, mouth.offsetXNorm, 0.001f)
+        assertEquals(0.01f, mouth.offsetYNorm, 0.001f)
+        assertEquals(0.10f, hair.offsetXNorm, 0.001f)
+        assertEquals(-0.155f, hair.offsetYNorm, 0.001f)
+        // Torso must NOT move
+        assertEquals(0f, updated.getPart(PartSlot.TORSO).offsetXNorm, 0.001f)
+        assertEquals(1.0f, updated.getPart(PartSlot.TORSO).scale, 0.001f)
+    }
+
+    @Test
+    fun talkAnimation_animatesMouthBlinkAndEyeGaze() {
+        val sampleMouth = (0..20).map {
+            RigEngine.evaluateAnimationPose(PreviewAnim.TALK, it * 0.1f, StudioCategory.HUMAN, false).talkMouthOpen
+        }
+        val sampleBlink = (0..25).map {
+            RigEngine.evaluateAnimationPose(PreviewAnim.TALK, it * 0.09f, StudioCategory.HUMAN, false).blinkAmount
+        }
+        val sampleGaze = (0..20).map {
+            RigEngine.evaluateAnimationPose(PreviewAnim.TALK, it * 0.1f, StudioCategory.HUMAN, false).eyeGazeX
+        }
+        assertTrue("Mouth must open and close during TALK", sampleMouth.max() - sampleMouth.min() > 0.4f)
+        assertTrue("Eyes must blink during TALK", sampleBlink.max() > 0.5f)
+        assertTrue("Eyes must show subtle gaze motion during TALK", sampleGaze.max() - sampleGaze.min() > 0.5f)
+    }
 }
 

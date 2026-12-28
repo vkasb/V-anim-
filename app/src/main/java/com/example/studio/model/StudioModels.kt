@@ -484,6 +484,9 @@ data class CharacterViewData(
   val boneYOffsets: Map<BoneId, Float> = emptyMap(),
   val boneScales: Map<BoneId, Float> = emptyMap(),
   val boneRotations: Map<BoneId, Float> = emptyMap(),
+  val extraBoneScales: Map<String, Float> = emptyMap(),
+  val extraBoneRotations: Map<String, Float> = emptyMap(),
+  val useCreatorExactRig: Boolean = false,
   val customBones: List<CustomBoneAttachment> = emptyList(),
   val customRig: CustomRigDefinition? = null,
 ) {
@@ -506,6 +509,9 @@ data class CustomCharacterTemplate(
   val boneYOffsets: Map<BoneId, Float> = emptyMap(),
   val boneScales: Map<BoneId, Float> = emptyMap(),
   val boneRotations: Map<BoneId, Float> = emptyMap(),
+  val extraBoneScales: Map<String, Float> = emptyMap(),
+  val extraBoneRotations: Map<String, Float> = emptyMap(),
+  val useCreatorExactRig: Boolean = false,
   val customBones: List<CustomBoneAttachment> = emptyList(),
   val customRig: CustomRigDefinition? = null,
   val frontViewData: CharacterViewData? = null,
@@ -541,6 +547,9 @@ data class CustomCharacterTemplate(
       boneYOffsets = boneYOffsets,
       boneScales = boneScales,
       boneRotations = boneRotations,
+      extraBoneScales = extraBoneScales,
+      extraBoneRotations = extraBoneRotations,
+      useCreatorExactRig = useCreatorExactRig,
       customBones = customBones,
       customRig = customRig,
     )
@@ -579,12 +588,8 @@ data class CustomCharacterTemplate(
   }
 
   fun toRigStyle(isFront: Boolean = defaultFrontView): CharacterRigStyle {
-    val resolvedFront = if (supportsView(isFront)) isFront else supportsView(true)
-    val vd = if (hasExplicitDualViews()) {
-      (if (resolvedFront) frontViewData else sideViewData) ?: viewDataFor(defaultFrontView)
-    } else {
-      viewDataFor(defaultFrontView)
-    }
+    // Imported Creator characters use their exact single view (sideViewData preferred) with zero front-view override
+    val vd = sideViewData ?: viewDataFor(defaultFrontView)
     val base = if (!vd.baseTemplateId.isNullOrBlank()) {
       com.example.studio.rig.CharacterPresetCatalog.byId(vd.baseTemplateId).style
     } else {
@@ -594,6 +599,9 @@ data class CustomCharacterTemplate(
         hasCheekBlush = false,
       )
     }
+    val exactRig = vd.useCreatorExactRig || useCreatorExactRig ||
+      vd.extraBoneScales.isNotEmpty() || vd.extraBoneRotations.isNotEmpty() ||
+      vd.parts.any { it.hasCustomPng() }
     return base.copy(
       presetId = "custom_$id",
       customCharacterId = id,
@@ -602,13 +610,16 @@ data class CustomCharacterTemplate(
       customBoneYOffsets = vd.boneYOffsets,
       customBoneScales = vd.boneScales,
       customBoneRotations = vd.boneRotations,
+      customExtraBoneScales = vd.extraBoneScales,
+      customExtraBoneRotations = vd.extraBoneRotations,
+      useCreatorExactRig = exactRig,
       customBones = vd.customBones,
       customRig = vd.customRig,
       customHideUnassignedBase = vd.baseTemplateId.isNullOrBlank() || (vd.customRig?.isActive() == true),
       customSpriteSheetPath = null,
       customPngAsSingleBody = false,
       customSpriteCrops = emptyList(),
-      isFrontView = resolvedFront,
+      isFrontView = false,
     )
   }
 }
@@ -1458,6 +1469,9 @@ data class CharacterRigStyle(
   val customBoneYOffsets: Map<BoneId, Float> = emptyMap(),
   val customBoneScales: Map<BoneId, Float> = emptyMap(),
   val customBoneRotations: Map<BoneId, Float> = emptyMap(),
+  val customExtraBoneScales: Map<String, Float> = emptyMap(),
+  val customExtraBoneRotations: Map<String, Float> = emptyMap(),
+  val useCreatorExactRig: Boolean = false,
   val customBones: List<CustomBoneAttachment> = emptyList(),
   val customRig: CustomRigDefinition? = null,
   val customHideUnassignedBase: Boolean = false,

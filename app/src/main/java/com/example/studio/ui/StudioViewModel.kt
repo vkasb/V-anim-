@@ -2319,41 +2319,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun setSelectedFrontView(isFront: Boolean? = null) {
     val id = _uiState.value.selectedElementId ?: return
     val currentEl = _uiState.value.project.elements.firstOrNull { it.id == id } ?: return
-    if (currentEl.type == StageElementType.CHARACTER && currentEl.rigStyle.customCharacterId != null) {
-      val tpl = _uiState.value.customCharacters.firstOrNull { it.id == currentEl.rigStyle.customCharacterId }
-      if (tpl != null) {
-        val targetFront = isFront ?: !currentEl.rigStyle.isFrontView
-        if (!tpl.supportsView(targetFront)) {
-          val missingLabel = if (targetFront) "Front View" else "Side / 3/4 View"
-          _uiState.update { it.copy(statusBannerMessage = "$missingLabel Not Available for ${tpl.name}") }
-          return
-        }
-        val nextStyle = tpl.toRigStyle(isFront = targetFront).copy(
-          handProp = currentEl.rigStyle.handProp,
-          artStyle = currentEl.rigStyle.artStyle,
-          faceStyle = currentEl.rigStyle.faceStyle,
-        )
-        commitProject { proj ->
-          proj.copy(
-            elements = proj.elements.map { el ->
-              if (el.id == id) el.copy(rigStyle = nextStyle) else el
-            },
-          )
-        }
-        _uiState.update {
-          it.copy(statusBannerMessage = "${tpl.name}: ${if (targetFront) "Front View" else "Side / 3/4 View"}")
-        }
-        return
-      }
+    if (currentEl.type == StageElementType.CHARACTER) {
+      return
     }
     commitProject { proj ->
       proj.copy(
         elements = proj.elements.map { el ->
           if (el.id != id) el else when (el.type) {
-            StageElementType.CHARACTER -> {
-              val next = isFront ?: !el.rigStyle.isFrontView
-              el.copy(rigStyle = el.rigStyle.copy(isFrontView = next))
-            }
             StageElementType.PROP_VEHICLE -> {
               val next = isFront ?: !el.isFrontView
               el.copy(isFrontView = next)

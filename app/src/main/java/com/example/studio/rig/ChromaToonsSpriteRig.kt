@@ -1298,6 +1298,9 @@ object ChromaToonsRigEngine {
     isSeatedPalthi: Boolean = false,
     boneScales: Map<BoneId, Float> = emptyMap(),
     boneRotations: Map<BoneId, Float> = emptyMap(),
+    useCreatorExactRig: Boolean = false,
+    extraBoneScales: Map<String, Float> = emptyMap(),
+    extraBoneRotations: Map<String, Float> = emptyMap(),
   ): EvaluatedRigWorld {
     val sx = if (flipX) -1f else 1f
     val sy = if (flipY) -1f else 1f
@@ -1306,6 +1309,8 @@ object ChromaToonsRigEngine {
     fun by(id: BoneId): Float = (boneYOffsets[id] ?: 0f) * h
     fun bs(id: BoneId): Float = (boneScales[id] ?: 1f).coerceIn(0.35f, 3.0f)
     fun br(id: BoneId): Float = boneRotations[id] ?: 0f
+    fun es(key: String): Float = (extraBoneScales[key] ?: 1f).coerceIn(0.35f, 3.0f)
+    fun er(key: String): Float = extraBoneRotations[key] ?: 0f
 
     fun toWorld(localX: Float, localY: Float): Pair<Float, Float> {
       val fx = localX * sx
@@ -1341,7 +1346,168 @@ object ChromaToonsRigEngine {
 
     val dims = creatureSegmentLengths(bodyForm, creatureSpecies, h, bodyBuild)
 
-    if (bodyForm == RigBodyForm.HUMAN) {
+    if (bodyForm == RigBodyForm.HUMAN && useCreatorExactRig) {
+      // Exact pixel-for-pixel match to RigForge's RigEngine.solveRig(HUMAN, SIDE)
+      fun stepRigDown(x: Float, y: Float, angleDeg: Float, len: Float): Triple<Float, Float, Float> {
+        val rad = angleDeg * (PI.toFloat() / 180f)
+        // RigMath.rotate(Offset(0, +len), angleDeg) = (-sin * len, +cos * len)
+        return Triple(x - sin(rad) * len, y + cos(rad) * len, angleDeg)
+      }
+      val hipBaseY = if (bodyBuild == BodyBuild.KID) -0.295f else -0.355f
+      val rootX = pose.hipOffsetX * h + (extraBoneScales["ROOT"]?.let { 0f } ?: 0f)
+      val rootY = (hipBaseY + pose.hipOffsetY) * h
+      val rootFrame = 0f
+
+      val torsoStartX = rootX + bx(BoneId.TORSO)
+      val torsoStartY = rootY + by(BoneId.TORSO)
+      val (shX, shY, torsoA) = step(
+        torsoStartX, torsoStartY,
+        rootFrame + pose.torsoAngleDeg + br(BoneId.TORSO),
+        dims.torsoLen * bs(BoneId.TORSO),
+        upIsNegativeY = true,
+      )
+      recordBone(BoneId.TORSO, torsoStartX, torsoStartY, shX, shY)
+
+      val (nkOffX, nkOffY) = rotOffset(bx(BoneId.NECK), by(BoneId.NECK), torsoA)
+      val neckStartX = shX + nkOffX
+      val neckStartY = shY + nkOffY
+      val (nkX, nkY, neckA) = step(
+        neckStartX, neckStartY,
+        torsoA + pose.neckAngleDeg + br(BoneId.NECK),
+        dims.neckLen * bs(BoneId.NECK),
+        upIsNegativeY = true,
+      )
+      recordBone(BoneId.NECK, neckStartX, neckStartY, nkX, nkY)
+
+      val (hdOffX, hdOffY) = rotOffset(bx(BoneId.HEAD), by(BoneId.HEAD), neckA)
+      val headStartX = nkX + hdOffX
+      val headStartY = nkY + hdOffY
+      val (hdX, hdY, _) = step(
+        headStartX, headStartY,
+        neckA + pose.headAngleDeg + br(BoneId.HEAD),
+        dims.headLen * bs(BoneId.HEAD),
+        upIsNegativeY = true,
+      )
+      recordBone(BoneId.HEAD, headStartX, headStartY, hdX, hdY)
+
+      // CLAVICLE_L (len 0.055, rest +82°, pointsDown) -> UPPER_ARM_L (inheritParentRotation = false -> inherits torsoA)
+      val (clLShX, clLShY, _) = stepRigDown(
+        shX, shY,
+        torsoA + 82f + er("CLAVICLE_L"),
+        0.055f * h * es("CLAVICLE_L"),
+      )
+      val (lUaOffX, lUaOffY) = rotOffset(bx(BoneId.UPPER_ARM_L), by(BoneId.UPPER_ARM_L), torsoA)
+      val lShX = clLShX + lUaOffX
+      val lShY = clLShY + lUaOffY
+      val (lElX, lElY, lUaA) = stepRigDown(
+        lShX, lShY,
+        torsoA + 8f + br(BoneId.UPPER_ARM_L) - pose.upperArmLDeg,
+        dims.uArmLen * bs(BoneId.UPPER_ARM_L),
+      )
+      recordBone(BoneId.UPPER_ARM_L, lShX, lShY, lElX, lElY)
+      val (lLoOffX, lLoOffY) = rotOffset(bx(BoneId.LOWER_ARM_L), by(BoneId.LOWER_ARM_L), lUaA)
+      val (lWrX, lWrY, lLaA) = stepRigDown(
+        lElX + lLoOffX, lElY + lLoOffY,
+        lUaA - 10f + br(BoneId.LOWER_ARM_L) - pose.lowerArmLDeg,
+        dims.lArmLen * bs(BoneId.LOWER_ARM_L),
+      )
+      recordBone(BoneId.LOWER_ARM_L, lElX + lLoOffX, lElY + lLoOffY, lWrX, lWrY)
+      val (lHnOffX, lHnOffY) = rotOffset(bx(BoneId.HAND_L), by(BoneId.HAND_L), lLaA)
+      val (lHnX, lHnY, _) = stepRigDown(
+        lWrX + lHnOffX, lWrY + lHnOffY,
+        lLaA - 4f + br(BoneId.HAND_L) - pose.handLDeg,
+        dims.handLen * bs(BoneId.HAND_L),
+      )
+      recordBone(BoneId.HAND_L, lWrX + lHnOffX, lWrY + lHnOffY, lHnX, lHnY)
+
+      // CLAVICLE_R (len 0.055, rest -82°, pointsDown) -> UPPER_ARM_R (inheritParentRotation = false -> inherits torsoA)
+      val (clRShX, clRShY, _) = stepRigDown(
+        shX, shY,
+        torsoA - 82f + er("CLAVICLE_R"),
+        0.055f * h * es("CLAVICLE_R"),
+      )
+      val (rUaOffX, rUaOffY) = rotOffset(bx(BoneId.UPPER_ARM_R), by(BoneId.UPPER_ARM_R), torsoA)
+      val rShX = clRShX + rUaOffX
+      val rShY = clRShY + rUaOffY
+      val (rElX, rElY, rUaA) = stepRigDown(
+        rShX, rShY,
+        torsoA - 8f + br(BoneId.UPPER_ARM_R) - pose.upperArmRDeg,
+        dims.uArmLen * bs(BoneId.UPPER_ARM_R),
+      )
+      recordBone(BoneId.UPPER_ARM_R, rShX, rShY, rElX, rElY)
+      val (rLoOffX, rLoOffY) = rotOffset(bx(BoneId.LOWER_ARM_R), by(BoneId.LOWER_ARM_R), rUaA)
+      val (rWrX, rWrY, rLaA) = stepRigDown(
+        rElX + rLoOffX, rElY + rLoOffY,
+        rUaA - 10f + br(BoneId.LOWER_ARM_R) - pose.lowerArmRDeg,
+        dims.lArmLen * bs(BoneId.LOWER_ARM_R),
+      )
+      recordBone(BoneId.LOWER_ARM_R, rElX + rLoOffX, rElY + rLoOffY, rWrX, rWrY)
+      val (rHnOffX, rHnOffY) = rotOffset(bx(BoneId.HAND_R), by(BoneId.HAND_R), rLaA)
+      val (rHnX, rHnY, _) = stepRigDown(
+        rWrX + rHnOffX, rWrY + rHnOffY,
+        rLaA - 4f + br(BoneId.HAND_R) - pose.handRDeg,
+        dims.handLen * bs(BoneId.HAND_R),
+      )
+      recordBone(BoneId.HAND_R, rWrX + rHnOffX, rWrY + rHnOffY, rHnX, rHnY)
+
+      // HIP_L (len 0.044, rest +88°, attachY = +0.01) -> UPPER_LEG_L (inheritParentRotation = false -> rootFrame)
+      val (hipLEndX, hipLEndY, _) = stepRigDown(
+        rootX, rootY + 0.01f * h,
+        rootFrame + 88f + er("HIP_L"),
+        0.044f * h * es("HIP_L"),
+      )
+      val lHipX = hipLEndX + bx(BoneId.UPPER_LEG_L)
+      val lHipY = hipLEndY + by(BoneId.UPPER_LEG_L)
+      val (lKnX, lKnY, lUlA) = stepRigDown(
+        lHipX, lHipY,
+        rootFrame + 3f + br(BoneId.UPPER_LEG_L) - pose.upperLegLDeg,
+        dims.uLegLen * bs(BoneId.UPPER_LEG_L),
+      )
+      recordBone(BoneId.UPPER_LEG_L, lHipX, lHipY, lKnX, lKnY)
+      val (lLlOffX, lLlOffY) = rotOffset(bx(BoneId.LOWER_LEG_L), by(BoneId.LOWER_LEG_L), lUlA)
+      val (lAnX, lAnY, lLlA) = stepRigDown(
+        lKnX + lLlOffX, lKnY + lLlOffY,
+        lUlA + br(BoneId.LOWER_LEG_L) - pose.lowerLegLDeg,
+        dims.lLegLen * bs(BoneId.LOWER_LEG_L),
+      )
+      recordBone(BoneId.LOWER_LEG_L, lKnX + lLlOffX, lKnY + lLlOffY, lAnX, lAnY)
+      val (lFtOffX, lFtOffY) = rotOffset(bx(BoneId.FOOT_L), by(BoneId.FOOT_L), lLlA)
+      val (lFtX, lFtY, _) = stepRigDown(
+        lAnX + lFtOffX, lAnY + lFtOffY,
+        lLlA - 88f + br(BoneId.FOOT_L) - pose.footLDeg,
+        dims.footLen * bs(BoneId.FOOT_L),
+      )
+      recordBone(BoneId.FOOT_L, lAnX + lFtOffX, lAnY + lFtOffY, lFtX, lFtY)
+
+      // HIP_R (len 0.044, rest -88°, attachY = +0.01) -> UPPER_LEG_R (inheritParentRotation = false -> rootFrame)
+      val (hipREndX, hipREndY, _) = stepRigDown(
+        rootX, rootY + 0.01f * h,
+        rootFrame - 88f + er("HIP_R"),
+        0.044f * h * es("HIP_R"),
+      )
+      val rHipX = hipREndX + bx(BoneId.UPPER_LEG_R)
+      val rHipY = hipREndY + by(BoneId.UPPER_LEG_R)
+      val (rKnX, rKnY, rUlA) = stepRigDown(
+        rHipX, rHipY,
+        rootFrame - 3f + br(BoneId.UPPER_LEG_R) - pose.upperLegRDeg,
+        dims.uLegLen * bs(BoneId.UPPER_LEG_R),
+      )
+      recordBone(BoneId.UPPER_LEG_R, rHipX, rHipY, rKnX, rKnY)
+      val (rLlOffX, rLlOffY) = rotOffset(bx(BoneId.LOWER_LEG_R), by(BoneId.LOWER_LEG_R), rUlA)
+      val (rAnX, rAnY, rLlA) = stepRigDown(
+        rKnX + rLlOffX, rKnY + rLlOffY,
+        rUlA + br(BoneId.LOWER_LEG_R) - pose.lowerLegRDeg,
+        dims.lLegLen * bs(BoneId.LOWER_LEG_R),
+      )
+      recordBone(BoneId.LOWER_LEG_R, rKnX + rLlOffX, rKnY + rLlOffY, rAnX, rAnY)
+      val (rFtOffX, rFtOffY) = rotOffset(bx(BoneId.FOOT_R), by(BoneId.FOOT_R), rLlA)
+      val (rFtX, rFtY, _) = stepRigDown(
+        rAnX + rFtOffX, rAnY + rFtOffY,
+        rLlA - 88f + br(BoneId.FOOT_R) - pose.footRDeg,
+        dims.footLen * bs(BoneId.FOOT_R),
+      )
+      recordBone(BoneId.FOOT_R, rAnX + rFtOffX, rAnY + rFtOffY, rFtX, rFtY)
+    } else if (bodyForm == RigBodyForm.HUMAN) {
       val hipBaseY = if (bodyBuild == BodyBuild.KID) -0.295f else -0.355f
       val hipLocalX = pose.hipOffsetX * h
       val hipLocalY = (hipBaseY + pose.hipOffsetY) * h

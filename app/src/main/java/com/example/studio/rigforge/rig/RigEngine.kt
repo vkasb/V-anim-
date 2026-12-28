@@ -56,6 +56,7 @@ data class AnimPose(
     val boneDeltaDeg: Map<BoneId, Float> = emptyMap(),
     val talkMouthOpen: Float = 0f,
     val blinkAmount: Float = 0f,
+    val eyeGazeX: Float = 0f,
 )
 
 data class PartDrawMetrics(
@@ -275,8 +276,13 @@ object RigEngine {
         isFront: Boolean,
     ): AnimPose {
         val w = timeSec * 2f * PI.toFloat()
-        val blinkWave = sin(timeSec * 0.9f)
-        val blink = if (blinkWave > 0.97f) (blinkWave - 0.97f) / 0.03f else 0f
+        val blinkPeriod = if (anim == PreviewAnim.TALK) 2.1f else 3.8f
+        val blinkPhase = timeSec % blinkPeriod
+        val blink = when {
+            blinkPhase < 0.09f -> blinkPhase / 0.09f
+            blinkPhase < 0.20f -> 1f - (blinkPhase - 0.09f) / 0.11f
+            else -> 0f
+        }.coerceIn(0f, 1f)
         return when (anim) {
             PreviewAnim.IDLE -> {
                 val breathe = sin(w * 0.45f)
@@ -377,8 +383,9 @@ object RigEngine {
             }
 
             PreviewAnim.TALK -> {
-                val mouth = (kotlin.math.abs(sin(w * 2.1f)) * 0.7f + kotlin.math.abs(sin(w * 3.4f)) * 0.3f).coerceIn(0f, 1f)
+                val mouth = (kotlin.math.abs(sin(w * 2.1f)) * 0.65f + kotlin.math.abs(sin(w * 3.5f)) * 0.35f).coerceIn(0f, 1f)
                 val gesture = sin(w * 0.9f)
+                val gaze = (sin(w * 0.65f) * 0.6f + sin(w * 1.25f) * 0.4f).coerceIn(-1f, 1f)
                 AnimPose(
                     rootBobYNorm = sin(w * 0.45f) * 0.004f,
                     boneDeltaDeg = mapOf(
@@ -391,6 +398,7 @@ object RigEngine {
                     ),
                     talkMouthOpen = mouth,
                     blinkAmount = blink,
+                    eyeGazeX = gaze,
                 )
             }
 
@@ -598,6 +606,50 @@ object RigEngine {
         val desiredLocalAngle = RigMath.angleFromLocalVector(localVec, pointsUp = false)
         val newAngleDeg = RigMath.normalizeDegrees(desiredLocalAngle - cb.swayDeg)
         return newLengthNorm to newAngleDeg
+    }
+
+    /**
+     * Rotate-only solver for finger drags on standard bones.
+     * Preserves exact current boneScale/length and clamps per-frame angular delta so bones never flip wildly.
+     */
+    fun solveBoneRotationOnly(
+        boneId: BoneId,
+        prevScreenPos: Offset,
+        nextScreenPos: Offset,
+        solvedRig: SolvedRig,
+        currentUserRotDeg: Float,
+        minRadiusPx: Float = 14f,
+    ): Float? {
+        val bone = solvedRig.bones[boneId] ?: return null
+        val vPrev = prevScreenPos - bone.origin
+        val vNext = nextScreenPos - bone.origin
+        if (vPrev.getDistance() < minRadiusPx || vNext.getDistance() < minRadiusPx) return null
+        val prevAng = Math.toDegrees(kotlin.math.atan2(vPrev.y.toDouble(), vPrev.x.toDouble())).toFloat()
+        val nextAng = Math.toDegrees(kotlin.math.atan2(vNext.y.toDouble(), vNext.x.toDouble())).toFloat()
+        val delta = RigMath.normalizeDegrees(nextAng - prevAng).coerceIn(-25f, 25f)
+        return RigMath.normalizeDegrees(currentUserRotDeg + delta)
+    }
+
+    /**
+     * Rotate-only solver for finger drags on custom/extra bones.
+     * Preserves exact current lengthNorm/scale and clamps per-frame angular delta.
+     */
+    fun solveCustomBoneRotationOnly(
+        customBoneId: String,
+        prevScreenPos: Offset,
+        nextScreenPos: Offset,
+        solvedRig: SolvedRig,
+        currentAngleDeg: Float,
+        minRadiusPx: Float = 14f,
+    ): Float? {
+        val cb = solvedRig.customBones.firstOrNull { it.config.id == customBoneId } ?: return null
+        val vPrev = prevScreenPos - cb.origin
+        val vNext = nextScreenPos - cb.origin
+        if (vPrev.getDistance() < minRadiusPx || vNext.getDistance() < minRadiusPx) return null
+        val prevAng = Math.toDegrees(kotlin.math.atan2(vPrev.y.toDouble(), vPrev.x.toDouble())).toFloat()
+        val nextAng = Math.toDegrees(kotlin.math.atan2(vNext.y.toDouble(), vNext.x.toDouble())).toFloat()
+        val delta = RigMath.normalizeDegrees(nextAng - prevAng).coerceIn(-25f, 25f)
+        return RigMath.normalizeDegrees(currentAngleDeg + delta)
     }
 
     fun isUpwardSlot(slot: PartSlot): Boolean = when (slot) {

@@ -122,6 +122,7 @@ object VectorPartRenderer {
                 val eyeScaleY = (1f - animPose.blinkAmount * 0.88f).coerceAtLeast(0.12f)
                 val eyeH = h * 0.28f * eyeScaleY
                 val eyeY = cy - eyeH * 0.5f
+                val gazeShift = animPose.eyeGazeX * w * 0.032f
                 if (isFront) {
                     val ew = w * 0.14f
                     drawOval(Color.White, Offset(cx - w * 0.20f, eyeY), Size(ew, eyeH))
@@ -129,28 +130,43 @@ object VectorPartRenderer {
                     drawOval(Color.White, Offset(cx + w * 0.06f, eyeY), Size(ew, eyeH))
                     drawOval(outline, Offset(cx + w * 0.06f, eyeY), Size(ew, eyeH), style = Stroke(strokeW * 0.45f))
                     val pSize = (ew * 0.56f).coerceAtMost(eyeH)
-                    drawCircle(Color(0xFF0F172A), pSize * 0.5f, Offset(cx - w * 0.13f, cy))
-                    drawCircle(Color(0xFF0F172A), pSize * 0.5f, Offset(cx + w * 0.13f, cy))
+                    drawCircle(Color(0xFF0F172A), pSize * 0.5f, Offset(cx - w * 0.13f + gazeShift, cy))
+                    drawCircle(Color(0xFF0F172A), pSize * 0.5f, Offset(cx + w * 0.13f + gazeShift, cy))
                 } else {
                     val ew = w * 0.16f
                     drawOval(Color.White, Offset(cx + w * 0.01f, eyeY), Size(ew, eyeH))
                     drawOval(outline, Offset(cx + w * 0.01f, eyeY), Size(ew, eyeH), style = Stroke(strokeW * 0.45f))
                     val pSize = (ew * 0.56f).coerceAtMost(eyeH)
-                    drawCircle(Color(0xFF0F172A), pSize * 0.5f, Offset(cx + w * 0.12f, cy))
+                    drawCircle(Color(0xFF0F172A), pSize * 0.5f, Offset(cx + w * 0.12f + gazeShift, cy))
                 }
             }
 
             PartSlot.MOUTH -> {
                 val open = animPose.talkMouthOpen
+                val sx = cx + if (isFront) 0f else w * 0.08f
                 if (open > 0.08f) {
-                    val mh = h * (0.14f + 0.24f * open)
+                    val mh = h * (0.14f + 0.34f * open)
+                    val mw = w * (0.30f + 0.08f * (1f - open))
                     drawOval(
                         Color(0xFF7F1D1D),
-                        Offset(cx - w * 0.16f + if (isFront) 0f else w * 0.08f, cy - mh * 0.5f),
-                        Size(w * 0.32f, mh),
+                        Offset(sx - mw * 0.5f, cy - mh * 0.5f),
+                        Size(mw, mh),
+                    )
+                    if (open > 0.35f) {
+                        drawRoundRect(
+                            Color(0xFFF8FAFC),
+                            Offset(sx - mw * 0.34f, cy - mh * 0.42f),
+                            Size(mw * 0.68f, mh * 0.24f),
+                            CornerRadius(mw * 0.08f, mw * 0.08f),
+                        )
+                    }
+                    drawOval(
+                        Color(0xFF450A0A),
+                        Offset(sx - mw * 0.5f, cy - mh * 0.5f),
+                        Size(mw, mh),
+                        style = Stroke(strokeW * 0.7f),
                     )
                 } else {
-                    val sx = cx + if (isFront) 0f else w * 0.08f
                     val smile = Path().apply {
                         moveTo(sx - w * 0.16f, cy - h * 0.05f)
                         quadraticTo(sx, cy + h * 0.18f, sx + w * 0.16f, cy - h * 0.05f)

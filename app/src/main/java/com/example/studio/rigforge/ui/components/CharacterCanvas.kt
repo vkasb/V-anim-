@@ -46,6 +46,7 @@ import com.example.studio.rigforge.rig.SolvedRig
 import com.example.studio.rigforge.rig.VectorPartRenderer.drawCustomBoneFallback
 import com.example.studio.rigforge.rig.VectorPartRenderer.drawVectorPart
 import com.example.studio.rigforge.ui.CanvasBackground
+import com.example.studio.rigforge.ui.PartToolMode
 import com.example.studio.rigforge.ui.theme.BoneCyan
 import com.example.studio.rigforge.ui.theme.CheckerDark
 import com.example.studio.rigforge.ui.theme.CheckerLight
@@ -66,6 +67,7 @@ fun CharacterCanvas(
     project: CharacterProject,
     viewSide: ViewSide,
     editMode: EditMode,
+    activeTool: PartToolMode = PartToolMode.MOVE,
     previewAnim: PreviewAnim,
     isPlaying: Boolean,
     showSkeleton: Boolean,
@@ -83,6 +85,8 @@ fun CharacterCanvas(
     onDragDelta: (worldDeltaPx: Offset, rigHeightPx: Float, frameAngleDeg: Float) -> Unit,
     onDragBoneEndpoint: (boneId: BoneId, newTipWorldPos: Offset, solvedRig: SolvedRig) -> Unit,
     onDragCustomBoneEndpoint: (customBoneId: String, newTipWorldPos: Offset, solvedRig: SolvedRig) -> Unit,
+    onRotateBoneDrag: (boneId: BoneId, prevWorldPos: Offset, nextWorldPos: Offset, solvedRig: SolvedRig) -> Unit = { _, _, _, _ -> },
+    onRotateCustomBoneDrag: (customBoneId: String, prevWorldPos: Offset, nextWorldPos: Offset, solvedRig: SolvedRig) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     var timeSec by remember { mutableFloatStateOf(0f) }
@@ -114,6 +118,7 @@ fun CharacterCanvas(
 
     // Keep latest state accessible inside persistent pointerInput coroutine
     val curEditMode by rememberUpdatedState(editMode)
+    val curActiveTool by rememberUpdatedState(activeTool)
     val curShowSkeleton by rememberUpdatedState(showSkeleton)
     val curSelectedPart by rememberUpdatedState(selectedPartSlot)
     val curSelectedBone by rememberUpdatedState(selectedBoneId)
@@ -126,6 +131,8 @@ fun CharacterCanvas(
     val curOnDragDelta by rememberUpdatedState(onDragDelta)
     val curOnDragBoneTip by rememberUpdatedState(onDragBoneEndpoint)
     val curOnDragCustomTip by rememberUpdatedState(onDragCustomBoneEndpoint)
+    val curOnRotateBoneDrag by rememberUpdatedState(onRotateBoneDrag)
+    val curOnRotateCustomDrag by rememberUpdatedState(onRotateCustomBoneDrag)
 
     Box(
         modifier = modifier
@@ -183,25 +190,16 @@ fun CharacterCanvas(
                             if (didDrag && deltaScreen != Offset.Zero) {
                                 change.consume()
                                 val solved = lastSolved
-                                if (solved != null) {
+                                if (solved != null && curActiveTool != PartToolMode.LAYER) {
                                     val worldDelta = deltaScreen / zoom
+                                    val prevWorldPos = screenToWorld(change.previousPosition, center, zoom, panOffset)
+                                    val nextWorldPos = screenToWorld(change.position, center, zoom, panOffset)
                                     when {
                                         curSelectedCustom != null -> {
-                                            val curTip = activeTipPos
-                                                ?: solved.customBones.firstOrNull { it.config.id == curSelectedCustom }?.end
-                                            if (curTip != null) {
-                                                val nextTip = curTip + worldDelta
-                                                activeTipPos = nextTip
-                                                curOnDragCustomTip(curSelectedCustom!!, nextTip, solved)
-                                            }
+                                            curOnRotateCustomDrag(curSelectedCustom!!, prevWorldPos, nextWorldPos, solved)
                                         }
                                         curEditMode == EditMode.BONE -> {
-                                            val curTip = activeTipPos ?: solved.bones[curSelectedBone]?.end
-                                            if (curTip != null) {
-                                                val nextTip = curTip + worldDelta
-                                                activeTipPos = nextTip
-                                                curOnDragBoneTip(curSelectedBone, nextTip, solved)
-                                            }
+                                            curOnRotateBoneDrag(curSelectedBone, prevWorldPos, nextWorldPos, solved)
                                         }
                                         else -> {
                                             val frameAngle = solved.boneFrameAngle(curSelectedPart.attachedBone)
@@ -342,14 +340,50 @@ fun CharacterCanvas(
                                     if (part.flipH) scale(scaleX = -1f, scaleY = 1f, pivot = Offset.Zero)
                                 }) {
                                     if (imageBitmap != null) {
-                                        drawImage(
-                                            image = imageBitmap,
-                                            dstOffset = IntOffset(metrics.left.roundToInt(), metrics.top.roundToInt()),
-                                            dstSize = IntSize(
-                                                metrics.drawW.roundToInt().coerceAtLeast(1),
-                                                metrics.drawH.roundToInt().coerceAtLeast(1),
-                                            ),
-                                        )
+                                        when (part.slot) {
+                                            PartSlot.EYES -> {
+                                                val blinkScaleY = (1f - solved.animPose.blinkAmount * 0.88f).coerceAtLeast(0.12f)
+                                                val gazeShiftX = solved.animPose.eyeGazeX * metrics.drawW * 0.035f
+                                                val eh = metrics.drawH * blinkScaleY
+                                                val drawLeft = metrics.left + gazeShiftX
+                                                val drawTop = metrics.anchorCy - eh * part.pivotY
+                                                drawImage(
+                                                    image = imageBitmap,
+                                                    dstOffset = IntOffset(drawLeft.roundToInt(), drawTop.roundToInt()),
+                                                    dstSize = IntSize(
+                                                        metrics.drawW.roundToInt().coerceAtLeast(1),
+                                                        eh.roundToInt().coerceAtLeast(1),
+                                                    ),
+                                                )
+                                            }
+                                            PartSlot.MOUTH -> {
+                                                val mouthScaleY = if (previewAnim == PreviewAnim.TALK || solved.animPose.talkMouthOpen > 0.01f) {
+                                                    0.42f + solved.animPose.talkMouthOpen * 0.96f
+                                                } else {
+                                                    1.0f
+                                                }
+                                                val mh = metrics.drawH * mouthScaleY
+                                                val drawTop = metrics.anchorCy - mh * part.pivotY
+                                                drawImage(
+                                                    image = imageBitmap,
+                                                    dstOffset = IntOffset(metrics.left.roundToInt(), drawTop.roundToInt()),
+                                                    dstSize = IntSize(
+                                                        metrics.drawW.roundToInt().coerceAtLeast(1),
+                                                        mh.roundToInt().coerceAtLeast(1),
+                                                    ),
+                                                )
+                                            }
+                                            else -> {
+                                                drawImage(
+                                                    image = imageBitmap,
+                                                    dstOffset = IntOffset(metrics.left.roundToInt(), metrics.top.roundToInt()),
+                                                    dstSize = IntSize(
+                                                        metrics.drawW.roundToInt().coerceAtLeast(1),
+                                                        metrics.drawH.roundToInt().coerceAtLeast(1),
+                                                    ),
+                                                )
+                                            }
+                                        }
                                     } else {
                                         drawVectorPart(
                                             slot = part.slot,

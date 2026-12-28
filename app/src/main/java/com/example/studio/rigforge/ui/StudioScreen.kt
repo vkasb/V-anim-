@@ -444,6 +444,7 @@ private fun FullHeightCanvasStage(
                 project = state.activeCharacter,
                 viewSide = ViewSide.SIDE,
                 editMode = state.editMode,
+                activeTool = state.activeTool,
                 previewAnim = state.previewAnim,
                 isPlaying = state.isPlaying,
                 showSkeleton = state.showSkeleton,
@@ -461,6 +462,8 @@ private fun FullHeightCanvasStage(
                 onDragDelta = viewModel::applyCanvasDrag,
                 onDragBoneEndpoint = viewModel::applyBoneEndpointDrag,
                 onDragCustomBoneEndpoint = viewModel::applyCustomBoneEndpointDrag,
+                onRotateBoneDrag = viewModel::applyBoneRotationDrag,
+                onRotateCustomBoneDrag = viewModel::applyCustomBoneRotationDrag,
             )
         } else {
             VehicleCanvas(

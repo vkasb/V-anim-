@@ -265,8 +265,14 @@ object CustomPackManager {
 
     val bxObj = JSONObject().apply { vd.boneXOffsets.forEach { (k, v) -> put(k.name, v.toDouble()) } }
     val byObj = JSONObject().apply { vd.boneYOffsets.forEach { (k, v) -> put(k.name, v.toDouble()) } }
-    val bsObj = JSONObject().apply { vd.boneScales.forEach { (k, v) -> put(k.name, v.toDouble()) } }
-    val brObj = JSONObject().apply { vd.boneRotations.forEach { (k, v) -> put(k.name, v.toDouble()) } }
+    val bsObj = JSONObject().apply {
+      vd.boneScales.forEach { (k, v) -> put(k.name, v.toDouble()) }
+      vd.extraBoneScales.forEach { (k, v) -> put(k, v.toDouble()) }
+    }
+    val brObj = JSONObject().apply {
+      vd.boneRotations.forEach { (k, v) -> put(k.name, v.toDouble()) }
+      vd.extraBoneRotations.forEach { (k, v) -> put(k, v.toDouble()) }
+    }
 
     val customRigObj: JSONObject? = vd.customRig?.let { cr ->
       var fullBodyEntry = ""
@@ -423,6 +429,19 @@ object CustomPackManager {
       }
       return out
     }
+    fun readExtraBoneFloatMap(key: String): Map<String, Float> {
+      val out = mutableMapOf<String, Float>()
+      o.optJSONObject(key)?.let { obj ->
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+          val k = keys.next()
+          if (runCatching { BoneId.valueOf(k) }.getOrNull() == null) {
+            out[k] = obj.optDouble(k, 0.0).toFloat()
+          }
+        }
+      }
+      return out
+    }
     val importedCustomRig = o.optJSONObject("customRig")?.let { crObj ->
       val mode = runCatching { CustomRigMode.valueOf(crObj.optString("mode")) }.getOrDefault(CustomRigMode.FULL_BODY)
       val fbEntry = crObj.optString("fullBodyEntry")
@@ -480,6 +499,8 @@ object CustomPackManager {
         bones = rigBones,
       )
     }
+    val extraScales = readExtraBoneFloatMap("boneScales")
+    val extraRots = readExtraBoneFloatMap("boneRotations")
     return CharacterViewData(
       baseTemplateId = o.optString("baseTemplateId").takeIf { it.isNotBlank() },
       parts = parts,
@@ -487,6 +508,9 @@ object CustomPackManager {
       boneYOffsets = readBoneFloatMap("boneYOffsets"),
       boneScales = readBoneFloatMap("boneScales"),
       boneRotations = readBoneFloatMap("boneRotations"),
+      extraBoneScales = extraScales,
+      extraBoneRotations = extraRots,
+      useCreatorExactRig = extraScales.isNotEmpty() || extraRots.isNotEmpty() || o.optInt("version", 0) >= 4,
       customBones = customBones,
       customRig = importedCustomRig,
     )
@@ -613,7 +637,9 @@ object CustomPackManager {
           val sideView = o.optJSONObject("sideView")?.let {
             readViewFromJson(it, extractedBytes, characterPartsDir, "side_")
           }
-          val defFront = o.optBoolean("defaultFrontView", false)
+          val isExactCreator = o.optInt("version", 0) >= 4 ||
+            primaryView.useCreatorExactRig ||
+            sideView?.useCreatorExactRig == true
           val template = CustomCharacterTemplate(
             id = UUID.randomUUID().toString(),
             name = o.optString("name", "Imported Character"),
@@ -626,6 +652,9 @@ object CustomPackManager {
             boneYOffsets = primaryView.boneYOffsets,
             boneScales = primaryView.boneScales,
             boneRotations = primaryView.boneRotations,
+            extraBoneScales = primaryView.extraBoneScales,
+            extraBoneRotations = primaryView.extraBoneRotations,
+            useCreatorExactRig = isExactCreator,
             customBones = primaryView.customBones,
             customRig = primaryView.customRig,
             frontViewData = frontView,
@@ -634,7 +663,7 @@ object CustomPackManager {
             shirtColorHex = o.optLong("shirtColorHex", 0xFF3B82F6),
             pantsColorHex = o.optLong("pantsColorHex", 0xFF1E293B),
             hairColorHex = o.optLong("hairColorHex", 0xFF1C1917),
-            defaultFrontView = defFront,
+            defaultFrontView = false,
             createdAtMs = System.currentTimeMillis(),
           )
           ImportedCustomPackResult.CharacterImported(template)

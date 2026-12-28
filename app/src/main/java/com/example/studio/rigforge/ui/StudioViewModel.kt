@@ -439,7 +439,31 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val slot = _uiState.value.selectedPartSlot
         mutateActiveCharacter(pushUndo = pushUndo) { project ->
             project.updateView(_uiState.value.activeView) { view ->
-                view.updatePart(slot, transform)
+                RigHierarchyOps.applyPartTransformWithFaceSync(view, slot, transform)
+            }
+        }
+    }
+
+    fun shiftPartLayerWithChildren(slot: PartSlot, delta: Int) {
+        mutateActiveCharacter(pushUndo = true) { project ->
+            project.updateView(ViewSide.SIDE) { view ->
+                RigHierarchyOps.shiftPartLayerWithChildren(view, slot, delta)
+            }
+        }
+    }
+
+    fun shiftBoneLayerWithChildren(boneId: BoneId, delta: Int) {
+        mutateActiveCharacter(pushUndo = true) { project ->
+            project.updateView(ViewSide.SIDE) { view ->
+                RigHierarchyOps.shiftBoneLayerWithChildren(view, boneId, delta)
+            }
+        }
+    }
+
+    fun shiftCustomBoneLayerWithChildren(customBoneId: String, delta: Int) {
+        mutateActiveCharacter(pushUndo = true) { project ->
+            project.updateView(ViewSide.SIDE) { view ->
+                RigHierarchyOps.shiftCustomBoneLayerWithChildren(view, customBoneId, delta)
             }
         }
     }
@@ -510,7 +534,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     cbId != null -> view.copy(customBones = view.customBones.map {
                         if (it.id == cbId) it.copy(offsetXNorm = 0f, offsetYNorm = 0f, angleDeg = 0f, scale = 1f, lengthNorm = 0.14f) else it
                     })
-                    state.editMode == EditMode.PART_PNG -> view.updatePart(state.selectedPartSlot) {
+                    state.editMode == EditMode.PART_PNG -> RigHierarchyOps.applyPartTransformWithFaceSync(
+                        view = view,
+                        slot = state.selectedPartSlot,
+                    ) {
                         val (dxDef, dyDef) = RigTemplates.defaultSlotOffset(state.activeCategory, it.slot)
                         it.copy(
                             offsetXNorm = dxDef,
@@ -794,31 +821,99 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
+     * Rotate-only finger drag for standard bones: keeps boneScale strictly unchanged.
+     * Resizing bones is done exclusively via the bottom Size slider.
+     */
+    fun applyBoneRotationDrag(
+        boneId: BoneId,
+        prevWorldPos: Offset,
+        nextWorldPos: Offset,
+        solvedRig: SolvedRig,
+    ) {
+        val state = _uiState.value
+        val curRot = state.activeViewRig.boneRotations[boneId] ?: 0f
+        val nextRot = RigEngine.solveBoneRotationOnly(
+            boneId = boneId,
+            prevScreenPos = prevWorldPos,
+            nextScreenPos = nextWorldPos,
+            solvedRig = solvedRig,
+            currentUserRotDeg = curRot,
+        ) ?: return
+        mutateActiveCharacter(pushUndo = false) { project ->
+            project.updateView(state.activeView) { view ->
+                view.setBoneRotation(boneId, nextRot)
+            }
+        }
+    }
+
+    /**
+     * Rotate-only finger drag for custom/extra bones: keeps lengthNorm/scale strictly unchanged.
+     */
+    fun applyCustomBoneRotationDrag(
+        customBoneId: String,
+        prevWorldPos: Offset,
+        nextWorldPos: Offset,
+        solvedRig: SolvedRig,
+    ) {
+        val state = _uiState.value
+        val cb = state.activeViewRig.customBones.firstOrNull { it.id == customBoneId } ?: return
+        val nextRot = RigEngine.solveCustomBoneRotationOnly(
+            customBoneId = customBoneId,
+            prevScreenPos = prevWorldPos,
+            nextScreenPos = nextWorldPos,
+            solvedRig = solvedRig,
+            currentAngleDeg = cb.angleDeg,
+        ) ?: return
+        mutateActiveCharacter(pushUndo = false) { project ->
+            project.updateView(state.activeView) { view ->
+                view.copy(customBones = view.customBones.map {
+                    if (it.id == customBoneId) it.copy(angleDeg = nextRot) else it
+                })
+            }
+        }
+    }
+
+    /**
      * Converts a screen drag delta (in px) back into the active part's parent-rotated local coordinate frame.
+     * Disabled in LAYER mode so dragging never moves parts accidentally.
      */
     fun applyCanvasDrag(screenDeltaPx: Offset, rigHeightPx: Float, frameAngleDeg: Float) {
         if (rigHeightPx <= 1f) return
+        val state = _uiState.value
+        if (state.activeTool == PartToolMode.LAYER) return
+
         val localDeltaPx = RigMath.inverseRotate(screenDeltaPx, frameAngleDeg)
         val offsetScale = (rigHeightPx * RigEngine.OFFSET_NORM_SCALE).coerceAtLeast(1f)
         val dxNorm = localDeltaPx.x / offsetScale
         val dyNorm = localDeltaPx.y / offsetScale
 
-        val state = _uiState.value
         if (state.selectedCustomBoneId == null && state.editMode == EditMode.PART_PNG) {
-            if (state.activeTool == PartToolMode.PIVOT) {
-                updateSelectedPart({ part ->
-                    part.copy(
-                        pivotX = (part.pivotX + dxNorm * 2.5f).coerceIn(0f, 1f),
-                        pivotY = (part.pivotY + dyNorm * 2.5f).coerceIn(0f, 1f),
-                    )
-                })
-            } else {
-                updateSelectedPart({ part ->
-                    part.copy(
-                        offsetXNorm = (part.offsetXNorm + dxNorm).coerceIn(-1.2f, 1.2f),
-                        offsetYNorm = (part.offsetYNorm + dyNorm).coerceIn(-1.2f, 1.2f),
-                    )
-                })
+            val part = state.selectedPart
+            val flippedDx = if (part.flipH) -dxNorm else dxNorm
+            when (state.activeTool) {
+                PartToolMode.PIVOT -> {
+                    updateSelectedPart({ p ->
+                        p.copy(
+                            pivotX = (p.pivotX + flippedDx * 2.5f).coerceIn(0f, 1f),
+                            pivotY = (p.pivotY + dyNorm * 2.5f).coerceIn(0f, 1f),
+                        )
+                    })
+                }
+                PartToolMode.ROTATE -> {
+                    val rotDelta = (flippedDx * 65f).coerceIn(-12f, 12f)
+                    updateSelectedPart({ p ->
+                        p.copy(rotationDeg = RigMath.normalizeDegrees(p.rotationDeg + rotDelta))
+                    })
+                }
+                PartToolMode.MOVE -> {
+                    updateSelectedPart({ p ->
+                        p.copy(
+                            offsetXNorm = (p.offsetXNorm + flippedDx).coerceIn(-1.2f, 1.2f),
+                            offsetYNorm = (p.offsetYNorm + dyNorm).coerceIn(-1.2f, 1.2f),
+                        )
+                    })
+                }
+                else -> Unit
             }
         }
     }
@@ -848,6 +943,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         val cbId = state.selectedCustomBoneId
+
+        if (state.activeTool == PartToolMode.LAYER) {
+            val delta = when {
+                dySteps < 0 -> 1
+                dySteps > 0 -> -1
+                else -> return
+            }
+            when {
+                cbId != null -> shiftCustomBoneLayerWithChildren(cbId, delta)
+                state.editMode == EditMode.BONE -> shiftBoneLayerWithChildren(state.selectedBoneId, delta)
+                else -> shiftPartLayerWithChildren(state.selectedPartSlot, delta)
+            }
+            return
+        }
 
         if (cbId != null) {
             val rigH = 400f
@@ -1305,5 +1414,179 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             _uiState.update { it.copy(estimatedPackBytes = bytes) }
         }
+    }
+}
+
+/**
+ * Pure hierarchy helpers shared between ViewModel and unit tests:
+ * - Z-index layer shifts propagate identically to all child parts & chained custom bones.
+ * - HEAD position/scale/rotation edits propagate proportionally to HAIR, EYES, and MOUTH.
+ */
+object RigHierarchyOps {
+    private const val MIN_LAYER = -25
+    private const val MAX_LAYER = 25
+
+    val HEAD_ATTACHED_SLOTS: Set<PartSlot> = setOf(
+        PartSlot.HAIR,
+        PartSlot.EYES,
+        PartSlot.MOUTH,
+    )
+
+    fun descendantBones(root: BoneId): Set<BoneId> {
+        val result = linkedSetOf(root)
+        var added = true
+        while (added) {
+            added = false
+            for (b in BoneId.entries) {
+                if (b !in result && b.parent != null && b.parent in result) {
+                    result.add(b)
+                    added = true
+                }
+            }
+        }
+        return result
+    }
+
+    fun descendantCustomBoneIds(view: ViewRigData, rootIds: Set<String>): Set<String> {
+        val result = linkedSetOf<String>()
+        result.addAll(rootIds)
+        var added = true
+        while (added) {
+            added = false
+            for (cb in view.customBones) {
+                if (cb.id !in result && cb.parentCustomBoneId != null && cb.parentCustomBoneId in result) {
+                    result.add(cb.id)
+                    added = true
+                }
+            }
+        }
+        return result
+    }
+
+    fun partHierarchyChildren(slot: PartSlot): Set<PartSlot> = when (slot) {
+        PartSlot.HEAD -> HEAD_ATTACHED_SLOTS
+        PartSlot.NECK -> setOf(PartSlot.HEAD, PartSlot.HAIR, PartSlot.EYES, PartSlot.MOUTH)
+        PartSlot.TORSO -> {
+            val torsoTree = descendantBones(BoneId.TORSO)
+            PartSlot.entries.filterTo(linkedSetOf()) { it != slot && it.attachedBone in torsoTree }
+        }
+        PartSlot.UPPER_ARM_L -> setOf(PartSlot.LOWER_ARM_L, PartSlot.HAND_L)
+        PartSlot.LOWER_ARM_L -> setOf(PartSlot.HAND_L)
+        PartSlot.UPPER_ARM_R -> setOf(PartSlot.LOWER_ARM_R, PartSlot.HAND_R)
+        PartSlot.LOWER_ARM_R -> setOf(PartSlot.HAND_R)
+        PartSlot.UPPER_LEG_L -> setOf(PartSlot.LOWER_LEG_L, PartSlot.FOOT_L)
+        PartSlot.LOWER_LEG_L -> setOf(PartSlot.FOOT_L)
+        PartSlot.UPPER_LEG_R -> setOf(PartSlot.LOWER_LEG_R, PartSlot.FOOT_R)
+        PartSlot.LOWER_LEG_R -> setOf(PartSlot.FOOT_R)
+        else -> emptySet()
+    }
+
+    fun shiftPartLayerWithChildren(view: ViewRigData, slot: PartSlot, delta: Int): ViewRigData {
+        if (delta == 0) return view
+        val affectedSlots = setOf(slot) + partHierarchyChildren(slot)
+        val rootBoneScope = when (slot) {
+            PartSlot.HEAD -> setOf(BoneId.HEAD)
+            PartSlot.NECK -> descendantBones(BoneId.NECK)
+            PartSlot.TORSO -> descendantBones(BoneId.TORSO)
+            else -> affectedSlots.map { it.attachedBone }.toSet()
+        }
+        val rootCustomIds = view.customBones
+            .filter { it.parentCustomBoneId == null && it.parentBone in rootBoneScope }
+            .map { it.id }
+            .toSet()
+        val affectedCustomIds = descendantCustomBoneIds(view, rootCustomIds)
+        return view.copy(
+            parts = view.parts.map { p ->
+                if (p.slot in affectedSlots) {
+                    p.copy(layerOffset = (p.layerOffset + delta).coerceIn(MIN_LAYER, MAX_LAYER))
+                } else {
+                    p
+                }
+            },
+            customBones = view.customBones.map { cb ->
+                if (cb.id in affectedCustomIds) {
+                    cb.copy(layerOffset = (cb.layerOffset + delta).coerceIn(MIN_LAYER, MAX_LAYER))
+                } else {
+                    cb
+                }
+            },
+        )
+    }
+
+    fun shiftBoneLayerWithChildren(view: ViewRigData, boneId: BoneId, delta: Int): ViewRigData {
+        if (delta == 0) return view
+        val affectedBones = descendantBones(boneId)
+        val affectedSlots = view.parts
+            .filter { it.slot.attachedBone in affectedBones }
+            .map { it.slot }
+            .toSet()
+        val rootCustomIds = view.customBones
+            .filter { it.parentCustomBoneId == null && it.parentBone in affectedBones }
+            .map { it.id }
+            .toSet()
+        val affectedCustomIds = descendantCustomBoneIds(view, rootCustomIds)
+        return view.copy(
+            parts = view.parts.map { p ->
+                if (p.slot in affectedSlots) {
+                    p.copy(layerOffset = (p.layerOffset + delta).coerceIn(MIN_LAYER, MAX_LAYER))
+                } else {
+                    p
+                }
+            },
+            customBones = view.customBones.map { cb ->
+                if (cb.id in affectedCustomIds) {
+                    cb.copy(layerOffset = (cb.layerOffset + delta).coerceIn(MIN_LAYER, MAX_LAYER))
+                } else {
+                    cb
+                }
+            },
+        )
+    }
+
+    fun shiftCustomBoneLayerWithChildren(view: ViewRigData, customBoneId: String, delta: Int): ViewRigData {
+        if (delta == 0) return view
+        val affectedCustomIds = descendantCustomBoneIds(view, setOf(customBoneId))
+        return view.copy(
+            customBones = view.customBones.map { cb ->
+                if (cb.id in affectedCustomIds) {
+                    cb.copy(layerOffset = (cb.layerOffset + delta).coerceIn(MIN_LAYER, MAX_LAYER))
+                } else {
+                    cb
+                }
+            },
+        )
+    }
+
+    fun applyPartTransformWithFaceSync(
+        view: ViewRigData,
+        slot: PartSlot,
+        transform: (PartConfig) -> PartConfig,
+    ): ViewRigData {
+        val oldPart = view.getPart(slot)
+        val updatedView = view.updatePart(slot, transform)
+        if (slot != PartSlot.HEAD) return updatedView
+        val newHead = updatedView.getPart(PartSlot.HEAD)
+        val dOffX = newHead.offsetXNorm - oldPart.offsetXNorm
+        val dOffY = newHead.offsetYNorm - oldPart.offsetYNorm
+        val dRot = RigMath.normalizeDegrees(newHead.rotationDeg - oldPart.rotationDeg)
+        val scaleRatio = if (oldPart.scale > 0.001f) newHead.scale / oldPart.scale else 1f
+        if (dOffX == 0f && dOffY == 0f && dRot == 0f && kotlin.math.abs(scaleRatio - 1f) < 0.0001f) {
+            return updatedView
+        }
+        val syncedParts = updatedView.parts.map { part ->
+            if (part.slot in HEAD_ATTACHED_SLOTS) {
+                val relX = (part.offsetXNorm - oldPart.offsetXNorm) * scaleRatio
+                val relY = (part.offsetYNorm - oldPart.offsetYNorm) * scaleRatio
+                part.copy(
+                    offsetXNorm = (newHead.offsetXNorm + relX).coerceIn(-1.2f, 1.2f),
+                    offsetYNorm = (newHead.offsetYNorm + relY).coerceIn(-1.2f, 1.2f),
+                    scale = (part.scale * scaleRatio).coerceIn(0.25f, 3.0f),
+                    rotationDeg = RigMath.normalizeDegrees(part.rotationDeg + dRot),
+                )
+            } else {
+                part
+            }
+        }
+        return updatedView.copy(parts = syncedParts)
     }
 }

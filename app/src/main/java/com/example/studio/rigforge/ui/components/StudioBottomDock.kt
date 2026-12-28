@@ -214,65 +214,66 @@ private fun CharacterDockContent(
         }
     }
 
-    // Row 2: Parts / Bones selector strip
-    LazyRow(
+    // Row 2: Fixed Base + Bones/PNGs toggle pinned left; remaining chips scroll right
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        item {
-            Surface(
-                onClick = viewModel::openPartsSheet,
-                shape = RoundedCornerShape(10.dp),
-                color = StudioSurfaceElevated,
-                border = BorderStroke(1.dp, StudioOutline),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("open_parts_sheet_button"),
+        Surface(
+            onClick = viewModel::openPartsSheet,
+            shape = RoundedCornerShape(10.dp),
+            color = StudioSurfaceElevated,
+            border = BorderStroke(1.dp, StudioOutline),
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("open_parts_sheet_button"),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Icon(Icons.Filled.Tune, contentDescription = "Parts & Overlap", tint = BoneCyan, modifier = Modifier.size(16.dp))
-                    Text("Base", style = MaterialTheme.typography.labelMedium, color = StudioTextPrimary)
-                }
+                Icon(Icons.Filled.Tune, contentDescription = "Parts & Overlap", tint = BoneCyan, modifier = Modifier.size(16.dp))
+                Text("Base", style = MaterialTheme.typography.labelMedium, color = StudioTextPrimary)
             }
         }
-        item {
-            Surface(
-                onClick = viewModel::openAddBoneDialog,
-                shape = RoundedCornerShape(10.dp),
-                color = StatusViolet.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, StatusViolet.copy(alpha = 0.65f)),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("add_extra_bone_button"),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+        CompactPill(
+            label = if (state.editMode == EditMode.BONE) "PNGs" else "Bones",
+            checked = state.editMode == EditMode.BONE,
+            accent = if (state.editMode == EditMode.BONE) BoneCyan else PartAmber,
+            onClick = {
+                viewModel.setEditMode(if (state.editMode == EditMode.BONE) EditMode.PART_PNG else EditMode.BONE)
+            },
+            testTag = "toggle_edit_mode_chip",
+        )
+        LazyRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            item {
+                Surface(
+                    onClick = viewModel::openAddBoneDialog,
+                    shape = RoundedCornerShape(10.dp),
+                    color = StatusViolet.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, StatusViolet.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("add_extra_bone_button"),
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Add Bone", tint = StatusViolet, modifier = Modifier.size(16.dp))
-                    Text("Bone", style = MaterialTheme.typography.labelMedium, color = StatusViolet, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Add Bone", tint = StatusViolet, modifier = Modifier.size(16.dp))
+                        Text("Bone", style = MaterialTheme.typography.labelMedium, color = StatusViolet, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
-        }
-        item {
-            CompactPill(
-                label = if (state.editMode == EditMode.BONE) "PNGs" else "Bones",
-                checked = state.editMode == EditMode.BONE,
-                accent = if (state.editMode == EditMode.BONE) BoneCyan else PartAmber,
-                onClick = {
-                    viewModel.setEditMode(if (state.editMode == EditMode.BONE) EditMode.PART_PNG else EditMode.BONE)
-                },
-                testTag = "toggle_edit_mode_chip",
-            )
-        }
 
         if (state.editMode == EditMode.BONE && state.selectedCustomBoneId == null) {
             items(BoneId.entries) { bone ->
@@ -309,6 +310,7 @@ private fun CharacterDockContent(
                 onClick = { viewModel.selectCustomBone(cb.id) },
                 testTag = "custom_bone_chip_${cb.id}",
             )
+        }
         }
     }
 
@@ -470,8 +472,8 @@ private fun InlineToolValueRow(
                     label = "Layer",
                     value = cb.layerOffset,
                     accent = accent,
-                    onDec = { viewModel.updateCustomBone(cb.id, true) { it.copy(layerOffset = (it.layerOffset - 1).coerceAtLeast(-25)) } },
-                    onInc = { viewModel.updateCustomBone(cb.id, true) { it.copy(layerOffset = (it.layerOffset + 1).coerceAtMost(25)) } },
+                    onDec = { viewModel.shiftCustomBoneLayerWithChildren(cb.id, -1) },
+                    onInc = { viewModel.shiftCustomBoneLayerWithChildren(cb.id, 1) },
                 )
             }
             cb != null && state.activeTool == PartToolMode.PIVOT -> {
@@ -522,13 +524,24 @@ private fun InlineToolValueRow(
                     onValueChange = { v -> viewModel.updateSelectedPart({ it.copy(rotationDeg = v) }) },
                 )
             }
+            state.editMode == EditMode.BONE && state.activeTool == PartToolMode.LAYER -> {
+                val bonePart = state.activeViewRig.parts.firstOrNull { it.slot.attachedBone == state.selectedBoneId }
+                    ?: state.selectedPart
+                InlineStepper(
+                    label = "Layer (${state.selectedBoneId.shortCode})",
+                    value = bonePart.layerOffset,
+                    accent = accent,
+                    onDec = { viewModel.shiftBoneLayerWithChildren(state.selectedBoneId, -1) },
+                    onInc = { viewModel.shiftBoneLayerWithChildren(state.selectedBoneId, 1) },
+                )
+            }
             state.editMode == EditMode.PART_PNG && state.activeTool == PartToolMode.LAYER -> {
                 InlineStepper(
                     label = "Layer",
                     value = state.selectedPart.layerOffset,
                     accent = accent,
-                    onDec = { viewModel.updateSelectedPart({ it.copy(layerOffset = (it.layerOffset - 1).coerceAtLeast(-25)) }, true) },
-                    onInc = { viewModel.updateSelectedPart({ it.copy(layerOffset = (it.layerOffset + 1).coerceAtMost(25)) }, true) },
+                    onDec = { viewModel.shiftPartLayerWithChildren(state.selectedPartSlot, -1) },
+                    onInc = { viewModel.shiftPartLayerWithChildren(state.selectedPartSlot, 1) },
                 )
             }
             else -> {

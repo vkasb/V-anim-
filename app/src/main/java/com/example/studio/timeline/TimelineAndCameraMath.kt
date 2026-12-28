@@ -664,6 +664,9 @@ object TimelineAndCameraMath {
           isSeatedPalthi = isSeatedPalthi,
           boneScales = el.rigStyle.customBoneScales,
           boneRotations = el.rigStyle.customBoneRotations,
+          useCreatorExactRig = el.rigStyle.useCreatorExactRig,
+          extraBoneScales = el.rigStyle.customExtraBoneScales,
+          extraBoneRotations = el.rigStyle.customExtraBoneRotations,
         )
       } else null
 

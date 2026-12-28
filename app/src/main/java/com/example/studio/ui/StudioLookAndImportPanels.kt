@@ -123,25 +123,6 @@ fun LookWardrobeToolPanel(uiState: StudioUiState, vm: StudioViewModel) {
   val isHuman = style.bodyForm == RigBodyForm.HUMAN
 
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    SectionCard("Perspective (${selected.name})") {
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-        FilterChip(
-          selected = !style.isFrontView,
-          onClick = { vm.updateCharacterStyle(selected.id, style.copy(isFrontView = false)) },
-          label = { Text("3/4 Side View", fontSize = 11.sp) },
-          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = CyanElectric, selectedLabelColor = StudioVoid),
-          modifier = Modifier.weight(1f).testTag("rig_view_toggle_3_4"),
-        )
-        FilterChip(
-          selected = style.isFrontView,
-          onClick = { vm.updateCharacterStyle(selected.id, style.copy(isFrontView = true)) },
-          label = { Text("Front View", fontSize = 11.sp) },
-          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = VioletRig, selectedLabelColor = StudioVoid),
-          modifier = Modifier.weight(1f).testTag("rig_view_toggle_front"),
-        )
-      }
-    }
-
     SectionCard("${selected.name} • Live Colors (Color Boxes & Wheel)") {
       ColorPattiPickerRow(if (isHuman) "Skin" else "Body", style.skinColorHex, "skin_patti") {
         vm.updateCharacterStyle(selected.id, style.copy(skinColorHex = it))

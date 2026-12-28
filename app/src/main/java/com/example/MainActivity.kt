@@ -1377,20 +1377,12 @@ private fun StudioStageQuickDock(
             onClick = vm::toggleIkEditMode,
           )
         }
-        if (selectedEl.type == StageElementType.CHARACTER || selectedEl.type == StageElementType.PROP_VEHICLE) {
-          val isFront = if (selectedEl.type == StageElementType.CHARACTER) selectedEl.rigStyle.isFrontView else selectedEl.isFrontView
-          val customTpl = if (selectedEl.type == StageElementType.CHARACTER && selectedEl.rigStyle.customCharacterId != null) {
-            uiState.customCharacters.firstOrNull { it.id == selectedEl.rigStyle.customCharacterId }
-          } else null
-          val otherAvailable = customTpl?.supportsView(!isFront) ?: true
+        if (selectedEl.type == StageElementType.PROP_VEHICLE) {
+          val isFront = selectedEl.isFrontView
           FloatingPillAction(
             icon = Icons.Default.SwapHoriz,
-            label = if (!otherAvailable) {
-              if (isFront) "Front•" else "3/4•"
-            } else {
-              if (isFront) "Front" else "3/4"
-            },
-            tint = if (!otherAvailable) TextSecondary else if (isFront) VioletRig else CyanElectric,
+            label = if (isFront) "Front" else "3/4",
+            tint = if (isFront) VioletRig else CyanElectric,
             tag = "pill_front_view",
             compact = compact,
             modifier = Modifier.weight(1f),

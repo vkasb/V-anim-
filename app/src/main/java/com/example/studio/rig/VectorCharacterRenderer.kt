@@ -145,7 +145,7 @@ object VectorCharacterRenderer {
       if (!style.customHideUnassignedBase) {
         if (style.bodyForm != RigBodyForm.HUMAN) {
           CreatureVectorRenderer.drawCreature(canvas, rig, style, charHeightPx, opacity, alphaInt)
-          drawCustomPartsSorted(canvas, rig, style.customParts, charHeightPx, alphaInt)
+          drawCustomPartsSorted(canvas, rig, style.customParts, charHeightPx, alphaInt, style.useCreatorExactRig)
         } else {
           drawVectorCartoonCharacter(
             canvas, rig, style, charHeightPx, opacity, alphaInt, boneZOffsets,
@@ -153,7 +153,7 @@ object VectorCharacterRenderer {
           )
         }
       } else {
-        drawCustomPartsSorted(canvas, rig, style.customParts, charHeightPx, alphaInt)
+        drawCustomPartsSorted(canvas, rig, style.customParts, charHeightPx, alphaInt, style.useCreatorExactRig)
       }
     } else if (style.bodyForm != RigBodyForm.HUMAN) {
       CreatureVectorRenderer.drawCreature(canvas, rig, style, charHeightPx, opacity, alphaInt)
@@ -218,17 +218,45 @@ object VectorCharacterRenderer {
     return true
   }
 
+  private fun creatorSlotBaseZ(slot: SpriteSlot): Int = when (slot) {
+    SpriteSlot.UPPER_ARM_L -> -10
+    SpriteSlot.LOWER_ARM_L, SpriteSlot.FULL_ARM_L -> -9
+    SpriteSlot.HAND_L -> -8
+    SpriteSlot.UPPER_LEG_L -> -5
+    SpriteSlot.LOWER_LEG_L, SpriteSlot.FULL_LEG_L -> -4
+    SpriteSlot.FOOT_L -> -3
+    SpriteSlot.UPPER_LEG_R -> 1
+    SpriteSlot.LOWER_LEG_R, SpriteSlot.FULL_LEG_R -> 2
+    SpriteSlot.FOOT_R, SpriteSlot.DHOTI_LEGS, SpriteSlot.DHOTI_LEGS_SEATED -> 3
+    SpriteSlot.TORSO -> 4
+    SpriteSlot.NECK -> 5
+    SpriteSlot.HEAD -> 10
+    SpriteSlot.EYES, SpriteSlot.MOUTH -> 12
+    SpriteSlot.HAIR -> 14
+    SpriteSlot.UPPER_ARM_R -> 15
+    SpriteSlot.LOWER_ARM_R, SpriteSlot.FULL_ARM_R -> 16
+    SpriteSlot.HAND_R -> 17
+    SpriteSlot.JOINED_ARMS -> 18
+  }
+
   private fun drawCustomPartsSorted(
     canvas: Canvas,
     rig: EvaluatedRigWorld,
     parts: List<CustomPartAttachment>,
     charHeightPx: Float,
     alphaInt: Int,
+    useCreatorExactRig: Boolean = false,
   ) {
     val partMap = parts.associateBy { it.slot }
     parts
       .filter { shouldRenderCustomPart(it, rig, partMap) }
-      .sortedBy { defaultSlotBaseZ(it.slot, rig.isFrontView) + it.layerOffset * 15 }
+      .sortedBy {
+        if (useCreatorExactRig) {
+          creatorSlotBaseZ(it.slot) + it.layerOffset
+        } else {
+          defaultSlotBaseZ(it.slot, rig.isFrontView) + it.layerOffset * 15
+        }
+      }
       .forEach { part ->
         drawCustomPartAttachment(canvas, rig, part, charHeightPx, alphaInt)
       }
@@ -1131,7 +1159,11 @@ object VectorCharacterRenderer {
       customPartMap.values
         .filter { shouldRenderCustomPart(it, rig, customPartMap) }
         .forEach { part ->
-          val z = defaultSlotBaseZ(part.slot, rig.isFrontView) + part.layerOffset * 15
+          val z = if (style.useCreatorExactRig) {
+            creatorSlotBaseZ(part.slot) + part.layerOffset
+          } else {
+            defaultSlotBaseZ(part.slot, rig.isFrontView) + part.layerOffset * 15
+          }
           renderLayers += z to {
             drawCustomPartAttachment(canvas, rig, part, h, alphaInt)
           }

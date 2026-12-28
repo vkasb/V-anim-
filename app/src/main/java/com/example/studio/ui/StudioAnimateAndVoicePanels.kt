@@ -275,37 +275,20 @@ fun IkAndTransformToolPanel(uiState: StudioUiState, vm: StudioViewModel) {
           Text("Down", fontSize = 10.sp)
         }
       }
-      if (selected.type == StageElementType.CHARACTER || selected.type == StageElementType.PROP_VEHICLE) {
-        val isFront = if (selected.type == StageElementType.CHARACTER) selected.rigStyle.isFrontView else selected.isFrontView
-        val customTpl = if (selected.type == StageElementType.CHARACTER && selected.rigStyle.customCharacterId != null) {
-          uiState.customCharacters.firstOrNull { it.id == selected.rigStyle.customCharacterId }
-        } else null
-        val sideAvailable = customTpl?.supportsView(false) ?: true
-        val frontAvailable = customTpl?.supportsView(true) ?: true
+      if (selected.type == StageElementType.PROP_VEHICLE) {
+        val isFront = selected.isFrontView
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
           FilterChip(
             selected = !isFront,
             onClick = { vm.setSelectedFrontView(false) },
-            label = {
-              Text(
-                if (sideAvailable) "3/4 View" else "3/4 (N/A)",
-                fontSize = 10.sp,
-                color = if (!sideAvailable) TextSecondary else if (!isFront) StudioVoid else TextPrimary,
-              )
-            },
+            label = { Text("3/4 View", fontSize = 10.sp) },
             colors = FilterChipDefaults.filterChipColors(selectedContainerColor = CyanElectric, selectedLabelColor = StudioVoid),
             modifier = Modifier.weight(1f).testTag("ik_view_3_4"),
           )
           FilterChip(
             selected = isFront,
             onClick = { vm.setSelectedFrontView(true) },
-            label = {
-              Text(
-                if (frontAvailable) "Front View" else "Front (N/A)",
-                fontSize = 10.sp,
-                color = if (!frontAvailable) TextSecondary else if (isFront) StudioVoid else TextPrimary,
-              )
-            },
+            label = { Text("Front View", fontSize = 10.sp) },
             colors = FilterChipDefaults.filterChipColors(selectedContainerColor = VioletRig, selectedLabelColor = StudioVoid),
             modifier = Modifier.weight(1f).testTag("ik_view_front"),
           )

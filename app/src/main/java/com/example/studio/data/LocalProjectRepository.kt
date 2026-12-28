@@ -712,6 +712,9 @@ object LocalProjectRepository {
       "customBoneYOffsets" to e.rigStyle.customBoneYOffsets.entries.associate { it.key.name to it.value },
       "customBoneScales" to e.rigStyle.customBoneScales.entries.associate { it.key.name to it.value },
       "customBoneRotations" to e.rigStyle.customBoneRotations.entries.associate { it.key.name to it.value },
+      "customExtraBoneScales" to e.rigStyle.customExtraBoneScales,
+      "customExtraBoneRotations" to e.rigStyle.customExtraBoneRotations,
+      "useCreatorExactRig" to e.rigStyle.useCreatorExactRig,
       "customBones" to e.rigStyle.customBones.map { b ->
         mapOf(
           "id" to b.id,
@@ -925,6 +928,11 @@ object LocalProjectRepository {
             val bone = runCatching { BoneId.valueOf(k.toString()) }.getOrNull() ?: return@mapNotNull null
             bone to ((v as? Number)?.toFloat() ?: 0f)
           }.toMap(),
+        customExtraBoneScales = ((rs["customExtraBoneScales"] as? Map<*, *>) ?: emptyMap<Any?, Any?>())
+          .entries.mapNotNull { (k, v) -> k.toString() to ((v as? Number)?.toFloat() ?: 1f) }.toMap(),
+        customExtraBoneRotations = ((rs["customExtraBoneRotations"] as? Map<*, *>) ?: emptyMap<Any?, Any?>())
+          .entries.mapNotNull { (k, v) -> k.toString() to ((v as? Number)?.toFloat() ?: 0f) }.toMap(),
+        useCreatorExactRig = rs["useCreatorExactRig"] as? Boolean ?: false,
         customBones = rs.listOfMaps("customBones").mapNotNull { b ->
           val parent = enumOrDefault(b.str("parentBone"), BoneId.TORSO)
           CustomBoneAttachment(
