@@ -72,8 +72,6 @@ fun PartsPanel(
     onToggleVisibility: (PartSlot) -> Unit,
     onSwitchLimbMode: (PartGroup, Boolean) -> Unit,
     onUploadPngForSlot: (PartSlot) -> Unit,
-    headIncludesEyes: Boolean = false,
-    onToggleHeadIncludesEyes: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -136,15 +134,6 @@ fun PartsPanel(
                             onUpload = { onUploadPngForSlot(slot) },
                         )
                     }
-                    if (group == PartGroup.CORE) {
-                        val hasHeadPng = viewRig.getPart(PartSlot.HEAD).localAssetId != null
-                        if (hasHeadPng || headIncludesEyes) {
-                            FaceHasEyesToggleRow(
-                                checked = headIncludesEyes,
-                                onToggle = onToggleHeadIncludesEyes,
-                            )
-                        }
-                    }
                 }
             }
         }
@@ -206,51 +195,6 @@ private fun PartSlotRow(
                     modifier = Modifier.size(20.dp),
                 )
             }
-        }
-    }
-}
-
-@Composable
-fun FaceHasEyesToggleRow(
-    checked: Boolean,
-    onToggle: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        onClick = { onToggle(!checked) },
-        shape = RoundedCornerShape(10.dp),
-        color = PartAmber.copy(alpha = if (checked) 0.18f else 0.10f),
-        border = BorderStroke(1.dp, PartAmber.copy(alpha = if (checked) 0.9f else 0.55f)),
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("face_has_eyes_toggle"),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = if (checked) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                contentDescription = null,
-                tint = PartAmber,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = "Face already has eyes — hide separate EYES slot",
-                style = MaterialTheme.typography.labelSmall,
-                color = StudioTextPrimary,
-                fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = if (checked) "ON" else "OFF",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (checked) StatusEmerald else StudioTextMuted,
-                fontWeight = FontWeight.Bold,
-            )
         }
     }
 }

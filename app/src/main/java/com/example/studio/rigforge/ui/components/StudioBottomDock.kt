@@ -219,8 +219,8 @@ private fun CharacterDockContent(
             }
         }
 
-        CreatorDockSection.PARTS -> {
-            // Base and Bones/PNGs live on the canvas rails; keep the full width for scrollable chips.
+        CreatorDockSection.PARTS, CreatorDockSection.TOOLS -> {
+            // Parts and Tools stay open together so switching parts & adjusting tools needs no extra taps.
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -286,22 +286,10 @@ private fun CharacterDockContent(
             )
         }
         }
-        }
 
-        CreatorDockSection.TOOLS -> {
+        HorizontalDivider(color = StudioOutline.copy(alpha = 0.55f), thickness = 1.dp)
 
-    val selectedCb = state.selectedCustomBone
-    // Inline contextual warning toggle when HEAD has an uploaded PNG and user is editing HEAD or EYES
-    val hasHeadPng = state.activeViewRig.getPart(PartSlot.HEAD).localAssetId != null
-    if (selectedCb == null && state.editMode == EditMode.PART_PNG && hasHeadPng &&
-        (state.selectedPartSlot == PartSlot.HEAD || state.selectedPartSlot == PartSlot.EYES)
-    ) {
-        FaceHasEyesToggleRow(
-            checked = state.activeCharacter.headIncludesEyes,
-            onToggle = viewModel::setHeadIncludesEyes,
-            modifier = Modifier.padding(horizontal = 8.dp),
-        )
-    }
+        val selectedCb = state.selectedCustomBone
 
     // Inline contextual slider/stepper row when Size / Rotate / Layer / Custom Bone is active
     if (selectedCb != null && state.activeTool != PartToolMode.MOVE) {

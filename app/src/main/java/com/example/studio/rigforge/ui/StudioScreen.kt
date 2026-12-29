@@ -92,7 +92,6 @@ import com.example.studio.rigforge.ui.components.CanvasOverlayYSlider
 import com.example.studio.rigforge.ui.components.CategoryPickerDialog
 import com.example.studio.rigforge.ui.components.CharacterCanvas
 import com.example.studio.rigforge.ui.components.ExtraBonesPanel
-import com.example.studio.rigforge.ui.components.FaceHasEyesToggleRow
 import com.example.studio.rigforge.ui.components.PartsPanel
 import com.example.studio.rigforge.ui.components.StudioBottomDock
 import com.example.studio.rigforge.ui.components.StudioTogglePill
@@ -243,15 +242,6 @@ fun StudioScreen(
                             .fillMaxWidth()
                             .testTag("export_name_input"),
                     )
-                    if (state.activeCategory.isCharacter) {
-                        val hasHeadPng = state.activeViewRig.getPart(PartSlot.HEAD).localAssetId != null
-                        if (hasHeadPng || state.activeCharacter.headIncludesEyes) {
-                            FaceHasEyesToggleRow(
-                                checked = state.activeCharacter.headIncludesEyes,
-                                onToggle = viewModel::setHeadIncludesEyes,
-                            )
-                        }
-                    }
                 }
             },
             confirmButton = {
@@ -324,8 +314,6 @@ fun StudioScreen(
                             viewModel.selectPart(slot)
                             onPickImage(PendingImageTarget.PART_SLOT)
                         },
-                        headIncludesEyes = state.activeCharacter.headIncludesEyes,
-                        onToggleHeadIncludesEyes = viewModel::setHeadIncludesEyes,
                     )
                 } else {
                     ExtraBonesPanel(
@@ -728,7 +716,7 @@ private fun FullHeightCanvasStage(
                     icon = Icons.Filled.Category,
                     label = "Parts",
                     contentDescription = "Body Parts & Bones",
-                    active = state.activeDockSection == CreatorDockSection.PARTS,
+                    active = state.isPartsToolsOpen,
                     accent = PartAmber,
                     onClick = { viewModel.toggleDockSection(CreatorDockSection.PARTS) },
                     testTag = "rail_parts_button",
@@ -775,7 +763,7 @@ private fun FullHeightCanvasStage(
                     icon = Icons.Filled.OpenWith,
                     label = "Tools",
                     contentDescription = "Move, Size, Pivot, Layer, Rotate",
-                    active = state.activeDockSection == CreatorDockSection.TOOLS,
+                    active = state.isPartsToolsOpen,
                     accent = PartAmber,
                     onClick = { viewModel.toggleDockSection(CreatorDockSection.TOOLS) },
                     testTag = "rail_tools_button",

@@ -869,20 +869,37 @@ class RigForgeUnitTest {
         val initScale = vm.uiState.value.activeViewRig.boneScales[BoneId.UPPER_ARM_L] ?: 1.0f
         val initRot = vm.uiState.value.activeViewRig.boneRotations[BoneId.UPPER_ARM_L] ?: 0f
 
-        // MOVE changes ONLY bone offsets (never scale or rotation)
+        // MOVE on chain-locked UPPER_ARM_L uses Parent Bone Auto-Stretch Lock:
+        // stretches/rotates parent CLAVICLE_L, keeps child offset at 0 (zero gap),
+        // and leaves child's own scale & rotation strictly untouched!
         vm.setActiveTool(com.example.studio.rigforge.ui.PartToolMode.MOVE)
         vm.setOverlayX(0.4f)
         vm.setOverlayY(-0.3f)
         vm.nudgeSelection(1, -1)
         vm.applyCanvasDrag(Offset(12f, 8f), rigHeightPx = 400f, frameAngleDeg = 0f)
-        val movedX = vm.uiState.value.activeViewRig.boneXOffsets[BoneId.UPPER_ARM_L] ?: 0f
-        val movedY = vm.uiState.value.activeViewRig.boneYOffsets[BoneId.UPPER_ARM_L] ?: 0f
-        assertTrue(movedX > 0f)
-        assertTrue(movedY < 0f)
+        assertEquals(0f, vm.uiState.value.activeViewRig.boneXOffsets[BoneId.UPPER_ARM_L] ?: 0f, 0.0001f)
+        assertEquals(0f, vm.uiState.value.activeViewRig.boneYOffsets[BoneId.UPPER_ARM_L] ?: 0f, 0.0001f)
+        val stretchedClavScale = vm.uiState.value.activeViewRig.boneScales[BoneId.CLAVICLE_L] ?: 1.0f
+        val stretchedClavRot = vm.uiState.value.activeViewRig.boneRotations[BoneId.CLAVICLE_L] ?: 0f
+        assertTrue("Expected parent CLAVICLE_L to auto-stretch/rotate", stretchedClavScale != 1.0f || stretchedClavRot != 0f)
         assertEquals(initScale, vm.uiState.value.activeViewRig.boneScales[BoneId.UPPER_ARM_L] ?: 1.0f, 0.0001f)
         assertEquals(initRot, vm.uiState.value.activeViewRig.boneRotations[BoneId.UPPER_ARM_L] ?: 0f, 0.0001f)
 
-        // ROTATE changes ONLY bone rotation (never scale or offset)
+        // Verify zero gap mathematically between CLAVICLE_L.end and UPPER_ARM_L.origin
+        val solvedAfterMove = com.example.studio.rigforge.rig.RigEngine.solveRig(
+            viewRig = vm.uiState.value.activeViewRig,
+            category = StudioCategory.HUMAN,
+            viewSide = ViewSide.SIDE,
+            anchorOrigin = Offset.Zero,
+            rigHeightPx = 400f,
+            anim = PreviewAnim.IDLE,
+            timeSec = 0f,
+            applyAnimation = false,
+        )
+        val gap = (solvedAfterMove.bones[BoneId.UPPER_ARM_L]!!.origin - solvedAfterMove.bones[BoneId.CLAVICLE_L]!!.end).getDistance()
+        assertEquals("Expected zero gap between parent end and child origin", 0f, gap, 0.001f)
+
+        // ROTATE changes ONLY bone rotation (never scale or parent stretch)
         vm.setActiveTool(com.example.studio.rigforge.ui.PartToolMode.ROTATE)
         vm.setOverlayX(0.25f)
         vm.setOverlayY(0.9f) // locked in ROTATE
@@ -890,10 +907,10 @@ class RigForgeUnitTest {
         val rotatedAngle = vm.uiState.value.activeViewRig.boneRotations[BoneId.UPPER_ARM_L] ?: 0f
         assertTrue(rotatedAngle > 40f)
         assertEquals(initScale, vm.uiState.value.activeViewRig.boneScales[BoneId.UPPER_ARM_L] ?: 1.0f, 0.0001f)
-        assertEquals(movedX, vm.uiState.value.activeViewRig.boneXOffsets[BoneId.UPPER_ARM_L] ?: 0f, 0.0001f)
-        assertEquals(movedY, vm.uiState.value.activeViewRig.boneYOffsets[BoneId.UPPER_ARM_L] ?: 0f, 0.0001f)
+        assertEquals(stretchedClavScale, vm.uiState.value.activeViewRig.boneScales[BoneId.CLAVICLE_L] ?: 1.0f, 0.0001f)
+        assertEquals(stretchedClavRot, vm.uiState.value.activeViewRig.boneRotations[BoneId.CLAVICLE_L] ?: 0f, 0.0001f)
 
-        // SIZE changes ONLY bone scale (never rotation or offset) & ignores canvas drag
+        // SIZE changes ONLY bone scale (never rotation or parent stretch) & ignores canvas drag
         vm.setActiveTool(com.example.studio.rigforge.ui.PartToolMode.SIZE)
         vm.setOverlayX(0.2f)
         vm.nudgeSelection(1, 0)
@@ -901,7 +918,7 @@ class RigForgeUnitTest {
         vm.applyCanvasDrag(Offset(40f, -30f), rigHeightPx = 400f, frameAngleDeg = 0f)
         assertEquals(scaledBone, vm.uiState.value.activeViewRig.boneScales[BoneId.UPPER_ARM_L] ?: 1.0f, 0.0001f)
         assertEquals(rotatedAngle, vm.uiState.value.activeViewRig.boneRotations[BoneId.UPPER_ARM_L] ?: 0f, 0.0001f)
-        assertEquals(movedX, vm.uiState.value.activeViewRig.boneXOffsets[BoneId.UPPER_ARM_L] ?: 0f, 0.0001f)
+        assertEquals(stretchedClavScale, vm.uiState.value.activeViewRig.boneScales[BoneId.CLAVICLE_L] ?: 1.0f, 0.0001f)
 
         // --- Part PNG mode ---
         vm.setEditMode(com.example.studio.rigforge.model.EditMode.PART_PNG)
@@ -920,14 +937,21 @@ class RigForgeUnitTest {
         assertEquals(pInitRot, vm.uiState.value.selectedPart.rotationDeg, 0.0001f)
         assertEquals(pMovedX, vm.uiState.value.selectedPart.offsetXNorm, 0.0001f)
 
-        // --- Custom Bone mode ---
-        vm.addCustomBone(name = "Tail", parentBone = BoneId.TORSO)
+        // --- Custom Bone mode (chain-locked to TORSO) ---
+        vm.addCustomBone(name = "Tail", parentBone = BoneId.TORSO, attachToParentEnd = true)
         val cbId = vm.uiState.value.selectedCustomBoneId!!
         val cbInit = vm.uiState.value.selectedCustomBone!!
+        val initTorsoScale = vm.uiState.value.activeViewRig.boneScales[BoneId.TORSO] ?: 1.0f
+        val initTorsoRot = vm.uiState.value.activeViewRig.boneRotations[BoneId.TORSO] ?: 0f
         vm.setActiveTool(com.example.studio.rigforge.ui.PartToolMode.MOVE)
-        vm.nudgeSelection(1, 0)
+        vm.nudgeSelection(3, -2)
         val cbMoved = vm.uiState.value.selectedCustomBone!!
-        assertTrue(cbMoved.offsetXNorm > cbInit.offsetXNorm)
+        assertEquals(0f, cbMoved.offsetXNorm, 0.0001f)
+        assertEquals(0f, cbMoved.offsetYNorm, 0.0001f)
+        assertTrue(
+            (vm.uiState.value.activeViewRig.boneScales[BoneId.TORSO] ?: 1.0f) != initTorsoScale ||
+                (vm.uiState.value.activeViewRig.boneRotations[BoneId.TORSO] ?: 0f) != initTorsoRot,
+        )
         assertEquals(cbInit.lengthNorm, cbMoved.lengthNorm, 0.0001f)
         assertEquals(cbInit.scale, cbMoved.scale, 0.0001f)
         assertEquals(cbInit.angleDeg, cbMoved.angleDeg, 0.0001f)
@@ -939,6 +963,17 @@ class RigForgeUnitTest {
         assertEquals(cbMoved.scale, cbRot.scale, 0.0001f)
         assertEquals(cbMoved.offsetXNorm, cbRot.offsetXNorm, 0.0001f)
         assertEquals(cbId, cbRot.id)
+
+        // --- Combined Parts + Tools dock toggle ---
+        assertTrue(vm.uiState.value.isPartsToolsOpen)
+        vm.toggleDockSection(com.example.studio.rigforge.ui.CreatorDockSection.TOOLS)
+        assertFalse(vm.uiState.value.isPartsToolsOpen)
+        assertEquals(com.example.studio.rigforge.ui.CreatorDockSection.NONE, vm.uiState.value.activeDockSection)
+        vm.toggleDockSection(com.example.studio.rigforge.ui.CreatorDockSection.TOOLS)
+        assertTrue(vm.uiState.value.isPartsToolsOpen)
+        vm.toggleDockSection(com.example.studio.rigforge.ui.CreatorDockSection.POSE)
+        assertFalse(vm.uiState.value.isPartsToolsOpen)
+        assertEquals(com.example.studio.rigforge.ui.CreatorDockSection.POSE, vm.uiState.value.activeDockSection)
     }
 }
 

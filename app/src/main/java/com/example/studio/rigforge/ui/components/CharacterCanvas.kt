@@ -220,7 +220,12 @@ fun CharacterCanvas(
                                                     PartToolMode.ROTATE -> {
                                                         curOnRotateCustomDrag(curSelectedCustom!!, prevWorldPos, nextWorldPos, solved)
                                                     }
-                                                    PartToolMode.MOVE, PartToolMode.PIVOT -> {
+                                                    PartToolMode.MOVE -> {
+                                                        val cb = solved.customBones.firstOrNull { it.config.id == curSelectedCustom }
+                                                        val frameAngle = if (cb?.config?.attachToParentEnd == true) 0f else (cb?.parentFrameAngleDeg ?: 0f)
+                                                        curOnDragDelta(worldDelta, solved.rigHeightPx, frameAngle)
+                                                    }
+                                                    PartToolMode.PIVOT -> {
                                                         val frameAngle = solved.customBones
                                                             .firstOrNull { it.config.id == curSelectedCustom }
                                                             ?.parentFrameAngleDeg ?: 0f
@@ -235,7 +240,8 @@ fun CharacterCanvas(
                                                         curOnRotateBoneDrag(curSelectedBone, prevWorldPos, nextWorldPos, solved)
                                                     }
                                                     PartToolMode.MOVE -> {
-                                                        val frameAngle = solved.bones[curSelectedBone]?.parentFrameAngleDeg ?: 0f
+                                                        val isChainLocked = RigEngine.getRestSpecs(curCategory, ViewSide.SIDE)[curSelectedBone]?.attachToParentEnd == true
+                                                        val frameAngle = if (isChainLocked) 0f else (solved.bones[curSelectedBone]?.parentFrameAngleDeg ?: 0f)
                                                         curOnDragDelta(worldDelta, solved.rigHeightPx, frameAngle)
                                                     }
                                                     PartToolMode.SIZE, PartToolMode.PIVOT, PartToolMode.LAYER -> Unit

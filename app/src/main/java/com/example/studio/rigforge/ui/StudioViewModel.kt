@@ -150,6 +150,10 @@ data class StudioUiState(
     val selectedWheel: WheelConfig?
         get() = vehicleProject.wheels.firstOrNull { it.id == selectedWheelId }
             ?: vehicleProject.wheels.firstOrNull()
+
+    /** Parts and Tools open together as one combined dock section. */
+    val isPartsToolsOpen: Boolean
+        get() = activeDockSection == CreatorDockSection.PARTS || activeDockSection == CreatorDockSection.TOOLS
 }
 
 class StudioViewModel(application: Application) : AndroidViewModel(application) {
@@ -320,10 +324,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleDockSection(section: CreatorDockSection) {
         _uiState.update { state ->
-            val next = if (state.activeDockSection == section && !state.isFullscreenCanvas) {
-                CreatorDockSection.NONE
-            } else {
-                section
+            val next = when {
+                section == CreatorDockSection.PARTS || section == CreatorDockSection.TOOLS -> {
+                    if (state.isPartsToolsOpen && !state.isFullscreenCanvas) CreatorDockSection.NONE
+                    else CreatorDockSection.PARTS
+                }
+                state.activeDockSection == section && !state.isFullscreenCanvas -> CreatorDockSection.NONE
+                else -> section
             }
             state.copy(
                 activeDockSection = next,
@@ -443,13 +450,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                             }
                         }
                     }
-                    if (slot == PartSlot.HEAD) {
-                        _events.tryEmit(
-                            StudioEvent.Toast("Head PNG attached. If it already has eyes, enable 'Face already has eyes' to hide separate EYES.")
-                        )
-                    } else {
-                        _events.tryEmit(StudioEvent.Toast("Attached PNG to ${slot.displayName}"))
-                    }
+                    _events.tryEmit(StudioEvent.Toast("Attached PNG to ${slot.displayName}"))
                 }
 
                 PendingImageTarget.CUSTOM_BONE -> {
@@ -585,16 +586,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun setHeadIncludesEyes(enabled: Boolean) {
-        mutateActiveCharacter(pushUndo = true) { project ->
-            val updated = project.copy(headIncludesEyes = enabled)
-            updated.updateView(ViewSide.SIDE) { view ->
-                view.updatePart(PartSlot.EYES) { it.copy(visible = !enabled) }
-            }
-        }
-        refreshEstimatedSize()
-    }
-
     fun switchLimbMode(group: PartGroup, useFull: Boolean) {
         mutateActiveCharacter(pushUndo = true) { project ->
             project.updateView(_uiState.value.activeView) { view ->
@@ -681,7 +672,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val cb = state.selectedCustomBone
         return when {
             cb != null -> when (state.activeTool) {
-                PartToolMode.MOVE -> (cb.offsetXNorm / OVERLAY_BONE_RANGE).coerceIn(-1f, 1f)
+                PartToolMode.MOVE -> {
+                    val ox = if (cb.attachToParentEnd) currentCustomBoneAnchorOffsetNorm(state, cb).first else cb.offsetXNorm
+                    (ox / OVERLAY_BONE_RANGE).coerceIn(-1f, 1f)
+                }
                 PartToolMode.PIVOT -> ((cb.pivotX - 0.5f) * 2f).coerceIn(-1f, 1f)
                 PartToolMode.ROTATE -> (cb.angleDeg / 180f).coerceIn(-1f, 1f)
                 PartToolMode.SIZE -> rangeToNorm(cb.scale, 0.3f, 3.0f)
@@ -689,7 +683,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             state.editMode == EditMode.BONE -> when (state.activeTool) {
                 PartToolMode.MOVE -> {
-                    val ox = state.activeViewRig.boneXOffsets[state.selectedBoneId] ?: 0f
+                    val ox = currentBoneJointOffsetNorm(state, state.selectedBoneId).first
                     (ox / OVERLAY_BONE_RANGE).coerceIn(-1f, 1f)
                 }
                 PartToolMode.ROTATE -> {
@@ -722,13 +716,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val cb = state.selectedCustomBone
         return when {
             cb != null -> when (state.activeTool) {
-                PartToolMode.MOVE -> (cb.offsetYNorm / OVERLAY_BONE_RANGE).coerceIn(-1f, 1f)
+                PartToolMode.MOVE -> {
+                    val oy = if (cb.attachToParentEnd) currentCustomBoneAnchorOffsetNorm(state, cb).second else cb.offsetYNorm
+                    (oy / OVERLAY_BONE_RANGE).coerceIn(-1f, 1f)
+                }
                 PartToolMode.PIVOT -> ((cb.pivotY - 0.5f) * 2f).coerceIn(-1f, 1f)
                 PartToolMode.ROTATE, PartToolMode.SIZE, PartToolMode.LAYER -> 0f
             }
             state.editMode == EditMode.BONE -> when (state.activeTool) {
                 PartToolMode.MOVE -> {
-                    val oy = state.activeViewRig.boneYOffsets[state.selectedBoneId] ?: 0f
+                    val oy = currentBoneJointOffsetNorm(state, state.selectedBoneId).second
                     (oy / OVERLAY_BONE_RANGE).coerceIn(-1f, 1f)
                 }
                 PartToolMode.ROTATE, PartToolMode.SIZE, PartToolMode.PIVOT, PartToolMode.LAYER -> 0f
@@ -804,8 +801,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val cbId = state.selectedCustomBoneId
         when {
             cbId != null -> when (state.activeTool) {
-                PartToolMode.MOVE -> updateCustomBone(cbId, continuous = true) {
-                    it.copy(offsetXNorm = (v * OVERLAY_BONE_RANGE).coerceIn(-1.2f, 1.2f))
+                PartToolMode.MOVE -> {
+                    val cb = state.activeViewRig.customBones.firstOrNull { it.id == cbId } ?: return
+                    if (cb.attachToParentEnd) {
+                        val (_, curY) = currentCustomBoneAnchorOffsetNorm(state, cb)
+                        moveCustomBoneAutoStretchToOffset(cb, v * OVERLAY_BONE_RANGE, curY, pushUndo = false, continuous = true)
+                    } else {
+                        updateCustomBone(cbId, continuous = true) {
+                            it.copy(offsetXNorm = (v * OVERLAY_BONE_RANGE).coerceIn(-1.2f, 1.2f))
+                        }
+                    }
                 }
                 PartToolMode.PIVOT -> updateCustomBone(cbId, continuous = true) {
                     it.copy(pivotX = (v * 0.5f + 0.5f).coerceIn(0f, 1f))
@@ -821,10 +826,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             state.editMode == EditMode.BONE -> when (state.activeTool) {
                 PartToolMode.MOVE -> {
                     val bone = state.selectedBoneId
-                    val curY = state.activeViewRig.boneYOffsets[bone] ?: 0f
-                    mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
-                        project.updateView(ViewSide.SIDE) { view ->
-                            view.setBoneOffset(bone, v * OVERLAY_BONE_RANGE, curY)
+                    if (isChainLockedBone(state.activeCategory, bone)) {
+                        val (_, curY) = currentBoneJointOffsetNorm(state, bone)
+                        moveStandardBoneAutoStretchToOffset(bone, v * OVERLAY_BONE_RANGE, curY, pushUndo = false, continuous = true)
+                    } else {
+                        val curY = state.activeViewRig.boneYOffsets[bone] ?: 0f
+                        mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
+                            project.updateView(ViewSide.SIDE) { view ->
+                                view.setBoneOffset(bone, v * OVERLAY_BONE_RANGE, curY)
+                            }
                         }
                     }
                 }
@@ -856,8 +866,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val cbId = state.selectedCustomBoneId
         when {
             cbId != null -> when (state.activeTool) {
-                PartToolMode.MOVE -> updateCustomBone(cbId, continuous = true) {
-                    it.copy(offsetYNorm = (v * OVERLAY_BONE_RANGE).coerceIn(-1.2f, 1.2f))
+                PartToolMode.MOVE -> {
+                    val cb = state.activeViewRig.customBones.firstOrNull { it.id == cbId } ?: return
+                    if (cb.attachToParentEnd) {
+                        val (curX, _) = currentCustomBoneAnchorOffsetNorm(state, cb)
+                        moveCustomBoneAutoStretchToOffset(cb, curX, v * OVERLAY_BONE_RANGE, pushUndo = false, continuous = true)
+                    } else {
+                        updateCustomBone(cbId, continuous = true) {
+                            it.copy(offsetYNorm = (v * OVERLAY_BONE_RANGE).coerceIn(-1.2f, 1.2f))
+                        }
+                    }
                 }
                 PartToolMode.PIVOT -> updateCustomBone(cbId, continuous = true) {
                     it.copy(pivotY = (v * 0.5f + 0.5f).coerceIn(0f, 1f))
@@ -867,10 +885,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             state.editMode == EditMode.BONE -> when (state.activeTool) {
                 PartToolMode.MOVE -> {
                     val bone = state.selectedBoneId
-                    val curX = state.activeViewRig.boneXOffsets[bone] ?: 0f
-                    mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
-                        project.updateView(ViewSide.SIDE) { view ->
-                            view.setBoneOffset(bone, curX, v * OVERLAY_BONE_RANGE)
+                    if (isChainLockedBone(state.activeCategory, bone)) {
+                        val (curX, _) = currentBoneJointOffsetNorm(state, bone)
+                        moveStandardBoneAutoStretchToOffset(bone, curX, v * OVERLAY_BONE_RANGE, pushUndo = false, continuous = true)
+                    } else {
+                        val curX = state.activeViewRig.boneXOffsets[bone] ?: 0f
+                        mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
+                            project.updateView(ViewSide.SIDE) { view ->
+                                view.setBoneOffset(bone, curX, v * OVERLAY_BONE_RANGE)
+                            }
                         }
                     }
                 }
@@ -882,6 +905,162 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 PartToolMode.ROTATE, PartToolMode.SIZE, PartToolMode.LAYER -> Unit
             }
         }
+    }
+
+    private fun isChainLockedBone(category: StudioCategory, boneId: BoneId): Boolean {
+        if (boneId.parent == null) return false
+        return RigEngine.getRestSpecs(category, ViewSide.SIDE)[boneId]?.attachToParentEnd == true
+    }
+
+    /** Computes current joint displacement relative to parent rest tip (for auto-stretch MOVE sliders). */
+    private fun currentBoneJointOffsetNorm(state: StudioUiState, boneId: BoneId): Pair<Float, Float> {
+        if (!isChainLockedBone(state.activeCategory, boneId)) {
+            return (state.activeViewRig.boneXOffsets[boneId] ?: 0f) to (state.activeViewRig.boneYOffsets[boneId] ?: 0f)
+        }
+        val parent = boneId.parent ?: return 0f to 0f
+        return currentBoneTipOffsetNorm(state, parent)
+    }
+
+    private fun currentCustomBoneAnchorOffsetNorm(state: StudioUiState, cb: CustomBoneConfig): Pair<Float, Float> {
+        val parentCbId = cb.parentCustomBoneId
+        return if (parentCbId != null) {
+            currentCustomBoneTipOffsetNorm(state, parentCbId)
+        } else {
+            currentBoneTipOffsetNorm(state, cb.parentBone)
+        }
+    }
+
+    /**
+     * Parent Bone Auto-Stretch Lock: moves a chain-locked child bone's origin by stretching/rotating
+     * its parent bone so the joint stays 100% locked with zero gap, leaving the child's own scale & rotation untouched.
+     */
+    private fun moveStandardBoneAutoStretch(
+        boneId: BoneId,
+        worldDeltaNorm: Offset,
+        pushUndo: Boolean,
+        continuous: Boolean,
+    ) {
+        val state = _uiState.value
+        val parent = boneId.parent ?: return
+        val rigH = 400f
+        val cur = RigEngine.solveRig(
+            viewRig = state.activeViewRig,
+            category = state.activeCategory,
+            viewSide = ViewSide.SIDE,
+            anchorOrigin = Offset.Zero,
+            rigHeightPx = rigH,
+            anim = state.previewAnim,
+            timeSec = 0f,
+            applyAnimation = false,
+        )
+        val curParent = cur.bones[parent] ?: return
+        val desiredParentEnd = curParent.end + Offset(worldDeltaNorm.x * rigH, worldDeltaNorm.y * rigH)
+        val res = RigEngine.solveEndpointToScaleAndRotation(
+            boneId = parent,
+            newTipScreenPos = desiredParentEnd,
+            solvedRig = cur,
+            category = state.activeCategory,
+            viewSide = ViewSide.SIDE,
+        ) ?: return
+        mutateActiveCharacter(pushUndo = pushUndo, continuous = continuous) { project ->
+            project.updateView(ViewSide.SIDE) { view ->
+                view.setBoneOffset(boneId, 0f, 0f)
+                    .setBoneScale(parent, res.first)
+                    .setBoneRotation(parent, res.second)
+            }
+        }
+    }
+
+    private fun moveStandardBoneAutoStretchToOffset(
+        boneId: BoneId,
+        targetDxNorm: Float,
+        targetDyNorm: Float,
+        pushUndo: Boolean,
+        continuous: Boolean,
+    ) {
+        val state = _uiState.value
+        val parent = boneId.parent ?: return
+        val (curDx, curDy) = currentBoneTipOffsetNorm(state, parent)
+        moveStandardBoneAutoStretch(
+            boneId = boneId,
+            worldDeltaNorm = Offset(targetDxNorm - curDx, targetDyNorm - curDy),
+            pushUndo = pushUndo,
+            continuous = continuous,
+        )
+    }
+
+    private fun moveCustomBoneAutoStretch(
+        cb: CustomBoneConfig,
+        worldDeltaNorm: Offset,
+        pushUndo: Boolean,
+        continuous: Boolean,
+    ) {
+        val state = _uiState.value
+        val rigH = 400f
+        val cur = RigEngine.solveRig(
+            viewRig = state.activeViewRig,
+            category = state.activeCategory,
+            viewSide = ViewSide.SIDE,
+            anchorOrigin = Offset.Zero,
+            rigHeightPx = rigH,
+            anim = state.previewAnim,
+            timeSec = 0f,
+            applyAnimation = false,
+        )
+        val parentCbId = cb.parentCustomBoneId
+        if (parentCbId != null) {
+            val curParent = cur.customBones.firstOrNull { it.config.id == parentCbId } ?: return
+            val desiredEnd = curParent.end + Offset(worldDeltaNorm.x * rigH, worldDeltaNorm.y * rigH)
+            val res = RigEngine.solveCustomBoneEndpoint(parentCbId, desiredEnd, cur) ?: return
+            mutateActiveCharacter(pushUndo = pushUndo, continuous = continuous) { project ->
+                project.updateView(ViewSide.SIDE) { view ->
+                    view.copy(customBones = view.customBones.map {
+                        when (it.id) {
+                            cb.id -> it.copy(offsetXNorm = 0f, offsetYNorm = 0f)
+                            parentCbId -> it.copy(lengthNorm = res.first, angleDeg = res.second)
+                            else -> it
+                        }
+                    })
+                }
+            }
+        } else {
+            val parent = cb.parentBone
+            val curParent = cur.bones[parent] ?: return
+            val desiredEnd = curParent.end + Offset(worldDeltaNorm.x * rigH, worldDeltaNorm.y * rigH)
+            val res = RigEngine.solveEndpointToScaleAndRotation(
+                boneId = parent,
+                newTipScreenPos = desiredEnd,
+                solvedRig = cur,
+                category = state.activeCategory,
+                viewSide = ViewSide.SIDE,
+            ) ?: return
+            mutateActiveCharacter(pushUndo = pushUndo, continuous = continuous) { project ->
+                project.updateView(ViewSide.SIDE) { view ->
+                    view.setBoneScale(parent, res.first)
+                        .setBoneRotation(parent, res.second)
+                        .copy(customBones = view.customBones.map {
+                            if (it.id == cb.id) it.copy(offsetXNorm = 0f, offsetYNorm = 0f) else it
+                        })
+                }
+            }
+        }
+    }
+
+    private fun moveCustomBoneAutoStretchToOffset(
+        cb: CustomBoneConfig,
+        targetDxNorm: Float,
+        targetDyNorm: Float,
+        pushUndo: Boolean,
+        continuous: Boolean,
+    ) {
+        val state = _uiState.value
+        val (curDx, curDy) = currentCustomBoneAnchorOffsetNorm(state, cb)
+        moveCustomBoneAutoStretch(
+            cb = cb,
+            worldDeltaNorm = Offset(targetDxNorm - curDx, targetDyNorm - curDy),
+            pushUndo = pushUndo,
+            continuous = continuous,
+        )
     }
 
     private fun currentBoneTipOffsetNorm(state: StudioUiState, boneId: BoneId): Pair<Float, Float> {
@@ -1105,11 +1284,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             cbId != null -> {
                 val cb = state.activeViewRig.customBones.firstOrNull { it.id == cbId } ?: return
                 when (state.activeTool) {
-                    PartToolMode.MOVE -> updateCustomBone(cbId, continuous = true) {
-                        it.copy(
-                            offsetXNorm = (it.offsetXNorm + boneDxNorm).coerceIn(-1.2f, 1.2f),
-                            offsetYNorm = (it.offsetYNorm + boneDyNorm).coerceIn(-1.2f, 1.2f),
-                        )
+                    PartToolMode.MOVE -> {
+                        if (cb.attachToParentEnd) {
+                            moveCustomBoneAutoStretch(cb, Offset(boneDxNorm, boneDyNorm), pushUndo = false, continuous = true)
+                        } else {
+                            updateCustomBone(cbId, continuous = true) {
+                                it.copy(
+                                    offsetXNorm = (it.offsetXNorm + boneDxNorm).coerceIn(-1.2f, 1.2f),
+                                    offsetYNorm = (it.offsetYNorm + boneDyNorm).coerceIn(-1.2f, 1.2f),
+                                )
+                            }
+                        }
                     }
                     PartToolMode.PIVOT -> {
                         val rotDelta = RigMath.inverseRotate(Offset(boneDxNorm, boneDyNorm), cb.angleDeg)
@@ -1127,11 +1312,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             state.editMode == EditMode.BONE -> {
                 if (state.activeTool == PartToolMode.MOVE) {
                     val bone = state.selectedBoneId
-                    val curX = state.activeViewRig.boneXOffsets[bone] ?: 0f
-                    val curY = state.activeViewRig.boneYOffsets[bone] ?: 0f
-                    mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
-                        project.updateView(ViewSide.SIDE) { view ->
-                            view.setBoneOffset(bone, curX + boneDxNorm, curY + boneDyNorm)
+                    if (isChainLockedBone(state.activeCategory, bone)) {
+                        moveStandardBoneAutoStretch(bone, Offset(boneDxNorm, boneDyNorm), pushUndo = false, continuous = true)
+                    } else {
+                        val curX = state.activeViewRig.boneXOffsets[bone] ?: 0f
+                        val curY = state.activeViewRig.boneYOffsets[bone] ?: 0f
+                        mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
+                            project.updateView(ViewSide.SIDE) { view ->
+                                view.setBoneOffset(bone, curX + boneDxNorm, curY + boneDyNorm)
+                            }
                         }
                     }
                 }
@@ -1223,11 +1412,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         if (cbId != null) {
             when (state.activeTool) {
-                PartToolMode.MOVE -> updateCustomBone(cbId, pushUndo = true) {
-                    it.copy(
-                        offsetXNorm = (it.offsetXNorm + dx).coerceIn(-1.2f, 1.2f),
-                        offsetYNorm = (it.offsetYNorm + dy).coerceIn(-1.2f, 1.2f),
-                    )
+                PartToolMode.MOVE -> {
+                    val cb = state.activeViewRig.customBones.firstOrNull { it.id == cbId } ?: return
+                    if (cb.attachToParentEnd) {
+                        moveCustomBoneAutoStretch(cb, Offset(dx, dy), pushUndo = true, continuous = false)
+                    } else {
+                        updateCustomBone(cbId, pushUndo = true) {
+                            it.copy(
+                                offsetXNorm = (it.offsetXNorm + dx).coerceIn(-1.2f, 1.2f),
+                                offsetYNorm = (it.offsetYNorm + dy).coerceIn(-1.2f, 1.2f),
+                            )
+                        }
+                    }
                 }
                 PartToolMode.PIVOT -> updateCustomBone(cbId, pushUndo = true) {
                     it.copy(
@@ -1269,11 +1465,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val bone = state.selectedBoneId
             when (state.activeTool) {
                 PartToolMode.MOVE -> {
-                    val curX = state.activeViewRig.boneXOffsets[bone] ?: 0f
-                    val curY = state.activeViewRig.boneYOffsets[bone] ?: 0f
-                    mutateActiveCharacter(pushUndo = true) { project ->
-                        project.updateView(ViewSide.SIDE) { view ->
-                            view.setBoneOffset(bone, curX + dx, curY + dy)
+                    if (isChainLockedBone(state.activeCategory, bone)) {
+                        moveStandardBoneAutoStretch(bone, Offset(dx, dy), pushUndo = true, continuous = false)
+                    } else {
+                        val curX = state.activeViewRig.boneXOffsets[bone] ?: 0f
+                        val curY = state.activeViewRig.boneYOffsets[bone] ?: 0f
+                        mutateActiveCharacter(pushUndo = true) { project ->
+                            project.updateView(ViewSide.SIDE) { view ->
+                                view.setBoneOffset(bone, curX + dx, curY + dy)
+                            }
                         }
                     }
                 }
