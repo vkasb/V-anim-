@@ -87,11 +87,20 @@ sealed class StudioEvent {
     data class ShowManifestPreview(val json: String, val title: String) : StudioEvent()
 }
 
+enum class CreatorDockSection(val label: String) {
+    NONE("Hidden"),
+    POSE("Pose"),
+    PARTS("Parts"),
+    TOOLS("Tools"),
+}
+
 data class StudioUiState(
     val activeCategory: StudioCategory = StudioCategory.HUMAN,
     val activeView: ViewSide = ViewSide.SIDE,
     val editMode: EditMode = EditMode.PART_PNG,
     val activeTool: PartToolMode = PartToolMode.MOVE,
+    val activeDockSection: CreatorDockSection = CreatorDockSection.PARTS,
+    val isFullscreenCanvas: Boolean = false,
     val characterTab: CharacterTab = CharacterTab.INSPECTOR,
     val vehicleTab: VehicleTab = VehicleTab.BODY,
     val previewAnim: PreviewAnim = PreviewAnim.IDLE,
@@ -293,6 +302,51 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun togglePivots() {
         _uiState.update { it.copy(showPivots = !it.showPivots) }
+    }
+
+    fun toggleDockSection(section: CreatorDockSection) {
+        _uiState.update { state ->
+            val next = if (state.activeDockSection == section && !state.isFullscreenCanvas) {
+                CreatorDockSection.NONE
+            } else {
+                section
+            }
+            state.copy(
+                activeDockSection = next,
+                isFullscreenCanvas = false,
+            )
+        }
+    }
+
+    fun toggleFullscreenCanvas() {
+        _uiState.update { it.copy(isFullscreenCanvas = !it.isFullscreenCanvas) }
+    }
+
+    fun toggleEditMode() {
+        _uiState.update { state ->
+            val nextMode = if (state.editMode == EditMode.BONE) EditMode.PART_PNG else EditMode.BONE
+            state.copy(editMode = nextMode, selectedCustomBoneId = null)
+        }
+    }
+
+    fun toggleFlipSelected() {
+        val state = _uiState.value
+        val cb = state.selectedCustomBone
+        if (cb != null) {
+            updateCustomBone(cb.id, pushUndo = true) { it.copy(flipH = !it.flipH) }
+        } else {
+            updateSelectedPart({ it.copy(flipH = !it.flipH) }, pushUndo = true)
+        }
+    }
+
+    fun deleteSelectedSelection() {
+        val state = _uiState.value
+        val cb = state.selectedCustomBone
+        when {
+            cb != null -> deleteCustomBone(cb.id)
+            state.selectedPart.localAssetId != null -> clearSelectedPartPng()
+            else -> _events.tryEmit(StudioEvent.Toast("No PNG on ${state.selectedPartSlot.displayName}"))
+        }
     }
 
     fun cycleNudgeStep() {

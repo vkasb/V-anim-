@@ -55,6 +55,7 @@ import com.example.studio.rigforge.model.PartSlot
 import com.example.studio.rigforge.model.PreviewAnim
 import com.example.studio.rigforge.model.ViewRigData
 import com.example.studio.rigforge.model.WheelStyle
+import com.example.studio.rigforge.ui.CreatorDockSection
 import com.example.studio.rigforge.ui.PartToolMode
 import com.example.studio.rigforge.ui.PendingImageTarget
 import com.example.studio.rigforge.ui.StudioUiState
@@ -96,18 +97,23 @@ fun StudioBottomDock(
                 CharacterDockContent(state = state, viewModel = viewModel, onPickImage = onPickImage)
             } else {
                 VehicleDockContent(state = state, viewModel = viewModel, onPickImage = onPickImage)
+                HorizontalDivider(color = StudioOutline.copy(alpha = 0.55f), thickness = 1.dp)
+                ArrowNudgeBar(viewModel = viewModel)
             }
+        }
+    }
+}
 
-            HorizontalDivider(color = StudioOutline.copy(alpha = 0.55f), thickness = 1.dp)
-
-            // Icon-only Arrow Nudge Bar (Left, Up, Down, Right, Reset)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+@Composable
+private fun ArrowNudgeBar(viewModel: StudioViewModel) {
+    // Icon-only Arrow Nudge Bar (Left, Up, Down, Right, Reset)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
                 IconButton(
                     onClick = { viewModel.nudgeSelection(-1, 0) },
                     modifier = Modifier.testTag("nudge_left"),
@@ -164,8 +170,6 @@ fun StudioBottomDock(
                     )
                 }
             }
-        }
-    }
 }
 
 @Composable
@@ -180,41 +184,43 @@ private fun CharacterDockContent(
         else -> PartAmber
     }
 
-    // Row 1: Animation bar
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(
-            onClick = viewModel::togglePlaying,
-            modifier = Modifier.testTag("play_pause_button"),
-        ) {
-            Icon(
-                imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                contentDescription = if (state.isPlaying) stringResource(R.string.toggle_pause) else stringResource(R.string.toggle_play),
-                tint = StatusEmerald,
-                modifier = Modifier.size(22.dp),
-            )
-        }
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.weight(1f),
-        ) {
-            items(PreviewAnim.entries) { anim ->
-                CompactPill(
-                    label = anim.label.lowercase().replaceFirstChar { it.uppercase() },
-                    checked = state.previewAnim == anim,
-                    accent = if (anim == PreviewAnim.IDLE) StatusEmerald else BoneCyan,
-                    onClick = { viewModel.selectPreviewAnim(anim) },
-                    testTag = "anim_chip_${anim.name.lowercase()}",
+    when (state.activeDockSection) {
+        CreatorDockSection.NONE -> Unit
+
+        CreatorDockSection.POSE -> {
+            // Separate Pose / Animation chips bar (Play/Pause lives standalone in the left rail)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Pose",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = StatusEmerald,
+                    fontWeight = FontWeight.Bold,
                 )
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    items(PreviewAnim.entries) { anim ->
+                        CompactPill(
+                            label = anim.label.lowercase().replaceFirstChar { it.uppercase() },
+                            checked = state.previewAnim == anim,
+                            accent = if (anim == PreviewAnim.IDLE) StatusEmerald else BoneCyan,
+                            onClick = { viewModel.selectPreviewAnim(anim) },
+                            testTag = "anim_chip_${anim.name.lowercase()}",
+                        )
+                    }
+                }
             }
         }
-    }
 
-    // Row 2: Fixed Base + Bones/PNGs toggle pinned left; remaining chips scroll right
+        CreatorDockSection.PARTS -> {
+            // Fixed Base + Bones/PNGs toggle pinned left; remaining chips scroll right
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -313,6 +319,9 @@ private fun CharacterDockContent(
         }
         }
     }
+        }
+
+        CreatorDockSection.TOOLS -> {
 
     val selectedCb = state.selectedCustomBone
     // Inline contextual warning toggle when HEAD has an uploaded PNG and user is editing HEAD or EYES
@@ -429,6 +438,11 @@ private fun CharacterDockContent(
                     modifier = Modifier.size(24.dp),
                 )
             }
+        }
+    }
+
+    HorizontalDivider(color = StudioOutline.copy(alpha = 0.55f), thickness = 1.dp)
+    ArrowNudgeBar(viewModel = viewModel)
         }
     }
 }

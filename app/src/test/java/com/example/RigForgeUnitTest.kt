@@ -722,5 +722,46 @@ class RigForgeUnitTest {
         assertTrue("Eyes must blink during TALK", sampleBlink.max() > 0.5f)
         assertTrue("Eyes must show subtle gaze motion during TALK", sampleGaze.max() - sampleGaze.min() > 0.5f)
     }
-}
 
+    @Test
+    fun humanReferenceRestPose_andDockSections_matchSpec() {
+        val project = RigTemplates.createProject(StudioCategory.HUMAN)
+        val solved = RigEngine.solveRig(
+            viewRig = project.sideView,
+            category = StudioCategory.HUMAN,
+            viewSide = ViewSide.SIDE,
+            anchorOrigin = Offset(500f, 500f),
+            rigHeightPx = 1000f,
+            anim = PreviewAnim.IDLE,
+            timeSec = 0f,
+            applyAnimation = false,
+        )
+
+        val shoulderWidth = solved.bones[BoneId.CLAVICLE_R]!!.end.x - solved.bones[BoneId.CLAVICLE_L]!!.end.x
+        val hipWidth = solved.bones[BoneId.HIP_R]!!.end.x - solved.bones[BoneId.HIP_L]!!.end.x
+        assertTrue("Shoulders ($shoulderWidth) should be wider than hips ($hipWidth)", shoulderWidth > hipWidth)
+
+        // Arms hang relaxed downward below shoulders
+        val shL = solved.bones[BoneId.UPPER_ARM_L]!!
+        val shR = solved.bones[BoneId.UPPER_ARM_R]!!
+        val foreL = solved.bones[BoneId.LOWER_ARM_L]!!
+        val foreR = solved.bones[BoneId.LOWER_ARM_R]!!
+        assertTrue(shL.end.y > shL.origin.y && foreL.end.y > foreL.origin.y)
+        assertTrue(shR.end.y > shR.origin.y && foreR.end.y > foreR.origin.y)
+        // Right forearm stays relaxed near body instead of kicking sharply outward
+        assertTrue(
+            "Right forearm should not kick sharply outward",
+            abs(foreR.end.x - shR.end.x) < 25f,
+        )
+
+        // Both feet point flat forward to the right (within ~1 degree natural leg splay)
+        val footL = solved.bones[BoneId.FOOT_L]!!
+        val footR = solved.bones[BoneId.FOOT_R]!!
+        assertTrue(footL.end.x > footL.origin.x && abs(footL.end.y - footL.origin.y) < 2.0f)
+        assertTrue(footR.end.x > footR.origin.x && abs(footR.end.y - footR.origin.y) < 2.0f)
+
+        // Verify all 4 single-section dock states exist
+        val sections = com.example.studio.rigforge.ui.CreatorDockSection.entries.map { it.name }.toSet()
+        assertEquals(setOf("NONE", "POSE", "PARTS", "TOOLS"), sections)
+    }
+}
