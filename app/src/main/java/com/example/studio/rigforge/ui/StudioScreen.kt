@@ -591,13 +591,13 @@ private fun FullHeightCanvasStage(
         }
         val isFlipped = selectedCb?.flipH ?: state.selectedPart.flipH
 
-        // Left Overlay: Compact non-scrolling rail (max 8 buttons — all visible simultaneously!)
+        // Left Overlay: Bottom-aligned compact non-scrolling rail starting right above the bottom strip
         Column(
             modifier = Modifier
-                .align(Alignment.TopStart)
+                .align(Alignment.BottomStart)
                 .statusBarsPadding()
                 .then(if (bottomBarVisible) Modifier else Modifier.navigationBarsPadding())
-                .padding(top = 52.dp, bottom = 50.dp, start = 6.dp),
+                .padding(top = 52.dp, bottom = 48.dp, start = 6.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -613,15 +613,6 @@ private fun FullHeightCanvasStage(
 
             if (state.activeCategory.isCharacter) {
                 CanvasIconButton(
-                    icon = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    label = if (state.isPlaying) "Pause" else "Play",
-                    contentDescription = if (state.isPlaying) stringResource(R.string.toggle_pause) else stringResource(R.string.toggle_play),
-                    active = state.isPlaying,
-                    accent = StatusEmerald,
-                    onClick = viewModel::togglePlaying,
-                    testTag = "rail_play_pause_button",
-                )
-                CanvasIconButton(
                     icon = Icons.Filled.AccessibilityNew,
                     label = "Pose",
                     contentDescription = "Pose & Animations",
@@ -629,24 +620,6 @@ private fun FullHeightCanvasStage(
                     accent = StatusEmerald,
                     onClick = { viewModel.toggleDockSection(CreatorDockSection.POSE) },
                     testTag = "rail_pose_button",
-                )
-                CanvasIconButton(
-                    icon = Icons.Filled.SwapHoriz,
-                    label = if (state.editMode == EditMode.BONE) "Bones" else "PNGs",
-                    contentDescription = "Switch Bones or PNGs Mode",
-                    active = state.editMode == EditMode.BONE,
-                    accent = if (state.editMode == EditMode.BONE) BoneCyan else PartAmber,
-                    onClick = viewModel::toggleEditMode,
-                    testTag = "rail_mode_button",
-                )
-                CanvasIconButton(
-                    icon = Icons.Filled.Category,
-                    label = "Parts",
-                    contentDescription = "Body Parts & Bones",
-                    active = state.activeDockSection == CreatorDockSection.PARTS,
-                    accent = PartAmber,
-                    onClick = { viewModel.toggleDockSection(CreatorDockSection.PARTS) },
-                    testTag = "rail_parts_button",
                 )
                 CanvasIconButton(
                     icon = Icons.Filled.Tune,
@@ -657,63 +630,60 @@ private fun FullHeightCanvasStage(
                     onClick = viewModel::openPartsSheet,
                     testTag = "rail_base_button",
                 )
+            }
+
+            CanvasIconButton(
+                icon = Icons.Filled.Archive,
+                label = "ZIP",
+                contentDescription = stringResource(R.string.action_export_zip),
+                active = true,
+                accent = StatusEmerald,
+                onClick = viewModel::openExportDialog,
+                testTag = "open_export_dialog_button",
+            )
+            CanvasIconButton(
+                icon = Icons.Filled.Palette,
+                label = "BG",
+                contentDescription = "Background Color",
+                active = state.canvasBackground is CanvasBackground.Solid,
+                accent = bgIconTint,
+                onClick = viewModel::openBgColorDialog,
+                testTag = "background_color_button",
+            )
+            CanvasIconButton(
+                icon = if (state.showPngs) Icons.Filled.Image else Icons.Filled.HideImage,
+                label = "View",
+                contentDescription = "Toggle PNG",
+                active = state.showPngs,
+                accent = PartAmber,
+                onClick = viewModel::togglePngs,
+                testTag = "toggle_pngs_button",
+            )
+
+            if (state.activeCategory.isCharacter) {
                 CanvasIconButton(
-                    icon = Icons.Filled.OpenWith,
-                    label = "Tools",
-                    contentDescription = "Move, Size, Pivot, Layer, Rotate",
-                    active = state.activeDockSection == CreatorDockSection.TOOLS,
-                    accent = PartAmber,
-                    onClick = { viewModel.toggleDockSection(CreatorDockSection.TOOLS) },
-                    testTag = "rail_tools_button",
+                    icon = Icons.Filled.LinearScale,
+                    label = "Rig",
+                    contentDescription = stringResource(R.string.toggle_skeleton),
+                    active = state.showSkeleton,
+                    accent = BoneCyan,
+                    onClick = viewModel::toggleSkeleton,
+                    testTag = "toggle_skeleton_button",
                 )
                 CanvasIconButton(
-                    icon = Icons.Filled.AddPhotoAlternate,
-                    label = "PNG",
-                    contentDescription = stringResource(R.string.action_upload_png),
-                    active = true,
-                    accent = StatusEmerald,
-                    filledAccent = true,
-                    onClick = {
-                        if (selectedCb != null) {
-                            onPickImage(PendingImageTarget.CUSTOM_BONE)
-                        } else {
-                            if (state.editMode == EditMode.BONE) viewModel.setEditMode(EditMode.PART_PNG)
-                            onPickImage(PendingImageTarget.PART_SLOT)
-                        }
-                    },
-                    testTag = "rail_upload_png_button",
-                )
-            } else {
-                CanvasIconButton(
-                    icon = if (state.wheelSpinEnabled) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    label = if (state.wheelSpinEnabled) "Pause" else "Play",
-                    contentDescription = "Toggle Wheel Spin",
-                    active = state.wheelSpinEnabled,
-                    accent = StatusEmerald,
-                    onClick = viewModel::toggleWheelSpin,
-                    testTag = "rail_play_pause_button",
-                )
-                CanvasIconButton(
-                    icon = Icons.Filled.AddPhotoAlternate,
-                    label = "PNG",
-                    contentDescription = stringResource(R.string.action_upload_png),
-                    active = true,
-                    accent = StatusEmerald,
-                    filledAccent = true,
-                    onClick = {
-                        val target = when (state.vehicleTab) {
-                            VehicleTab.ROTOR -> PendingImageTarget.VEHICLE_ROTOR
-                            VehicleTab.WHEELS -> PendingImageTarget.VEHICLE_WHEEL
-                            else -> PendingImageTarget.VEHICLE_BODY
-                        }
-                        onPickImage(target)
-                    },
-                    testTag = "rail_upload_png_button",
+                    icon = Icons.Filled.Delete,
+                    label = "Del",
+                    contentDescription = stringResource(R.string.action_clear_png),
+                    active = canDelete,
+                    enabled = canDelete,
+                    accent = StatusCoral,
+                    onClick = viewModel::deleteSelectedSelection,
+                    testTag = "rail_delete_button",
                 )
             }
         }
 
-        // Bottom-of-Canvas Strip: Remaining 8 buttons side-by-side — ALL visible at once with zero scrolling!
+        // Bottom-of-Canvas Strip: 8 buttons side-by-side (white-marked buttons placed in red-marked slots)
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -735,37 +705,48 @@ private fun FullHeightCanvasStage(
                     modifier = Modifier.weight(1f),
                 )
                 CanvasStripButton(
-                    icon = Icons.Filled.Delete,
-                    label = "Del",
-                    contentDescription = stringResource(R.string.action_clear_png),
-                    active = canDelete,
-                    enabled = canDelete,
-                    accent = StatusCoral,
-                    onClick = viewModel::deleteSelectedSelection,
-                    testTag = "rail_delete_button",
+                    icon = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    label = if (state.isPlaying) "Pause" else "Play",
+                    contentDescription = if (state.isPlaying) stringResource(R.string.toggle_pause) else stringResource(R.string.toggle_play),
+                    active = state.isPlaying,
+                    accent = StatusEmerald,
+                    onClick = viewModel::togglePlaying,
+                    testTag = "rail_play_pause_button",
                     modifier = Modifier.weight(1f),
                 )
                 CanvasStripButton(
-                    icon = Icons.Filled.LinearScale,
-                    label = "Rig",
-                    contentDescription = stringResource(R.string.toggle_skeleton),
-                    active = state.showSkeleton,
-                    accent = BoneCyan,
-                    onClick = viewModel::toggleSkeleton,
-                    testTag = "toggle_skeleton_button",
+                    icon = Icons.Filled.SwapHoriz,
+                    label = if (state.editMode == EditMode.BONE) "Bones" else "PNGs",
+                    contentDescription = "Switch Bones or PNGs Mode",
+                    active = state.editMode == EditMode.BONE,
+                    accent = if (state.editMode == EditMode.BONE) BoneCyan else PartAmber,
+                    onClick = viewModel::toggleEditMode,
+                    testTag = "rail_mode_button",
+                    modifier = Modifier.weight(1f),
+                )
+                CanvasStripButton(
+                    icon = Icons.Filled.Category,
+                    label = "Parts",
+                    contentDescription = "Body Parts & Bones",
+                    active = state.activeDockSection == CreatorDockSection.PARTS,
+                    accent = PartAmber,
+                    onClick = { viewModel.toggleDockSection(CreatorDockSection.PARTS) },
+                    testTag = "rail_parts_button",
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                CanvasStripButton(
+                    icon = if (state.wheelSpinEnabled) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    label = if (state.wheelSpinEnabled) "Pause" else "Play",
+                    contentDescription = "Toggle Wheel Spin",
+                    active = state.wheelSpinEnabled,
+                    accent = StatusEmerald,
+                    onClick = viewModel::toggleWheelSpin,
+                    testTag = "rail_play_pause_button",
                     modifier = Modifier.weight(1f),
                 )
             }
-            CanvasStripButton(
-                icon = if (state.showPngs) Icons.Filled.Image else Icons.Filled.HideImage,
-                label = "View",
-                contentDescription = "Toggle PNG",
-                active = state.showPngs,
-                accent = PartAmber,
-                onClick = viewModel::togglePngs,
-                testTag = "toggle_pngs_button",
-                modifier = Modifier.weight(1f),
-            )
+
             CanvasStripButton(
                 icon = Icons.AutoMirrored.Filled.Undo,
                 label = "Undo",
@@ -788,26 +769,56 @@ private fun FullHeightCanvasStage(
                 testTag = "redo_button",
                 modifier = Modifier.weight(1f),
             )
-            CanvasStripButton(
-                icon = Icons.Filled.Palette,
-                label = "BG",
-                contentDescription = "Background Color",
-                active = state.canvasBackground is CanvasBackground.Solid,
-                accent = bgIconTint,
-                onClick = viewModel::openBgColorDialog,
-                testTag = "background_color_button",
-                modifier = Modifier.weight(1f),
-            )
-            CanvasStripButton(
-                icon = Icons.Filled.Archive,
-                label = "ZIP",
-                contentDescription = stringResource(R.string.action_export_zip),
-                active = true,
-                accent = StatusEmerald,
-                onClick = viewModel::openExportDialog,
-                testTag = "open_export_dialog_button",
-                modifier = Modifier.weight(1f),
-            )
+
+            if (state.activeCategory.isCharacter) {
+                CanvasStripButton(
+                    icon = Icons.Filled.OpenWith,
+                    label = "Tools",
+                    contentDescription = "Move, Size, Pivot, Layer, Rotate",
+                    active = state.activeDockSection == CreatorDockSection.TOOLS,
+                    accent = PartAmber,
+                    onClick = { viewModel.toggleDockSection(CreatorDockSection.TOOLS) },
+                    testTag = "rail_tools_button",
+                    modifier = Modifier.weight(1f),
+                )
+                CanvasStripButton(
+                    icon = Icons.Filled.AddPhotoAlternate,
+                    label = "PNG",
+                    contentDescription = stringResource(R.string.action_upload_png),
+                    active = true,
+                    accent = StatusEmerald,
+                    filledAccent = true,
+                    onClick = {
+                        if (selectedCb != null) {
+                            onPickImage(PendingImageTarget.CUSTOM_BONE)
+                        } else {
+                            if (state.editMode == EditMode.BONE) viewModel.setEditMode(EditMode.PART_PNG)
+                            onPickImage(PendingImageTarget.PART_SLOT)
+                        }
+                    },
+                    testTag = "rail_upload_png_button",
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                CanvasStripButton(
+                    icon = Icons.Filled.AddPhotoAlternate,
+                    label = "PNG",
+                    contentDescription = stringResource(R.string.action_upload_png),
+                    active = true,
+                    accent = StatusEmerald,
+                    filledAccent = true,
+                    onClick = {
+                        val target = when (state.vehicleTab) {
+                            VehicleTab.ROTOR -> PendingImageTarget.VEHICLE_ROTOR
+                            VehicleTab.WHEELS -> PendingImageTarget.VEHICLE_WHEEL
+                            else -> PendingImageTarget.VEHICLE_BODY
+                        }
+                        onPickImage(target)
+                    },
+                    testTag = "rail_upload_png_button",
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
@@ -884,13 +895,18 @@ private fun CanvasStripButton(
     active: Boolean,
     accent: Color,
     enabled: Boolean = true,
+    filledAccent: Boolean = false,
     onClick: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier,
 ) {
-    val bgColor = StudioSurface.copy(alpha = if (active) 0.94f else 0.80f)
+    val bgColor = when {
+        filledAccent && enabled -> accent
+        else -> StudioSurface.copy(alpha = if (active) 0.94f else 0.80f)
+    }
     val contentColor = when {
         !enabled -> StudioTextMuted.copy(alpha = 0.38f)
+        filledAccent -> StudioObsidian
         active -> accent
         else -> StudioTextPrimary
     }
@@ -903,6 +919,7 @@ private fun CanvasStripButton(
             width = if (active && enabled) 1.3.dp else 1.dp,
             color = when {
                 !enabled -> StudioOutline.copy(alpha = 0.30f)
+                filledAccent -> accent
                 active -> accent
                 else -> StudioOutline
             },
@@ -926,7 +943,7 @@ private fun CanvasStripButton(
                 text = label,
                 fontSize = 8.sp,
                 lineHeight = 9.sp,
-                fontWeight = if (active && enabled) FontWeight.Bold else FontWeight.Medium,
+                fontWeight = if (active && enabled || filledAccent) FontWeight.Bold else FontWeight.Medium,
                 color = contentColor,
                 maxLines = 1,
                 overflow = TextOverflow.Clip,
