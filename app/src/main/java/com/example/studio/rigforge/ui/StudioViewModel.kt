@@ -43,6 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import kotlin.math.roundToInt
 
 enum class CharacterTab(val label: String) {
     PARTS("Parts"),
@@ -677,49 +678,117 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             else state.selectedWheel?.xNorm ?: 0.5f
             return ((raw - 0.5f) * 2f).coerceIn(-1f, 1f)
         }
-        val cbId = state.selectedCustomBoneId
+        val cb = state.selectedCustomBone
         return when {
-            cbId != null -> {
-                val (dx, _) = currentCustomBoneTipOffsetNorm(state, cbId)
-                (dx / OVERLAY_BONE_RANGE).coerceIn(-1f, 1f)
+            cb != null -> when (state.activeTool) {
+                PartToolMode.MOVE -> (cb.offsetXNorm / OVERLAY_BONE_RANGE).coerceIn(-1f, 1f)
+                PartToolMode.PIVOT -> ((cb.pivotX - 0.5f) * 2f).coerceIn(-1f, 1f)
+                PartToolMode.ROTATE -> (cb.angleDeg / 180f).coerceIn(-1f, 1f)
+                PartToolMode.SIZE -> rangeToNorm(cb.scale, 0.3f, 3.0f)
+                PartToolMode.LAYER -> 0f
             }
-            state.editMode == EditMode.BONE -> {
-                val (dx, _) = currentBoneTipOffsetNorm(state, state.selectedBoneId)
-                (dx / OVERLAY_BONE_RANGE).coerceIn(-1f, 1f)
+            state.editMode == EditMode.BONE -> when (state.activeTool) {
+                PartToolMode.MOVE -> {
+                    val ox = state.activeViewRig.boneXOffsets[state.selectedBoneId] ?: 0f
+                    (ox / OVERLAY_BONE_RANGE).coerceIn(-1f, 1f)
+                }
+                PartToolMode.ROTATE -> {
+                    val rot = state.activeViewRig.boneRotations[state.selectedBoneId] ?: 0f
+                    (rot / 180f).coerceIn(-1f, 1f)
+                }
+                PartToolMode.SIZE -> {
+                    val sc = state.activeViewRig.boneScales[state.selectedBoneId] ?: 1.0f
+                    rangeToNorm(sc, ViewRigData.MIN_BONE_SCALE, ViewRigData.MAX_BONE_SCALE)
+                }
+                PartToolMode.PIVOT, PartToolMode.LAYER -> 0f
             }
-            state.activeTool == PartToolMode.PIVOT -> {
-                ((state.selectedPart.pivotX - 0.5f) * 2f).coerceIn(-1f, 1f)
-            }
-            else -> {
-                (state.selectedPart.offsetXNorm / OVERLAY_PART_RANGE).coerceIn(-1f, 1f)
+            else -> when (state.activeTool) {
+                PartToolMode.MOVE -> (state.selectedPart.offsetXNorm / OVERLAY_PART_RANGE).coerceIn(-1f, 1f)
+                PartToolMode.PIVOT -> ((state.selectedPart.pivotX - 0.5f) * 2f).coerceIn(-1f, 1f)
+                PartToolMode.ROTATE -> (state.selectedPart.rotationDeg / 180f).coerceIn(-1f, 1f)
+                PartToolMode.SIZE -> rangeToNorm(state.selectedPart.scale, 0.25f, 3.0f)
+                PartToolMode.LAYER -> 0f
             }
         }
     }
 
-    /** Normalized [-1..1] value for the overlay vertical Y slider bound to the active selection. */
+    /** Normalized [-1..1] value for the overlay vertical Y slider bound strictly to the active tool. */
     fun overlayYNorm(state: StudioUiState = _uiState.value): Float {
         if (!state.activeCategory.isCharacter) {
             val raw = if (state.vehicleTab == VehicleTab.ROTOR) state.vehicleProject.rotorYNorm
             else state.selectedWheel?.yNorm ?: 0.5f
             return ((raw - 0.5f) * 2f).coerceIn(-1f, 1f)
         }
-        val cbId = state.selectedCustomBoneId
+        val cb = state.selectedCustomBone
         return when {
-            cbId != null -> {
-                val (_, dy) = currentCustomBoneTipOffsetNorm(state, cbId)
-                (dy / OVERLAY_BONE_RANGE).coerceIn(-1f, 1f)
+            cb != null -> when (state.activeTool) {
+                PartToolMode.MOVE -> (cb.offsetYNorm / OVERLAY_BONE_RANGE).coerceIn(-1f, 1f)
+                PartToolMode.PIVOT -> ((cb.pivotY - 0.5f) * 2f).coerceIn(-1f, 1f)
+                PartToolMode.ROTATE, PartToolMode.SIZE, PartToolMode.LAYER -> 0f
             }
-            state.editMode == EditMode.BONE -> {
-                val (_, dy) = currentBoneTipOffsetNorm(state, state.selectedBoneId)
-                (dy / OVERLAY_BONE_RANGE).coerceIn(-1f, 1f)
+            state.editMode == EditMode.BONE -> when (state.activeTool) {
+                PartToolMode.MOVE -> {
+                    val oy = state.activeViewRig.boneYOffsets[state.selectedBoneId] ?: 0f
+                    (oy / OVERLAY_BONE_RANGE).coerceIn(-1f, 1f)
+                }
+                PartToolMode.ROTATE, PartToolMode.SIZE, PartToolMode.PIVOT, PartToolMode.LAYER -> 0f
             }
-            state.activeTool == PartToolMode.PIVOT -> {
-                ((state.selectedPart.pivotY - 0.5f) * 2f).coerceIn(-1f, 1f)
-            }
-            else -> {
-                (state.selectedPart.offsetYNorm / OVERLAY_PART_RANGE).coerceIn(-1f, 1f)
+            else -> when (state.activeTool) {
+                PartToolMode.MOVE -> (state.selectedPart.offsetYNorm / OVERLAY_PART_RANGE).coerceIn(-1f, 1f)
+                PartToolMode.PIVOT -> ((state.selectedPart.pivotY - 0.5f) * 2f).coerceIn(-1f, 1f)
+                PartToolMode.ROTATE, PartToolMode.SIZE, PartToolMode.LAYER -> 0f
             }
         }
+    }
+
+    fun overlayXReadout(state: StudioUiState = _uiState.value): String {
+        if (!state.activeCategory.isCharacter) {
+            return String.format("%+d", (overlayXNorm(state) * 100f).roundToInt())
+        }
+        val cb = state.selectedCustomBone
+        return when (state.activeTool) {
+            PartToolMode.ROTATE -> {
+                val deg = when {
+                    cb != null -> cb.angleDeg
+                    state.editMode == EditMode.BONE -> state.activeViewRig.boneRotations[state.selectedBoneId] ?: 0f
+                    else -> state.selectedPart.rotationDeg
+                }
+                String.format("%+.0f°", deg)
+            }
+            PartToolMode.SIZE -> {
+                val sc = when {
+                    cb != null -> cb.scale
+                    state.editMode == EditMode.BONE -> state.activeViewRig.boneScales[state.selectedBoneId] ?: 1.0f
+                    else -> state.selectedPart.scale
+                }
+                String.format("%.2fx", sc)
+            }
+            PartToolMode.LAYER -> "Z"
+            PartToolMode.PIVOT -> if (cb == null && state.editMode == EditMode.BONE) "—"
+            else String.format("%+d", (overlayXNorm(state) * 100f).roundToInt())
+            PartToolMode.MOVE -> String.format("%+d", (overlayXNorm(state) * 100f).roundToInt())
+        }
+    }
+
+    fun overlayYReadout(state: StudioUiState = _uiState.value): String {
+        if (!state.activeCategory.isCharacter) {
+            return String.format("%+d", (overlayYNorm(state) * 100f).roundToInt())
+        }
+        val cb = state.selectedCustomBone
+        return when (state.activeTool) {
+            PartToolMode.ROTATE, PartToolMode.SIZE, PartToolMode.LAYER -> "—"
+            PartToolMode.PIVOT -> if (cb == null && state.editMode == EditMode.BONE) "—"
+            else String.format("%+d", (overlayYNorm(state) * 100f).roundToInt())
+            PartToolMode.MOVE -> String.format("%+d", (overlayYNorm(state) * 100f).roundToInt())
+        }
+    }
+
+    private fun rangeToNorm(value: Float, min: Float, max: Float): Float {
+        return (((value - min) / (max - min)) * 2f - 1f).coerceIn(-1f, 1f)
+    }
+
+    private fun normToRange(norm: Float, min: Float, max: Float): Float {
+        return (min + ((norm.coerceIn(-1f, 1f) + 1f) * 0.5f) * (max - min)).coerceIn(min, max)
     }
 
     fun setOverlayX(normValue: Float) {
@@ -734,20 +803,43 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (state.activeTool == PartToolMode.LAYER) return
         val cbId = state.selectedCustomBoneId
         when {
-            cbId != null -> {
-                val (_, curY) = currentCustomBoneTipOffsetNorm(state, cbId)
-                applyCustomBoneTipOffsetNorm(cbId, v * OVERLAY_BONE_RANGE, curY)
+            cbId != null -> when (state.activeTool) {
+                PartToolMode.MOVE -> updateCustomBone(cbId, continuous = true) {
+                    it.copy(offsetXNorm = (v * OVERLAY_BONE_RANGE).coerceIn(-1.2f, 1.2f))
+                }
+                PartToolMode.PIVOT -> updateCustomBone(cbId, continuous = true) {
+                    it.copy(pivotX = (v * 0.5f + 0.5f).coerceIn(0f, 1f))
+                }
+                PartToolMode.ROTATE -> updateCustomBone(cbId, continuous = true) {
+                    it.copy(angleDeg = (v * 180f).coerceIn(-180f, 180f))
+                }
+                PartToolMode.SIZE -> updateCustomBone(cbId, continuous = true) {
+                    it.copy(scale = normToRange(v, 0.3f, 3.0f))
+                }
+                PartToolMode.LAYER -> Unit
             }
-            state.editMode == EditMode.BONE -> {
-                val (_, curY) = currentBoneTipOffsetNorm(state, state.selectedBoneId)
-                applyBoneTipOffsetNorm(state.selectedBoneId, v * OVERLAY_BONE_RANGE, curY)
+            state.editMode == EditMode.BONE -> when (state.activeTool) {
+                PartToolMode.MOVE -> {
+                    val bone = state.selectedBoneId
+                    val curY = state.activeViewRig.boneYOffsets[bone] ?: 0f
+                    mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
+                        project.updateView(ViewSide.SIDE) { view ->
+                            view.setBoneOffset(bone, v * OVERLAY_BONE_RANGE, curY)
+                        }
+                    }
+                }
+                PartToolMode.ROTATE -> updateSelectedBoneRotation(v * 180f)
+                PartToolMode.SIZE -> updateSelectedBoneScale(
+                    normToRange(v, ViewRigData.MIN_BONE_SCALE, ViewRigData.MAX_BONE_SCALE),
+                )
+                PartToolMode.PIVOT, PartToolMode.LAYER -> Unit
             }
-            state.activeTool == PartToolMode.PIVOT -> {
-                val p = (v * 0.5f + 0.5f).coerceIn(0f, 1f)
-                updateSelectedPart({ it.copy(pivotX = p) }, continuous = true)
-            }
-            else -> {
-                updateSelectedPart({ it.copy(offsetXNorm = v * OVERLAY_PART_RANGE) }, continuous = true)
+            else -> when (state.activeTool) {
+                PartToolMode.MOVE -> updateSelectedPart({ it.copy(offsetXNorm = v * OVERLAY_PART_RANGE) }, continuous = true)
+                PartToolMode.PIVOT -> updateSelectedPart({ it.copy(pivotX = (v * 0.5f + 0.5f).coerceIn(0f, 1f)) }, continuous = true)
+                PartToolMode.ROTATE -> updateSelectedPart({ it.copy(rotationDeg = (v * 180f).coerceIn(-180f, 180f)) }, continuous = true)
+                PartToolMode.SIZE -> updateSelectedPart({ it.copy(scale = normToRange(v, 0.25f, 3.0f)) }, continuous = true)
+                PartToolMode.LAYER -> Unit
             }
         }
     }
@@ -761,23 +853,33 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             else state.selectedWheel?.let { w -> updateWheel(w.id, continuous = true) { it.copy(yNorm = mapped) } }
             return
         }
-        if (state.activeTool == PartToolMode.LAYER) return
         val cbId = state.selectedCustomBoneId
         when {
-            cbId != null -> {
-                val (curX, _) = currentCustomBoneTipOffsetNorm(state, cbId)
-                applyCustomBoneTipOffsetNorm(cbId, curX, v * OVERLAY_BONE_RANGE)
+            cbId != null -> when (state.activeTool) {
+                PartToolMode.MOVE -> updateCustomBone(cbId, continuous = true) {
+                    it.copy(offsetYNorm = (v * OVERLAY_BONE_RANGE).coerceIn(-1.2f, 1.2f))
+                }
+                PartToolMode.PIVOT -> updateCustomBone(cbId, continuous = true) {
+                    it.copy(pivotY = (v * 0.5f + 0.5f).coerceIn(0f, 1f))
+                }
+                PartToolMode.ROTATE, PartToolMode.SIZE, PartToolMode.LAYER -> Unit
             }
-            state.editMode == EditMode.BONE -> {
-                val (curX, _) = currentBoneTipOffsetNorm(state, state.selectedBoneId)
-                applyBoneTipOffsetNorm(state.selectedBoneId, curX, v * OVERLAY_BONE_RANGE)
+            state.editMode == EditMode.BONE -> when (state.activeTool) {
+                PartToolMode.MOVE -> {
+                    val bone = state.selectedBoneId
+                    val curX = state.activeViewRig.boneXOffsets[bone] ?: 0f
+                    mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
+                        project.updateView(ViewSide.SIDE) { view ->
+                            view.setBoneOffset(bone, curX, v * OVERLAY_BONE_RANGE)
+                        }
+                    }
+                }
+                PartToolMode.ROTATE, PartToolMode.SIZE, PartToolMode.PIVOT, PartToolMode.LAYER -> Unit
             }
-            state.activeTool == PartToolMode.PIVOT -> {
-                val p = (v * 0.5f + 0.5f).coerceIn(0f, 1f)
-                updateSelectedPart({ it.copy(pivotY = p) }, continuous = true)
-            }
-            else -> {
-                updateSelectedPart({ it.copy(offsetYNorm = v * OVERLAY_PART_RANGE) }, continuous = true)
+            else -> when (state.activeTool) {
+                PartToolMode.MOVE -> updateSelectedPart({ it.copy(offsetYNorm = v * OVERLAY_PART_RANGE) }, continuous = true)
+                PartToolMode.PIVOT -> updateSelectedPart({ it.copy(pivotY = (v * 0.5f + 0.5f).coerceIn(0f, 1f)) }, continuous = true)
+                PartToolMode.ROTATE, PartToolMode.SIZE, PartToolMode.LAYER -> Unit
             }
         }
     }
@@ -992,40 +1094,85 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (state.activeTool == PartToolMode.LAYER) return
 
         val localDeltaPx = RigMath.inverseRotate(screenDeltaPx, frameAngleDeg)
+        val boneDxNorm = localDeltaPx.x / rigHeightPx
+        val boneDyNorm = localDeltaPx.y / rigHeightPx
         val offsetScale = (rigHeightPx * RigEngine.OFFSET_NORM_SCALE).coerceAtLeast(1f)
         val dxNorm = localDeltaPx.x / offsetScale
         val dyNorm = localDeltaPx.y / offsetScale
 
-        if (state.selectedCustomBoneId == null && state.editMode == EditMode.PART_PNG) {
-            val part = state.selectedPart
-            val flippedDx = if (part.flipH) -dxNorm else dxNorm
-            when (state.activeTool) {
-                PartToolMode.PIVOT -> {
-                    val rotDelta = RigMath.inverseRotate(Offset(dxNorm, dyNorm), part.rotationDeg)
-                    val pivotDx = if (part.flipH) -rotDelta.x else rotDelta.x
-                    updateSelectedPart({ p ->
-                        p.copy(
-                            pivotX = (p.pivotX + pivotDx * 2.5f).coerceIn(0f, 1f),
-                            pivotY = (p.pivotY + rotDelta.y * 2.5f).coerceIn(0f, 1f),
+        val cbId = state.selectedCustomBoneId
+        when {
+            cbId != null -> {
+                val cb = state.activeViewRig.customBones.firstOrNull { it.id == cbId } ?: return
+                when (state.activeTool) {
+                    PartToolMode.MOVE -> updateCustomBone(cbId, continuous = true) {
+                        it.copy(
+                            offsetXNorm = (it.offsetXNorm + boneDxNorm).coerceIn(-1.2f, 1.2f),
+                            offsetYNorm = (it.offsetYNorm + boneDyNorm).coerceIn(-1.2f, 1.2f),
                         )
-                    }, continuous = true)
+                    }
+                    PartToolMode.PIVOT -> {
+                        val rotDelta = RigMath.inverseRotate(Offset(boneDxNorm, boneDyNorm), cb.angleDeg)
+                        val pivotDx = if (cb.flipH) -rotDelta.x else rotDelta.x
+                        updateCustomBone(cbId, continuous = true) {
+                            it.copy(
+                                pivotX = (it.pivotX + pivotDx * 2.5f).coerceIn(0f, 1f),
+                                pivotY = (it.pivotY + rotDelta.y * 2.5f).coerceIn(0f, 1f),
+                            )
+                        }
+                    }
+                    PartToolMode.ROTATE, PartToolMode.SIZE, PartToolMode.LAYER -> Unit
                 }
-                PartToolMode.ROTATE -> {
-                    val rotDelta = (flippedDx * 65f).coerceIn(-12f, 12f)
-                    updateSelectedPart({ p ->
-                        p.copy(rotationDeg = RigMath.normalizeDegrees(p.rotationDeg + rotDelta))
-                    }, continuous = true)
+            }
+            state.editMode == EditMode.BONE -> {
+                if (state.activeTool == PartToolMode.MOVE) {
+                    val bone = state.selectedBoneId
+                    val curX = state.activeViewRig.boneXOffsets[bone] ?: 0f
+                    val curY = state.activeViewRig.boneYOffsets[bone] ?: 0f
+                    mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
+                        project.updateView(ViewSide.SIDE) { view ->
+                            view.setBoneOffset(bone, curX + boneDxNorm, curY + boneDyNorm)
+                        }
+                    }
                 }
-                PartToolMode.MOVE -> {
-                    // part.flipH is applied AFTER translate(shiftX, shiftY), so MOVE must NOT negate dxNorm.
-                    updateSelectedPart({ p ->
-                        p.copy(
-                            offsetXNorm = (p.offsetXNorm + dxNorm).coerceIn(-1.2f, 1.2f),
-                            offsetYNorm = (p.offsetYNorm + dyNorm).coerceIn(-1.2f, 1.2f),
-                        )
-                    }, continuous = true)
+            }
+            else -> {
+                val part = state.selectedPart
+                val flippedDx = if (part.flipH) -dxNorm else dxNorm
+                when (state.activeTool) {
+                    PartToolMode.PIVOT -> {
+                        val rotDelta = RigMath.inverseRotate(Offset(dxNorm, dyNorm), part.rotationDeg)
+                        val pivotDx = if (part.flipH) -rotDelta.x else rotDelta.x
+                        updateSelectedPart({ p ->
+                            p.copy(
+                                pivotX = (p.pivotX + pivotDx * 2.5f).coerceIn(0f, 1f),
+                                pivotY = (p.pivotY + rotDelta.y * 2.5f).coerceIn(0f, 1f),
+                            )
+                        }, continuous = true)
+                    }
+                    PartToolMode.ROTATE -> {
+                        val rotDelta = (flippedDx * 65f).coerceIn(-12f, 12f)
+                        updateSelectedPart({ p ->
+                            p.copy(rotationDeg = RigMath.normalizeDegrees(p.rotationDeg + rotDelta))
+                        }, continuous = true)
+                    }
+                    PartToolMode.MOVE -> {
+                        // part.flipH is applied AFTER translate(shiftX, shiftY), so MOVE must NOT negate dxNorm.
+                        updateSelectedPart({ p ->
+                            p.copy(
+                                offsetXNorm = (p.offsetXNorm + dxNorm).coerceIn(-1.2f, 1.2f),
+                                offsetYNorm = (p.offsetYNorm + dyNorm).coerceIn(-1.2f, 1.2f),
+                            )
+                        }, continuous = true)
+                    }
+                    PartToolMode.SIZE -> {
+                        val scaleDelta = (dxNorm - dyNorm) * 0.85f
+                        updateSelectedPart({ p ->
+                            p.copy(scale = (p.scale + scaleDelta).coerceIn(0.25f, 3.0f))
+                        }, continuous = true)
+                    }
+                    PartToolMode.LAYER -> Unit
                 }
-                else -> Unit
             }
         }
     }
@@ -1070,64 +1217,83 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        val stepDeg = 2f * state.fineNudgeMultiplier
+        val stepScale = 0.05f * state.fineNudgeMultiplier
+        val dirScalar = dxSteps - dySteps
+
         if (cbId != null) {
-            val rigH = 400f
-            val solved = RigEngine.solveRig(
-                viewRig = state.activeViewRig,
-                category = state.activeCategory,
-                viewSide = ViewSide.SIDE,
-                anchorOrigin = Offset.Zero,
-                rigHeightPx = rigH,
-                anim = state.previewAnim,
-                timeSec = 0f,
-                applyAnimation = false,
-            )
-            val cb = solved.customBones.firstOrNull { it.config.id == cbId } ?: return
-            val newTip = cb.end + Offset(dx * rigH, dy * rigH)
-            val res = RigEngine.solveCustomBoneEndpoint(cbId, newTip, solved) ?: return
-            updateCustomBone(cbId, pushUndo = true) { it.copy(lengthNorm = res.first, angleDeg = res.second) }
+            when (state.activeTool) {
+                PartToolMode.MOVE -> updateCustomBone(cbId, pushUndo = true) {
+                    it.copy(
+                        offsetXNorm = (it.offsetXNorm + dx).coerceIn(-1.2f, 1.2f),
+                        offsetYNorm = (it.offsetYNorm + dy).coerceIn(-1.2f, 1.2f),
+                    )
+                }
+                PartToolMode.PIVOT -> updateCustomBone(cbId, pushUndo = true) {
+                    it.copy(
+                        pivotX = (it.pivotX + dx * 2f).coerceIn(0f, 1f),
+                        pivotY = (it.pivotY + dy * 2f).coerceIn(0f, 1f),
+                    )
+                }
+                PartToolMode.ROTATE -> updateCustomBone(cbId, pushUndo = true) {
+                    it.copy(angleDeg = RigMath.normalizeDegrees(it.angleDeg + dirScalar * stepDeg))
+                }
+                PartToolMode.SIZE -> updateCustomBone(cbId, pushUndo = true) {
+                    it.copy(scale = (it.scale + dirScalar * stepScale).coerceIn(0.3f, 3.0f))
+                }
+                PartToolMode.LAYER -> Unit
+            }
         } else if (state.editMode == EditMode.PART_PNG) {
-            if (state.activeTool == PartToolMode.PIVOT) {
-                updateSelectedPart({ part ->
+            when (state.activeTool) {
+                PartToolMode.PIVOT -> updateSelectedPart({ part ->
                     part.copy(
                         pivotX = (part.pivotX + dx * 2f).coerceIn(0f, 1f),
                         pivotY = (part.pivotY + dy * 2f).coerceIn(0f, 1f),
                     )
                 }, pushUndo = true)
-            } else {
-                updateSelectedPart({ part ->
+                PartToolMode.MOVE -> updateSelectedPart({ part ->
                     part.copy(
                         offsetXNorm = (part.offsetXNorm + dx).coerceIn(-1.2f, 1.2f),
                         offsetYNorm = (part.offsetYNorm + dy).coerceIn(-1.2f, 1.2f),
                     )
                 }, pushUndo = true)
+                PartToolMode.ROTATE -> updateSelectedPart({ part ->
+                    part.copy(rotationDeg = RigMath.normalizeDegrees(part.rotationDeg + dirScalar * stepDeg))
+                }, pushUndo = true)
+                PartToolMode.SIZE -> updateSelectedPart({ part ->
+                    part.copy(scale = (part.scale + dirScalar * stepScale).coerceIn(0.25f, 3.0f))
+                }, pushUndo = true)
+                PartToolMode.LAYER -> Unit
             }
         } else {
             val bone = state.selectedBoneId
-            val rigH = 400f
-            val solved = RigEngine.solveRig(
-                viewRig = state.activeViewRig,
-                category = state.activeCategory,
-                viewSide = ViewSide.SIDE,
-                anchorOrigin = Offset.Zero,
-                rigHeightPx = rigH,
-                anim = state.previewAnim,
-                timeSec = 0f,
-                applyAnimation = false,
-            )
-            val wb = solved.bones[bone] ?: return
-            val newTip = wb.end + Offset(dx * rigH, dy * rigH)
-            val res = RigEngine.solveEndpointToScaleAndRotation(
-                boneId = bone,
-                newTipScreenPos = newTip,
-                solvedRig = solved,
-                category = state.activeCategory,
-                viewSide = ViewSide.SIDE,
-            ) ?: return
-            mutateActiveCharacter(pushUndo = true) { project ->
-                project.updateView(ViewSide.SIDE) { view ->
-                    view.setBoneScale(bone, res.first).setBoneRotation(bone, res.second)
+            when (state.activeTool) {
+                PartToolMode.MOVE -> {
+                    val curX = state.activeViewRig.boneXOffsets[bone] ?: 0f
+                    val curY = state.activeViewRig.boneYOffsets[bone] ?: 0f
+                    mutateActiveCharacter(pushUndo = true) { project ->
+                        project.updateView(ViewSide.SIDE) { view ->
+                            view.setBoneOffset(bone, curX + dx, curY + dy)
+                        }
+                    }
                 }
+                PartToolMode.ROTATE -> {
+                    val curRot = state.activeViewRig.boneRotations[bone] ?: 0f
+                    mutateActiveCharacter(pushUndo = true) { project ->
+                        project.updateView(ViewSide.SIDE) { view ->
+                            view.setBoneRotation(bone, RigMath.normalizeDegrees(curRot + dirScalar * stepDeg))
+                        }
+                    }
+                }
+                PartToolMode.SIZE -> {
+                    val curScale = state.activeViewRig.boneScales[bone] ?: 1.0f
+                    mutateActiveCharacter(pushUndo = true) { project ->
+                        project.updateView(ViewSide.SIDE) { view ->
+                            view.setBoneScale(bone, curScale + dirScalar * stepScale)
+                        }
+                    }
+                }
+                PartToolMode.PIVOT, PartToolMode.LAYER -> Unit
             }
         }
     }

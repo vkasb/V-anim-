@@ -474,8 +474,8 @@ private fun FullHeightCanvasStage(
     }
     val xVal = viewModel.overlayXNorm(state)
     val yVal = viewModel.overlayYNorm(state)
-    val xReadout = String.format("%+d", (xVal * 100f).roundToInt())
-    val yReadout = String.format("%+d", (yVal * 100f).roundToInt())
+    val xReadout = viewModel.overlayXReadout(state)
+    val yReadout = viewModel.overlayYReadout(state)
 
     Box(modifier = modifier) {
         if (state.activeCategory.isCharacter) {

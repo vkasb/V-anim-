@@ -856,5 +856,89 @@ class RigForgeUnitTest {
         vm.undo()
         assertEquals(origHeadLayer, vm.uiState.value.activeViewRig.getPart(PartSlot.HEAD).layerOffset)
     }
+
+    @Test
+    fun toolsAreStrictlyIsolated_forBonesCustomBonesAndParts() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = com.example.studio.rigforge.ui.StudioViewModel(app)
+        vm.chooseInitialCategory(StudioCategory.HUMAN)
+
+        // --- Standard Bone mode ---
+        vm.setEditMode(com.example.studio.rigforge.model.EditMode.BONE)
+        vm.selectBone(BoneId.UPPER_ARM_L)
+        val initScale = vm.uiState.value.activeViewRig.boneScales[BoneId.UPPER_ARM_L] ?: 1.0f
+        val initRot = vm.uiState.value.activeViewRig.boneRotations[BoneId.UPPER_ARM_L] ?: 0f
+
+        // MOVE changes ONLY bone offsets (never scale or rotation)
+        vm.setActiveTool(com.example.studio.rigforge.ui.PartToolMode.MOVE)
+        vm.setOverlayX(0.4f)
+        vm.setOverlayY(-0.3f)
+        vm.nudgeSelection(1, -1)
+        vm.applyCanvasDrag(Offset(12f, 8f), rigHeightPx = 400f, frameAngleDeg = 0f)
+        val movedX = vm.uiState.value.activeViewRig.boneXOffsets[BoneId.UPPER_ARM_L] ?: 0f
+        val movedY = vm.uiState.value.activeViewRig.boneYOffsets[BoneId.UPPER_ARM_L] ?: 0f
+        assertTrue(movedX > 0f)
+        assertTrue(movedY < 0f)
+        assertEquals(initScale, vm.uiState.value.activeViewRig.boneScales[BoneId.UPPER_ARM_L] ?: 1.0f, 0.0001f)
+        assertEquals(initRot, vm.uiState.value.activeViewRig.boneRotations[BoneId.UPPER_ARM_L] ?: 0f, 0.0001f)
+
+        // ROTATE changes ONLY bone rotation (never scale or offset)
+        vm.setActiveTool(com.example.studio.rigforge.ui.PartToolMode.ROTATE)
+        vm.setOverlayX(0.25f)
+        vm.setOverlayY(0.9f) // locked in ROTATE
+        vm.nudgeSelection(1, 0)
+        val rotatedAngle = vm.uiState.value.activeViewRig.boneRotations[BoneId.UPPER_ARM_L] ?: 0f
+        assertTrue(rotatedAngle > 40f)
+        assertEquals(initScale, vm.uiState.value.activeViewRig.boneScales[BoneId.UPPER_ARM_L] ?: 1.0f, 0.0001f)
+        assertEquals(movedX, vm.uiState.value.activeViewRig.boneXOffsets[BoneId.UPPER_ARM_L] ?: 0f, 0.0001f)
+        assertEquals(movedY, vm.uiState.value.activeViewRig.boneYOffsets[BoneId.UPPER_ARM_L] ?: 0f, 0.0001f)
+
+        // SIZE changes ONLY bone scale (never rotation or offset) & ignores canvas drag
+        vm.setActiveTool(com.example.studio.rigforge.ui.PartToolMode.SIZE)
+        vm.setOverlayX(0.2f)
+        vm.nudgeSelection(1, 0)
+        val scaledBone = vm.uiState.value.activeViewRig.boneScales[BoneId.UPPER_ARM_L] ?: 1.0f
+        vm.applyCanvasDrag(Offset(40f, -30f), rigHeightPx = 400f, frameAngleDeg = 0f)
+        assertEquals(scaledBone, vm.uiState.value.activeViewRig.boneScales[BoneId.UPPER_ARM_L] ?: 1.0f, 0.0001f)
+        assertEquals(rotatedAngle, vm.uiState.value.activeViewRig.boneRotations[BoneId.UPPER_ARM_L] ?: 0f, 0.0001f)
+        assertEquals(movedX, vm.uiState.value.activeViewRig.boneXOffsets[BoneId.UPPER_ARM_L] ?: 0f, 0.0001f)
+
+        // --- Part PNG mode ---
+        vm.setEditMode(com.example.studio.rigforge.model.EditMode.PART_PNG)
+        vm.selectPart(PartSlot.HEAD)
+        val pInitScale = vm.uiState.value.selectedPart.scale
+        val pInitRot = vm.uiState.value.selectedPart.rotationDeg
+        vm.setActiveTool(com.example.studio.rigforge.ui.PartToolMode.MOVE)
+        vm.applyCanvasDrag(Offset(20f, 0f), rigHeightPx = 400f, frameAngleDeg = 0f)
+        assertEquals(pInitScale, vm.uiState.value.selectedPart.scale, 0.0001f)
+        assertEquals(pInitRot, vm.uiState.value.selectedPart.rotationDeg, 0.0001f)
+
+        val pMovedX = vm.uiState.value.selectedPart.offsetXNorm
+        vm.setActiveTool(com.example.studio.rigforge.ui.PartToolMode.SIZE)
+        vm.applyCanvasDrag(Offset(20f, 0f), rigHeightPx = 400f, frameAngleDeg = 0f)
+        assertTrue(vm.uiState.value.selectedPart.scale > pInitScale)
+        assertEquals(pInitRot, vm.uiState.value.selectedPart.rotationDeg, 0.0001f)
+        assertEquals(pMovedX, vm.uiState.value.selectedPart.offsetXNorm, 0.0001f)
+
+        // --- Custom Bone mode ---
+        vm.addCustomBone(name = "Tail", parentBone = BoneId.TORSO)
+        val cbId = vm.uiState.value.selectedCustomBoneId!!
+        val cbInit = vm.uiState.value.selectedCustomBone!!
+        vm.setActiveTool(com.example.studio.rigforge.ui.PartToolMode.MOVE)
+        vm.nudgeSelection(1, 0)
+        val cbMoved = vm.uiState.value.selectedCustomBone!!
+        assertTrue(cbMoved.offsetXNorm > cbInit.offsetXNorm)
+        assertEquals(cbInit.lengthNorm, cbMoved.lengthNorm, 0.0001f)
+        assertEquals(cbInit.scale, cbMoved.scale, 0.0001f)
+        assertEquals(cbInit.angleDeg, cbMoved.angleDeg, 0.0001f)
+
+        vm.setActiveTool(com.example.studio.rigforge.ui.PartToolMode.ROTATE)
+        vm.nudgeSelection(1, 0)
+        val cbRot = vm.uiState.value.selectedCustomBone!!
+        assertTrue(cbRot.angleDeg > cbMoved.angleDeg)
+        assertEquals(cbMoved.scale, cbRot.scale, 0.0001f)
+        assertEquals(cbMoved.offsetXNorm, cbRot.offsetXNorm, 0.0001f)
+        assertEquals(cbId, cbRot.id)
+    }
 }
 

@@ -194,9 +194,15 @@ fun CharacterCanvas(
                             } else if (!isMultiTouch) {
                                 val change = pressed.first()
                                 val deltaScreen = change.position - change.previousPosition
+                                val canCanvasDrag = when {
+                                    curActiveTool == PartToolMode.LAYER -> false
+                                    curSelectedCustom != null -> curActiveTool != PartToolMode.SIZE
+                                    curEditMode == EditMode.BONE -> curActiveTool == PartToolMode.MOVE || curActiveTool == PartToolMode.ROTATE
+                                    else -> true
+                                }
                                 if (!didDrag && (change.position - startScreenPos).getDistance() > touchSlop) {
                                     didDrag = true
-                                    if (curActiveTool != PartToolMode.LAYER) {
+                                    if (canCanvasDrag) {
                                         curOnDragStart()
                                         batchStarted = true
                                     }
@@ -204,16 +210,36 @@ fun CharacterCanvas(
                                 if (didDrag && deltaScreen != Offset.Zero) {
                                     change.consume()
                                     val solved = lastSolved
-                                    if (solved != null && curActiveTool != PartToolMode.LAYER) {
+                                    if (solved != null && canCanvasDrag) {
                                         val worldDelta = deltaScreen / zoom
                                         val prevWorldPos = screenToWorld(change.previousPosition, center, zoom, panOffset)
                                         val nextWorldPos = screenToWorld(change.position, center, zoom, panOffset)
                                         when {
                                             curSelectedCustom != null -> {
-                                                curOnRotateCustomDrag(curSelectedCustom!!, prevWorldPos, nextWorldPos, solved)
+                                                when (curActiveTool) {
+                                                    PartToolMode.ROTATE -> {
+                                                        curOnRotateCustomDrag(curSelectedCustom!!, prevWorldPos, nextWorldPos, solved)
+                                                    }
+                                                    PartToolMode.MOVE, PartToolMode.PIVOT -> {
+                                                        val frameAngle = solved.customBones
+                                                            .firstOrNull { it.config.id == curSelectedCustom }
+                                                            ?.parentFrameAngleDeg ?: 0f
+                                                        curOnDragDelta(worldDelta, solved.rigHeightPx, frameAngle)
+                                                    }
+                                                    PartToolMode.SIZE, PartToolMode.LAYER -> Unit
+                                                }
                                             }
                                             curEditMode == EditMode.BONE -> {
-                                                curOnRotateBoneDrag(curSelectedBone, prevWorldPos, nextWorldPos, solved)
+                                                when (curActiveTool) {
+                                                    PartToolMode.ROTATE -> {
+                                                        curOnRotateBoneDrag(curSelectedBone, prevWorldPos, nextWorldPos, solved)
+                                                    }
+                                                    PartToolMode.MOVE -> {
+                                                        val frameAngle = solved.bones[curSelectedBone]?.parentFrameAngleDeg ?: 0f
+                                                        curOnDragDelta(worldDelta, solved.rigHeightPx, frameAngle)
+                                                    }
+                                                    PartToolMode.SIZE, PartToolMode.PIVOT, PartToolMode.LAYER -> Unit
+                                                }
                                             }
                                             else -> {
                                                 val frameAngle = RigEngine.partAnchorAndAlignAngle(curSelectedPart, solved)?.second

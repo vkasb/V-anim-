@@ -220,44 +220,14 @@ private fun CharacterDockContent(
         }
 
         CreatorDockSection.PARTS -> {
-            // Fixed Base + Bones/PNGs toggle pinned left; remaining chips scroll right
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Surface(
-            onClick = viewModel::openPartsSheet,
-            shape = RoundedCornerShape(10.dp),
-            color = StudioSurfaceElevated,
-            border = BorderStroke(1.dp, StudioOutline),
-            modifier = Modifier
-                .minimumInteractiveComponentSize()
-                .testTag("open_parts_sheet_button"),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            // Base and Bones/PNGs live on the canvas rails; keep the full width for scrollable chips.
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Icon(Icons.Filled.Tune, contentDescription = "Parts & Overlap", tint = BoneCyan, modifier = Modifier.size(16.dp))
-                Text("Base", style = MaterialTheme.typography.labelMedium, color = StudioTextPrimary)
-            }
-        }
-        CompactPill(
-            label = if (state.editMode == EditMode.BONE) "Bones" else "PNGs",
-            checked = state.editMode == EditMode.BONE,
-            accent = if (state.editMode == EditMode.BONE) BoneCyan else PartAmber,
-            onClick = viewModel::toggleEditMode,
-            testTag = "toggle_edit_mode_chip",
-        )
-        LazyRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
             item {
                 Surface(
                     onClick = viewModel::openAddBoneDialog,
@@ -316,7 +286,6 @@ private fun CharacterDockContent(
             )
         }
         }
-    }
         }
 
         CreatorDockSection.TOOLS -> {
