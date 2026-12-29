@@ -49,9 +49,13 @@ fun CanvasOverlayXSlider(
     readout: String,
     accent: Color,
     onValueChange: (Float) -> Unit,
+    onDragStart: () -> Unit = {},
+    onDragEnd: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val curOnChange by rememberUpdatedState(onValueChange)
+    val curOnStart by rememberUpdatedState(onDragStart)
+    val curOnEnd by rememberUpdatedState(onDragEnd)
     val clamped = value.coerceIn(-1f, 1f)
 
     Surface(
@@ -60,15 +64,15 @@ fun CanvasOverlayXSlider(
         border = BorderStroke(1.dp, StudioOutline.copy(alpha = 0.9f)),
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .height(42.dp)
             .testTag("overlay_x_slider"),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 text = "X",
@@ -79,25 +83,30 @@ fun CanvasOverlayXSlider(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
+                    .height(42.dp)
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            val pad = 12f
-                            val trackW = (size.width - pad * 2f).coerceAtLeast(1f)
-                            fun emit(x: Float) {
-                                val frac = ((x - pad) / trackW).coerceIn(0f, 1f)
-                                curOnChange(frac * 2f - 1f)
-                            }
-                            emit(down.position.x)
-                            down.consume()
-                            while (true) {
-                                val ev = awaitPointerEvent()
-                                val ch = ev.changes.firstOrNull { it.pressed } ?: break
-                                if (ch.positionChanged()) {
-                                    emit(ch.position.x)
-                                    ch.consume()
+                            curOnStart()
+                            try {
+                                val pad = 12f
+                                val trackW = (size.width - pad * 2f).coerceAtLeast(1f)
+                                fun emit(x: Float) {
+                                    val frac = ((x - pad) / trackW).coerceIn(0f, 1f)
+                                    curOnChange(frac * 2f - 1f)
                                 }
+                                emit(down.position.x)
+                                down.consume()
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val ch = ev.changes.firstOrNull { it.pressed } ?: break
+                                    if (ch.positionChanged()) {
+                                        emit(ch.position.x)
+                                        ch.consume()
+                                    }
+                                }
+                            } finally {
+                                curOnEnd()
                             }
                         }
                     },
@@ -161,9 +170,13 @@ fun CanvasOverlayYSlider(
     readout: String,
     accent: Color,
     onValueChange: (Float) -> Unit,
+    onDragStart: () -> Unit = {},
+    onDragEnd: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val curOnChange by rememberUpdatedState(onValueChange)
+    val curOnStart by rememberUpdatedState(onDragStart)
+    val curOnEnd by rememberUpdatedState(onDragEnd)
     val clamped = value.coerceIn(-1f, 1f)
 
     Surface(
@@ -171,14 +184,14 @@ fun CanvasOverlayYSlider(
         color = StudioSurface.copy(alpha = 0.88f),
         border = BorderStroke(1.dp, StudioOutline.copy(alpha = 0.9f)),
         modifier = modifier
-            .width(44.dp)
+            .width(38.dp)
             .fillMaxHeight()
             .testTag("overlay_y_slider"),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(vertical = 10.dp),
+                .padding(vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -191,25 +204,30 @@ fun CanvasOverlayYSlider(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .width(44.dp)
+                    .width(38.dp)
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            val pad = 12f
-                            val trackH = (size.height - pad * 2f).coerceAtLeast(1f)
-                            fun emit(y: Float) {
-                                val frac = ((y - pad) / trackH).coerceIn(0f, 1f)
-                                curOnChange(frac * 2f - 1f)
-                            }
-                            emit(down.position.y)
-                            down.consume()
-                            while (true) {
-                                val ev = awaitPointerEvent()
-                                val ch = ev.changes.firstOrNull { it.pressed } ?: break
-                                if (ch.positionChanged()) {
-                                    emit(ch.position.y)
-                                    ch.consume()
+                            curOnStart()
+                            try {
+                                val pad = 12f
+                                val trackH = (size.height - pad * 2f).coerceAtLeast(1f)
+                                fun emit(y: Float) {
+                                    val frac = ((y - pad) / trackH).coerceIn(0f, 1f)
+                                    curOnChange(frac * 2f - 1f)
                                 }
+                                emit(down.position.y)
+                                down.consume()
+                                while (true) {
+                                    val ev = awaitPointerEvent()
+                                    val ch = ev.changes.firstOrNull { it.pressed } ?: break
+                                    if (ch.positionChanged()) {
+                                        emit(ch.position.y)
+                                        ch.consume()
+                                    }
+                                }
+                            } finally {
+                                curOnEnd()
                             }
                         }
                     },

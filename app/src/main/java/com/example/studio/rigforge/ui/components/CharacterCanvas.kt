@@ -87,6 +87,8 @@ fun CharacterCanvas(
     onDragCustomBoneEndpoint: (customBoneId: String, newTipWorldPos: Offset, solvedRig: SolvedRig) -> Unit,
     onRotateBoneDrag: (boneId: BoneId, prevWorldPos: Offset, nextWorldPos: Offset, solvedRig: SolvedRig) -> Unit = { _, _, _, _ -> },
     onRotateCustomBoneDrag: (customBoneId: String, prevWorldPos: Offset, nextWorldPos: Offset, solvedRig: SolvedRig) -> Unit = { _, _, _, _ -> },
+    onDragStart: () -> Unit = {},
+    onDragEnd: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var timeSec by remember { mutableFloatStateOf(0f) }
@@ -133,6 +135,8 @@ fun CharacterCanvas(
     val curOnDragCustomTip by rememberUpdatedState(onDragCustomBoneEndpoint)
     val curOnRotateBoneDrag by rememberUpdatedState(onRotateBoneDrag)
     val curOnRotateCustomDrag by rememberUpdatedState(onRotateCustomBoneDrag)
+    val curOnDragStart by rememberUpdatedState(onDragStart)
+    val curOnDragEnd by rememberUpdatedState(onDragEnd)
 
     Box(
         modifier = modifier
@@ -146,6 +150,7 @@ fun CharacterCanvas(
                     val startScreenPos = firstDown.position
                     val touchSlop = viewConfiguration.touchSlop
                     var didDrag = false
+                    var batchStarted = false
                     var isMultiTouch = false
                     var activeTipPos: Offset? = null
                     val center = Offset(canvasSize.width * 0.5f, canvasSize.height * 0.5f)
@@ -161,53 +166,68 @@ fun CharacterCanvas(
                         }
                     }
 
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val pressed = event.changes.filter { it.pressed }
-                        if (pressed.isEmpty()) break
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressed = event.changes.filter { it.pressed }
+                            if (pressed.isEmpty()) break
 
-                        if (pressed.size >= 2) {
-                            isMultiTouch = true
-                            didDrag = true
-                            val zoomChange = event.calculateZoom()
-                            val panChange = event.calculatePan()
-                            val centroid = event.calculateCentroid(useCurrent = true)
-                            if (zoomChange != 1f || panChange != Offset.Zero) {
-                                val oldZoom = zoom
-                                val newZoom = (oldZoom * zoomChange).coerceIn(0.4f, 4.0f)
-                                val zoomFactor = newZoom / oldZoom
-                                val relCentroid = centroid - center - panOffset
-                                panOffset = panOffset + panChange + relCentroid * (1f - zoomFactor)
-                                zoom = newZoom
-                                event.changes.forEach { if (it.positionChanged()) it.consume() }
-                            }
-                        } else if (!isMultiTouch) {
-                            val change = pressed.first()
-                            val deltaScreen = change.position - change.previousPosition
-                            if (!didDrag && (change.position - startScreenPos).getDistance() > touchSlop) {
+                            if (pressed.size >= 2) {
+                                isMultiTouch = true
                                 didDrag = true
-                            }
-                            if (didDrag && deltaScreen != Offset.Zero) {
-                                change.consume()
-                                val solved = lastSolved
-                                if (solved != null && curActiveTool != PartToolMode.LAYER) {
-                                    val worldDelta = deltaScreen / zoom
-                                    val prevWorldPos = screenToWorld(change.previousPosition, center, zoom, panOffset)
-                                    val nextWorldPos = screenToWorld(change.position, center, zoom, panOffset)
-                                    when {
-                                        curSelectedCustom != null -> {
-                                            curOnRotateCustomDrag(curSelectedCustom!!, prevWorldPos, nextWorldPos, solved)
-                                        }
-                                        curEditMode == EditMode.BONE -> {
-                                            curOnRotateBoneDrag(curSelectedBone, prevWorldPos, nextWorldPos, solved)
-                                        }
-                                        else -> {
-                                            val frameAngle = solved.boneFrameAngle(curSelectedPart.attachedBone)
-                                            curOnDragDelta(worldDelta, solved.rigHeightPx, frameAngle)
+                                if (batchStarted) {
+                                    curOnDragEnd()
+                                    batchStarted = false
+                                }
+                                val zoomChange = event.calculateZoom()
+                                val panChange = event.calculatePan()
+                                val centroid = event.calculateCentroid(useCurrent = true)
+                                if (zoomChange != 1f || panChange != Offset.Zero) {
+                                    val oldZoom = zoom
+                                    val newZoom = (oldZoom * zoomChange).coerceIn(0.4f, 4.0f)
+                                    val zoomFactor = newZoom / oldZoom
+                                    val relCentroid = centroid - center - panOffset
+                                    panOffset = panOffset + panChange + relCentroid * (1f - zoomFactor)
+                                    zoom = newZoom
+                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
+                            } else if (!isMultiTouch) {
+                                val change = pressed.first()
+                                val deltaScreen = change.position - change.previousPosition
+                                if (!didDrag && (change.position - startScreenPos).getDistance() > touchSlop) {
+                                    didDrag = true
+                                    if (curActiveTool != PartToolMode.LAYER) {
+                                        curOnDragStart()
+                                        batchStarted = true
+                                    }
+                                }
+                                if (didDrag && deltaScreen != Offset.Zero) {
+                                    change.consume()
+                                    val solved = lastSolved
+                                    if (solved != null && curActiveTool != PartToolMode.LAYER) {
+                                        val worldDelta = deltaScreen / zoom
+                                        val prevWorldPos = screenToWorld(change.previousPosition, center, zoom, panOffset)
+                                        val nextWorldPos = screenToWorld(change.position, center, zoom, panOffset)
+                                        when {
+                                            curSelectedCustom != null -> {
+                                                curOnRotateCustomDrag(curSelectedCustom!!, prevWorldPos, nextWorldPos, solved)
+                                            }
+                                            curEditMode == EditMode.BONE -> {
+                                                curOnRotateBoneDrag(curSelectedBone, prevWorldPos, nextWorldPos, solved)
+                                            }
+                                            else -> {
+                                                val frameAngle = RigEngine.partAnchorAndAlignAngle(curSelectedPart, solved)?.second
+                                                    ?: solved.boneFrameAngle(curSelectedPart.attachedBone)
+                                                curOnDragDelta(worldDelta, solved.rigHeightPx, frameAngle)
+                                            }
                                         }
                                     }
                                 }
                             }
+                        }
+                    } finally {
+                        if (batchStarted) {
+                            curOnDragEnd()
                         }
                     }
 
@@ -242,16 +262,17 @@ fun CharacterCanvas(
                             }
                         } else {
                             val visibleParts = curViewRig.parts.filter { it.visible }
-                            val nearestPart = visibleParts.minByOrNull { part ->
+                            val scored = visibleParts.mapNotNull { part ->
+                                val metrics = RigEngine.computePartDrawMetrics(part, solved, curCategory) ?: return@mapNotNull null
                                 val pt = solved.projectPartOrigin(part)
-                                val metrics = RigEngine.computePartDrawMetrics(part, solved, curCategory)
-                                val bw = metrics?.drawW ?: 40f
-                                val bh = metrics?.drawH ?: 40f
+                                val bw = metrics.drawW.coerceAtLeast(36f)
+                                val bh = metrics.drawH.coerceAtLeast(36f)
                                 val mid = pt + Offset(0f, (0.5f - part.pivotY) * bh)
-                                (worldTap - mid).getDistance() / maxOf(bw, bh, 40f)
-                            }
-                            if (nearestPart != null) {
-                                curOnSelectPart(nearestPart.slot)
+                                val normDist = (worldTap - mid).getDistance() / maxOf(bw, bh, 40f)
+                                part to normDist
+                            }.minByOrNull { it.second }
+                            if (scored != null && scored.second <= 1.15f) {
+                                curOnSelectPart(scored.first.slot)
                             }
                         }
                     }

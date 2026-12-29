@@ -764,4 +764,69 @@ class RigForgeUnitTest {
         val sections = com.example.studio.rigforge.ui.CreatorDockSection.entries.map { it.name }.toSet()
         assertEquals(setOf("NONE", "POSE", "PARTS", "TOOLS"), sections)
     }
+
+    @Test
+    fun undoRedo_worksForBatchedDrags_sliders_andVehicleEdits() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = com.example.studio.rigforge.ui.StudioViewModel(app)
+        vm.chooseInitialCategory(StudioCategory.HUMAN)
+        assertFalse(vm.uiState.value.canUndo)
+        assertFalse(vm.uiState.value.canRedo)
+
+        // 1. Batched part drag creates exactly 1 clean undo step
+        val startX = vm.uiState.value.selectedPart.offsetXNorm
+        vm.beginEditBatch()
+        vm.applyCanvasDrag(Offset(15f, 0f), rigHeightPx = 400f, frameAngleDeg = 0f)
+        vm.applyCanvasDrag(Offset(20f, 0f), rigHeightPx = 400f, frameAngleDeg = 0f)
+        vm.endEditBatch()
+        val movedX = vm.uiState.value.selectedPart.offsetXNorm
+        assertTrue("Expected positive drag X delta", movedX > startX)
+        assertTrue(vm.uiState.value.canUndo)
+        assertFalse(vm.uiState.value.canRedo)
+
+        // Undo restores exact pre-drag position and enables Redo
+        vm.undo()
+        assertEquals(startX, vm.uiState.value.selectedPart.offsetXNorm, 0.0001f)
+        assertFalse(vm.uiState.value.canUndo)
+        assertTrue(vm.uiState.value.canRedo)
+
+        // Redo re-applies the dragged position
+        vm.redo()
+        assertEquals(movedX, vm.uiState.value.selectedPart.offsetXNorm, 0.0001f)
+        assertTrue(vm.uiState.value.canUndo)
+        assertFalse(vm.uiState.value.canRedo)
+
+        // 2. Flipped part MOVE drag must still move RIGHT (+offsetXNorm) when dragged RIGHT
+        vm.updateSelectedPart({ it.copy(flipH = true) }, pushUndo = true)
+        val flippedStartX = vm.uiState.value.selectedPart.offsetXNorm
+        vm.beginEditBatch()
+        vm.applyCanvasDrag(Offset(18f, 0f), rigHeightPx = 400f, frameAngleDeg = 0f)
+        vm.endEditBatch()
+        assertTrue(
+            "Flipped part MOVE should still follow finger rightward",
+            vm.uiState.value.selectedPart.offsetXNorm > flippedStartX,
+        )
+
+        // 3. LAYER mode blocks X/Y overlay sliders from shifting part offsets
+        val lockedX = vm.uiState.value.selectedPart.offsetXNorm
+        val lockedY = vm.uiState.value.selectedPart.offsetYNorm
+        vm.setActiveTool(com.example.studio.rigforge.ui.PartToolMode.LAYER)
+        vm.setOverlayX(0.9f)
+        vm.setOverlayY(-0.9f)
+        assertEquals(lockedX, vm.uiState.value.selectedPart.offsetXNorm, 0.0001f)
+        assertEquals(lockedY, vm.uiState.value.selectedPart.offsetYNorm, 0.0001f)
+
+        // 4. Vehicle edits support Undo/Redo too
+        vm.chooseInitialCategory(StudioCategory.VEHICLE)
+        val origWheels = vm.uiState.value.vehicleProject.wheels.size
+        vm.addWheel()
+        assertEquals(origWheels + 1, vm.uiState.value.vehicleProject.wheels.size)
+        assertTrue(vm.uiState.value.canUndo)
+        vm.undo()
+        assertEquals(origWheels, vm.uiState.value.vehicleProject.wheels.size)
+        assertTrue(vm.uiState.value.canRedo)
+        vm.redo()
+        assertEquals(origWheels + 1, vm.uiState.value.vehicleProject.wheels.size)
+    }
 }
+

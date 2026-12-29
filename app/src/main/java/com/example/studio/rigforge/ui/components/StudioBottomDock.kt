@@ -247,12 +247,10 @@ private fun CharacterDockContent(
             }
         }
         CompactPill(
-            label = if (state.editMode == EditMode.BONE) "PNGs" else "Bones",
+            label = if (state.editMode == EditMode.BONE) "Bones" else "PNGs",
             checked = state.editMode == EditMode.BONE,
             accent = if (state.editMode == EditMode.BONE) BoneCyan else PartAmber,
-            onClick = {
-                viewModel.setEditMode(if (state.editMode == EditMode.BONE) EditMode.PART_PNG else EditMode.BONE)
-            },
+            onClick = viewModel::toggleEditMode,
             testTag = "toggle_edit_mode_chip",
         )
         LazyRow(
@@ -469,7 +467,8 @@ private fun InlineToolValueRow(
                     range = 0.3f..3.0f,
                     readout = String.format("%.2fx", cb.scale),
                     accent = accent,
-                    onValueChange = { v -> viewModel.updateCustomBone(cb.id) { it.copy(scale = v) } },
+                    onValueChange = { v -> viewModel.updateCustomBone(cb.id, continuous = true) { it.copy(scale = v) } },
+                    onValueChangeFinished = viewModel::endEditBatch,
                 )
             }
             cb != null && state.activeTool == PartToolMode.ROTATE -> {
@@ -478,7 +477,8 @@ private fun InlineToolValueRow(
                     range = -180f..180f,
                     readout = String.format("%+.0f°", cb.angleDeg),
                     accent = accent,
-                    onValueChange = { v -> viewModel.updateCustomBone(cb.id) { it.copy(angleDeg = v) } },
+                    onValueChange = { v -> viewModel.updateCustomBone(cb.id, continuous = true) { it.copy(angleDeg = v) } },
+                    onValueChangeFinished = viewModel::endEditBatch,
                 )
             }
             cb != null && state.activeTool == PartToolMode.LAYER -> {
@@ -496,7 +496,8 @@ private fun InlineToolValueRow(
                     range = 0f..45f,
                     readout = String.format("Sway %.0f°", cb.swayAmountDeg),
                     accent = accent,
-                    onValueChange = { v -> viewModel.updateCustomBone(cb.id) { it.copy(swayAmountDeg = v) } },
+                    onValueChange = { v -> viewModel.updateCustomBone(cb.id, continuous = true) { it.copy(swayAmountDeg = v) } },
+                    onValueChangeFinished = viewModel::endEditBatch,
                 )
             }
             state.editMode == EditMode.BONE && state.activeTool == PartToolMode.SIZE -> {
@@ -508,6 +509,7 @@ private fun InlineToolValueRow(
                     readout = String.format("%.2fx", bs),
                     accent = accent,
                     onValueChange = viewModel::updateSelectedBoneScale,
+                    onValueChangeFinished = viewModel::endEditBatch,
                 )
             }
             state.editMode == EditMode.BONE && state.activeTool == PartToolMode.ROTATE -> {
@@ -518,6 +520,7 @@ private fun InlineToolValueRow(
                     readout = String.format("%+.0f°", br),
                     accent = accent,
                     onValueChange = viewModel::updateSelectedBoneRotation,
+                    onValueChangeFinished = viewModel::endEditBatch,
                 )
             }
             state.editMode == EditMode.PART_PNG && state.activeTool == PartToolMode.SIZE -> {
@@ -526,7 +529,8 @@ private fun InlineToolValueRow(
                     range = 0.25f..3.0f,
                     readout = String.format("%.2fx", state.selectedPart.scale),
                     accent = accent,
-                    onValueChange = { v -> viewModel.updateSelectedPart({ it.copy(scale = v) }) },
+                    onValueChange = { v -> viewModel.updateSelectedPart({ it.copy(scale = v) }, continuous = true) },
+                    onValueChangeFinished = viewModel::endEditBatch,
                 )
             }
             state.editMode == EditMode.PART_PNG && state.activeTool == PartToolMode.ROTATE -> {
@@ -535,7 +539,8 @@ private fun InlineToolValueRow(
                     range = -180f..180f,
                     readout = String.format("%+.0f°", state.selectedPart.rotationDeg),
                     accent = accent,
-                    onValueChange = { v -> viewModel.updateSelectedPart({ it.copy(rotationDeg = v) }) },
+                    onValueChange = { v -> viewModel.updateSelectedPart({ it.copy(rotationDeg = v) }, continuous = true) },
+                    onValueChangeFinished = viewModel::endEditBatch,
                 )
             }
             state.editMode == EditMode.BONE && state.activeTool == PartToolMode.LAYER -> {
@@ -668,6 +673,7 @@ private fun VehicleDockContent(
                     readout = String.format("R %.2fx", state.vehicleProject.rotorScale),
                     accent = BoneCyan,
                     onValueChange = { viewModel.updateRotor(scale = it) },
+                    onValueChangeFinished = viewModel::endEditBatch,
                 )
                 VehicleTab.WHEELS -> {
                     val w = state.selectedWheel
@@ -677,7 +683,8 @@ private fun VehicleDockContent(
                             range = 0.05f..0.6f,
                             readout = String.format("r %.2f", w.radiusNorm),
                             accent = PartAmber,
-                            onValueChange = { r -> viewModel.updateWheel(w.id) { it.copy(radiusNorm = r) } },
+                            onValueChange = { r -> viewModel.updateWheel(w.id, continuous = true) { it.copy(radiusNorm = r) } },
+                            onValueChangeFinished = viewModel::endEditBatch,
                         )
                     }
                 }
@@ -756,6 +763,7 @@ private fun InlineSlider(
     readout: String,
     accent: Color,
     onValueChange: (Float) -> Unit,
+    onValueChangeFinished: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -767,6 +775,7 @@ private fun InlineSlider(
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),
             onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
             valueRange = range,
             colors = SliderDefaults.colors(
                 thumbColor = accent,

@@ -158,6 +158,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private val undoStacks = mutableMapOf<StudioCategory, ArrayDeque<CharacterProject>>()
     private val redoStacks = mutableMapOf<StudioCategory, ArrayDeque<CharacterProject>>()
+    private val vehicleUndoStack = ArrayDeque<VehicleProject>()
+    private val vehicleRedoStack = ArrayDeque<VehicleProject>()
+
+    private var batchCharacterSnapshot: CharacterProject? = null
+    private var batchCharacterCategory: StudioCategory? = null
+    private var batchVehicleSnapshot: VehicleProject? = null
+    private var lastAutoUndoMs: Long = 0L
 
     private val _events = MutableSharedFlow<StudioEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<StudioEvent> = _events.asSharedFlow()
@@ -250,13 +257,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectCategory(category: StudioCategory) {
+        cancelEditBatch()
         _uiState.update { state ->
+            val (canU, canR) = if (category.isCharacter) {
+                (undoStacks[category]?.isNotEmpty() == true) to (redoStacks[category]?.isNotEmpty() == true)
+            } else {
+                vehicleUndoStack.isNotEmpty() to vehicleRedoStack.isNotEmpty()
+            }
             state.copy(
                 activeCategory = category,
                 activeView = ViewSide.SIDE,
                 selectedCustomBoneId = null,
-                canUndo = undoStacks[category]?.isNotEmpty() == true,
-                canRedo = redoStacks[category]?.isNotEmpty() == true,
+                canUndo = canU,
+                canRedo = canR,
                 cameraResetToken = state.cameraResetToken + 1,
             )
         }
@@ -487,11 +500,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 view.updatePart(slot) { it.copy(localAssetId = null, useVectorFallback = true) }
             }
         }
+        refreshEstimatedSize()
     }
 
-    fun updateSelectedPart(transform: (PartConfig) -> PartConfig, pushUndo: Boolean = false) {
+    fun updateSelectedPart(
+        transform: (PartConfig) -> PartConfig,
+        pushUndo: Boolean = false,
+        continuous: Boolean = false,
+    ) {
         val slot = _uiState.value.selectedPartSlot
-        mutateActiveCharacter(pushUndo = pushUndo) { project ->
+        mutateActiveCharacter(pushUndo = pushUndo, continuous = continuous) { project ->
             project.updateView(_uiState.value.activeView) { view ->
                 RigHierarchyOps.applyPartTransformWithFaceSync(view, slot, transform)
             }
@@ -549,23 +567,23 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun updateSelectedBoneOffset(x: Float, y: Float, pushUndo: Boolean = false) {
+    fun updateSelectedBoneOffset(x: Float, y: Float, pushUndo: Boolean = false, continuous: Boolean = false) {
         val bone = _uiState.value.selectedBoneId
-        mutateActiveCharacter(pushUndo = pushUndo) { project ->
+        mutateActiveCharacter(pushUndo = pushUndo, continuous = continuous) { project ->
             project.updateView(_uiState.value.activeView) { view -> view.setBoneOffset(bone, x, y) }
         }
     }
 
     fun updateSelectedBoneScale(scale: Float) {
         val bone = _uiState.value.selectedBoneId
-        mutateActiveCharacter(pushUndo = false) { project ->
+        mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
             project.updateView(_uiState.value.activeView) { view -> view.setBoneScale(bone, scale) }
         }
     }
 
     fun updateSelectedBoneRotation(deg: Float) {
         val bone = _uiState.value.selectedBoneId
-        mutateActiveCharacter(pushUndo = false) { project ->
+        mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
             project.updateView(_uiState.value.activeView) { view -> view.setBoneRotation(bone, deg) }
         }
     }
@@ -675,9 +693,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (!state.activeCategory.isCharacter) {
             val mapped = (v * 0.5f + 0.5f).coerceIn(0f, 1f)
             if (state.vehicleTab == VehicleTab.ROTOR) updateRotor(xNorm = mapped)
-            else state.selectedWheel?.let { w -> updateWheel(w.id) { it.copy(xNorm = mapped) } }
+            else state.selectedWheel?.let { w -> updateWheel(w.id, continuous = true) { it.copy(xNorm = mapped) } }
             return
         }
+        if (state.activeTool == PartToolMode.LAYER) return
         val cbId = state.selectedCustomBoneId
         when {
             cbId != null -> {
@@ -690,10 +709,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             state.activeTool == PartToolMode.PIVOT -> {
                 val p = (v * 0.5f + 0.5f).coerceIn(0f, 1f)
-                updateSelectedPart({ it.copy(pivotX = p) })
+                updateSelectedPart({ it.copy(pivotX = p) }, continuous = true)
             }
             else -> {
-                updateSelectedPart({ it.copy(offsetXNorm = v * OVERLAY_PART_RANGE) })
+                updateSelectedPart({ it.copy(offsetXNorm = v * OVERLAY_PART_RANGE) }, continuous = true)
             }
         }
     }
@@ -704,9 +723,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (!state.activeCategory.isCharacter) {
             val mapped = (v * 0.5f + 0.5f).coerceIn(0f, 1f)
             if (state.vehicleTab == VehicleTab.ROTOR) updateRotor(yNorm = mapped)
-            else state.selectedWheel?.let { w -> updateWheel(w.id) { it.copy(yNorm = mapped) } }
+            else state.selectedWheel?.let { w -> updateWheel(w.id, continuous = true) { it.copy(yNorm = mapped) } }
             return
         }
+        if (state.activeTool == PartToolMode.LAYER) return
         val cbId = state.selectedCustomBoneId
         when {
             cbId != null -> {
@@ -719,10 +739,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             state.activeTool == PartToolMode.PIVOT -> {
                 val p = (v * 0.5f + 0.5f).coerceIn(0f, 1f)
-                updateSelectedPart({ it.copy(pivotY = p) })
+                updateSelectedPart({ it.copy(pivotY = p) }, continuous = true)
             }
             else -> {
-                updateSelectedPart({ it.copy(offsetYNorm = v * OVERLAY_PART_RANGE) })
+                updateSelectedPart({ it.copy(offsetYNorm = v * OVERLAY_PART_RANGE) }, continuous = true)
             }
         }
     }
@@ -796,7 +816,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             category = state.activeCategory,
             viewSide = ViewSide.SIDE,
         ) ?: return
-        mutateActiveCharacter(pushUndo = false) { project ->
+        mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
             project.updateView(ViewSide.SIDE) { view ->
                 view.setBoneScale(boneId, res.first).setBoneRotation(boneId, res.second)
             }
@@ -853,7 +873,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             viewSide = state.activeView,
         ) ?: return
         val (newScale, newRotDeg) = result
-        mutateActiveCharacter(pushUndo = false) { project ->
+        mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
             project.updateView(state.activeView) { view ->
                 view.setBoneScale(boneId, newScale).setBoneRotation(boneId, newRotDeg)
             }
@@ -865,7 +885,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val state = _uiState.value
         val result = RigEngine.solveCustomBoneEndpoint(customBoneId, newTipScreenPos, solvedRig) ?: return
         val (newLenNorm, newAngleDeg) = result
-        mutateActiveCharacter(pushUndo = false) { project ->
+        mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
             project.updateView(state.activeView) { view ->
                 view.copy(customBones = view.customBones.map {
                     if (it.id == customBoneId) it.copy(lengthNorm = newLenNorm, angleDeg = newAngleDeg) else it
@@ -893,7 +913,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             solvedRig = solvedRig,
             currentUserRotDeg = curRot,
         ) ?: return
-        mutateActiveCharacter(pushUndo = false) { project ->
+        mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
             project.updateView(state.activeView) { view ->
                 view.setBoneRotation(boneId, nextRot)
             }
@@ -918,7 +938,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             solvedRig = solvedRig,
             currentAngleDeg = cb.angleDeg,
         ) ?: return
-        mutateActiveCharacter(pushUndo = false) { project ->
+        mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
             project.updateView(state.activeView) { view ->
                 view.copy(customBones = view.customBones.map {
                     if (it.id == customBoneId) it.copy(angleDeg = nextRot) else it
@@ -946,26 +966,29 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             val flippedDx = if (part.flipH) -dxNorm else dxNorm
             when (state.activeTool) {
                 PartToolMode.PIVOT -> {
+                    val rotDelta = RigMath.inverseRotate(Offset(dxNorm, dyNorm), part.rotationDeg)
+                    val pivotDx = if (part.flipH) -rotDelta.x else rotDelta.x
                     updateSelectedPart({ p ->
                         p.copy(
-                            pivotX = (p.pivotX + flippedDx * 2.5f).coerceIn(0f, 1f),
-                            pivotY = (p.pivotY + dyNorm * 2.5f).coerceIn(0f, 1f),
+                            pivotX = (p.pivotX + pivotDx * 2.5f).coerceIn(0f, 1f),
+                            pivotY = (p.pivotY + rotDelta.y * 2.5f).coerceIn(0f, 1f),
                         )
-                    })
+                    }, continuous = true)
                 }
                 PartToolMode.ROTATE -> {
                     val rotDelta = (flippedDx * 65f).coerceIn(-12f, 12f)
                     updateSelectedPart({ p ->
                         p.copy(rotationDeg = RigMath.normalizeDegrees(p.rotationDeg + rotDelta))
-                    })
+                    }, continuous = true)
                 }
                 PartToolMode.MOVE -> {
+                    // part.flipH is applied AFTER translate(shiftX, shiftY), so MOVE must NOT negate dxNorm.
                     updateSelectedPart({ p ->
                         p.copy(
-                            offsetXNorm = (p.offsetXNorm + flippedDx).coerceIn(-1.2f, 1.2f),
+                            offsetXNorm = (p.offsetXNorm + dxNorm).coerceIn(-1.2f, 1.2f),
                             offsetYNorm = (p.offsetYNorm + dyNorm).coerceIn(-1.2f, 1.2f),
                         )
-                    })
+                    }, continuous = true)
                 }
                 else -> Unit
             }
@@ -1099,8 +1122,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(selectedCustomBoneId = newBone.id, characterTab = CharacterTab.BONES) }
     }
 
-    fun updateCustomBone(id: String, pushUndo: Boolean = false, transform: (CustomBoneConfig) -> CustomBoneConfig) {
-        mutateActiveCharacter(pushUndo = pushUndo) { project ->
+    fun updateCustomBone(
+        id: String,
+        pushUndo: Boolean = false,
+        continuous: Boolean = false,
+        transform: (CustomBoneConfig) -> CustomBoneConfig,
+    ) {
+        mutateActiveCharacter(pushUndo = pushUndo, continuous = continuous) { project ->
             project.updateView(ViewSide.SIDE) { view ->
                 view.copy(customBones = view.customBones.map { if (it.id == id) transform(it) else it })
             }
@@ -1195,55 +1223,145 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _events.tryEmit(StudioEvent.Toast("Copied ${sourceSide.label} rig to ${targetSide.label}"))
     }
 
+    fun beginEditBatch() {
+        val state = _uiState.value
+        if (state.activeCategory.isCharacter) {
+            batchCharacterCategory = state.activeCategory
+            batchCharacterSnapshot = state.activeCharacter
+        } else {
+            batchVehicleSnapshot = state.vehicleProject
+        }
+    }
+
+    fun endEditBatch() {
+        val state = _uiState.value
+        val cat = batchCharacterCategory
+        val charSnap = batchCharacterSnapshot
+        if (cat != null && charSnap != null) {
+            val latest = state.characterProjects[cat]
+            if (latest != null && latest != charSnap) {
+                val stack = undoStacks.getOrPut(cat) { ArrayDeque() }
+                stack.addLast(charSnap)
+                if (stack.size > MAX_UNDO_STEPS) stack.removeFirst()
+                redoStacks[cat]?.clear()
+                if (state.activeCategory == cat) {
+                    _uiState.update { it.copy(canUndo = stack.isNotEmpty(), canRedo = false) }
+                }
+            }
+        }
+        val vehSnap = batchVehicleSnapshot
+        if (vehSnap != null && state.vehicleProject != vehSnap) {
+            vehicleUndoStack.addLast(vehSnap)
+            if (vehicleUndoStack.size > MAX_UNDO_STEPS) vehicleUndoStack.removeFirst()
+            vehicleRedoStack.clear()
+            if (!state.activeCategory.isCharacter) {
+                _uiState.update { it.copy(canUndo = vehicleUndoStack.isNotEmpty(), canRedo = false) }
+            }
+        }
+        batchCharacterCategory = null
+        batchCharacterSnapshot = null
+        batchVehicleSnapshot = null
+    }
+
+    private fun cancelEditBatch() {
+        batchCharacterCategory = null
+        batchCharacterSnapshot = null
+        batchVehicleSnapshot = null
+    }
+
     fun undo() {
+        cancelEditBatch()
         val cat = _uiState.value.activeCategory
-        if (!cat.isCharacter) return
+        if (!cat.isCharacter) {
+            if (vehicleUndoStack.isEmpty()) return
+            val current = _uiState.value.vehicleProject
+            val prev = vehicleUndoStack.removeLast()
+            vehicleRedoStack.addLast(current)
+            if (vehicleRedoStack.size > MAX_UNDO_STEPS) vehicleRedoStack.removeFirst()
+            _uiState.update {
+                it.copy(
+                    vehicleProject = prev,
+                    selectedWheelId = prev.wheels.firstOrNull { w -> w.id == it.selectedWheelId }?.id
+                        ?: prev.wheels.firstOrNull()?.id,
+                    canUndo = vehicleUndoStack.isNotEmpty(),
+                    canRedo = true,
+                )
+            }
+            draftRepo.saveVehicleDraft(prev)
+            refreshEstimatedSize()
+            return
+        }
         val stack = undoStacks[cat] ?: return
         if (stack.isEmpty()) return
         val current = _uiState.value.activeCharacter
         val prev = stack.removeLast()
-        redoStacks.getOrPut(cat) { ArrayDeque() }.addLast(current)
+        val redo = redoStacks.getOrPut(cat) { ArrayDeque() }
+        redo.addLast(current)
+        if (redo.size > MAX_UNDO_STEPS) redo.removeFirst()
+        val normalized = prev.copy(defaultFrontView = false, frontView = prev.sideView)
         _uiState.update {
             it.copy(
-                characterProjects = it.characterProjects + (cat to prev),
+                characterProjects = it.characterProjects + (cat to normalized),
                 canUndo = stack.isNotEmpty(),
                 canRedo = true,
             )
         }
-        draftRepo.saveCharacterDraft(prev)
+        draftRepo.saveCharacterDraft(normalized)
         refreshEstimatedSize()
     }
 
     fun redo() {
+        cancelEditBatch()
         val cat = _uiState.value.activeCategory
-        if (!cat.isCharacter) return
+        if (!cat.isCharacter) {
+            if (vehicleRedoStack.isEmpty()) return
+            val current = _uiState.value.vehicleProject
+            val next = vehicleRedoStack.removeLast()
+            vehicleUndoStack.addLast(current)
+            if (vehicleUndoStack.size > MAX_UNDO_STEPS) vehicleUndoStack.removeFirst()
+            _uiState.update {
+                it.copy(
+                    vehicleProject = next,
+                    selectedWheelId = next.wheels.firstOrNull { w -> w.id == it.selectedWheelId }?.id
+                        ?: next.wheels.firstOrNull()?.id,
+                    canUndo = true,
+                    canRedo = vehicleRedoStack.isNotEmpty(),
+                )
+            }
+            draftRepo.saveVehicleDraft(next)
+            refreshEstimatedSize()
+            return
+        }
         val stack = redoStacks[cat] ?: return
         if (stack.isEmpty()) return
         val current = _uiState.value.activeCharacter
         val next = stack.removeLast()
-        undoStacks.getOrPut(cat) { ArrayDeque() }.addLast(current)
+        val undo = undoStacks.getOrPut(cat) { ArrayDeque() }
+        undo.addLast(current)
+        if (undo.size > MAX_UNDO_STEPS) undo.removeFirst()
+        val normalized = next.copy(defaultFrontView = false, frontView = next.sideView)
         _uiState.update {
             it.copy(
-                characterProjects = it.characterProjects + (cat to next),
+                characterProjects = it.characterProjects + (cat to normalized),
                 canUndo = true,
                 canRedo = stack.isNotEmpty(),
             )
         }
-        draftRepo.saveCharacterDraft(next)
+        draftRepo.saveCharacterDraft(normalized)
         refreshEstimatedSize()
     }
 
     // --- Vehicle Actions ---
     fun updateVehicleMeta(name: String) {
-        mutateVehicle { it.copy(name = name) }
+        mutateVehicle(pushUndo = true) { it.copy(name = name) }
     }
 
     fun clearVehicleBodyPng() {
-        mutateVehicle { it.copy(bodyAssetId = null) }
+        mutateVehicle(pushUndo = true) { it.copy(bodyAssetId = null) }
     }
 
     fun clearVehicleRotorPng() {
-        mutateVehicle { it.copy(rotorAssetId = null) }
+        mutateVehicle(pushUndo = true) { it.copy(rotorAssetId = null) }
     }
 
     fun updateRotor(
@@ -1252,7 +1370,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         scale: Float? = null,
         spinSpeed: Float? = null,
     ) {
-        mutateVehicle {
+        mutateVehicle(pushUndo = false, continuous = true) {
             it.copy(
                 rotorXNorm = (xNorm ?: it.rotorXNorm).coerceIn(0f, 1f),
                 rotorYNorm = (yNorm ?: it.rotorYNorm).coerceIn(0f, 1f),
@@ -1271,18 +1389,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             radiusNorm = 0.22f,
             style = WheelStyle.CAR,
         )
-        mutateVehicle { it.copy(wheels = it.wheels + wheel) }
+        mutateVehicle(pushUndo = true) { it.copy(wheels = it.wheels + wheel) }
         _uiState.update { it.copy(selectedWheelId = wheel.id, vehicleTab = VehicleTab.WHEELS) }
     }
 
-    fun updateWheel(id: String, transform: (WheelConfig) -> WheelConfig) {
-        mutateVehicle { v ->
+    fun updateWheel(id: String, continuous: Boolean = false, transform: (WheelConfig) -> WheelConfig) {
+        mutateVehicle(pushUndo = !continuous, continuous = continuous) { v ->
             v.copy(wheels = v.wheels.map { if (it.id == id) transform(it) else it })
         }
     }
 
     fun deleteWheel(id: String) {
-        mutateVehicle { v ->
+        mutateVehicle(pushUndo = true) { v ->
             v.copy(wheels = v.wheels.filterNot { it.id == id })
         }
         _uiState.update {
@@ -1419,18 +1537,27 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun mutateActiveCharacter(
         pushUndo: Boolean,
+        continuous: Boolean = false,
         transform: (CharacterProject) -> CharacterProject,
     ) {
         val cat = _uiState.value.activeCategory
         if (!cat.isCharacter) return
         val current = _uiState.value.activeCharacter
-        if (pushUndo) {
+        val rawUpdated = transform(current)
+        if (rawUpdated == current) return
+        val now = System.currentTimeMillis()
+        val shouldRecordUndo = when {
+            pushUndo -> true
+            continuous && batchCharacterSnapshot == null && (now - lastAutoUndoMs) > AUTO_UNDO_DEBOUNCE_MS -> true
+            else -> false
+        }
+        if (shouldRecordUndo) {
             val stack = undoStacks.getOrPut(cat) { ArrayDeque() }
             stack.addLast(current)
-            if (stack.size > 25) stack.removeFirst()
+            if (stack.size > MAX_UNDO_STEPS) stack.removeFirst()
             redoStacks[cat]?.clear()
+            lastAutoUndoMs = now
         }
-        val rawUpdated = transform(current)
         // Single unified rig: always keep frontView mirrored to sideView so ZIP v4 exports stay 100% compatible.
         val updated = rawUpdated.copy(
             defaultFrontView = false,
@@ -1449,11 +1576,37 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     companion object {
         const val OVERLAY_PART_RANGE = 0.6f
         const val OVERLAY_BONE_RANGE = 0.45f
+        private const val MAX_UNDO_STEPS = 25
+        private const val AUTO_UNDO_DEBOUNCE_MS = 450L
     }
 
-    private fun mutateVehicle(transform: (VehicleProject) -> VehicleProject) {
-        val updated = transform(_uiState.value.vehicleProject)
-        _uiState.update { it.copy(vehicleProject = updated) }
+    private fun mutateVehicle(
+        pushUndo: Boolean = false,
+        continuous: Boolean = false,
+        transform: (VehicleProject) -> VehicleProject,
+    ) {
+        val current = _uiState.value.vehicleProject
+        val updated = transform(current)
+        if (updated == current) return
+        val now = System.currentTimeMillis()
+        val shouldRecordUndo = when {
+            pushUndo -> true
+            continuous && batchVehicleSnapshot == null && (now - lastAutoUndoMs) > AUTO_UNDO_DEBOUNCE_MS -> true
+            else -> false
+        }
+        if (shouldRecordUndo) {
+            vehicleUndoStack.addLast(current)
+            if (vehicleUndoStack.size > MAX_UNDO_STEPS) vehicleUndoStack.removeFirst()
+            vehicleRedoStack.clear()
+            lastAutoUndoMs = now
+        }
+        _uiState.update {
+            it.copy(
+                vehicleProject = updated,
+                canUndo = if (!it.activeCategory.isCharacter) vehicleUndoStack.isNotEmpty() else it.canUndo,
+                canRedo = if (!it.activeCategory.isCharacter) vehicleRedoStack.isNotEmpty() else it.canRedo,
+            )
+        }
         draftRepo.saveVehicleDraft(updated)
         refreshEstimatedSize()
     }
