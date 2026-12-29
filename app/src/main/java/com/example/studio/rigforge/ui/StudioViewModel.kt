@@ -540,6 +540,41 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun setPartLayerOffsetWithChildren(slot: PartSlot, targetOffset: Int, continuous: Boolean = true) {
+        val current = _uiState.value.activeViewRig.getPart(slot).layerOffset
+        val delta = targetOffset.coerceIn(-25, 25) - current
+        if (delta == 0) return
+        mutateActiveCharacter(pushUndo = !continuous, continuous = continuous) { project ->
+            project.updateView(ViewSide.SIDE) { view ->
+                RigHierarchyOps.shiftPartLayerWithChildren(view, slot, delta)
+            }
+        }
+    }
+
+    fun setBoneLayerOffsetWithChildren(boneId: BoneId, targetOffset: Int, continuous: Boolean = true) {
+        val viewRig = _uiState.value.activeViewRig
+        val current = viewRig.parts.firstOrNull { it.slot.attachedBone == boneId }?.layerOffset
+            ?: _uiState.value.selectedPart.layerOffset
+        val delta = targetOffset.coerceIn(-25, 25) - current
+        if (delta == 0) return
+        mutateActiveCharacter(pushUndo = !continuous, continuous = continuous) { project ->
+            project.updateView(ViewSide.SIDE) { view ->
+                RigHierarchyOps.shiftBoneLayerWithChildren(view, boneId, delta)
+            }
+        }
+    }
+
+    fun setCustomBoneLayerOffsetWithChildren(customBoneId: String, targetOffset: Int, continuous: Boolean = true) {
+        val current = _uiState.value.activeViewRig.customBones.firstOrNull { it.id == customBoneId }?.layerOffset ?: return
+        val delta = targetOffset.coerceIn(-25, 25) - current
+        if (delta == 0) return
+        mutateActiveCharacter(pushUndo = !continuous, continuous = continuous) { project ->
+            project.updateView(ViewSide.SIDE) { view ->
+                RigHierarchyOps.shiftCustomBoneLayerWithChildren(view, customBoneId, delta)
+            }
+        }
+    }
+
     fun togglePartVisibility(slot: PartSlot) {
         mutateActiveCharacter(pushUndo = true) { project ->
             project.updateView(_uiState.value.activeView) { view ->

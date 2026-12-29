@@ -320,23 +320,38 @@ class RigForgeUnitTest {
     }
 
     @Test
-    fun partLayerOrder_leftArmBehindLegs_andLeftLegBehindRightLeg() {
-        val leftArmMax = listOf(
-            PartSlot.UPPER_ARM_L, PartSlot.LOWER_ARM_L, PartSlot.FULL_ARM_L, PartSlot.HAND_L
+    fun partLayerOrder_swappedLabelsAndFlippedTorsoZOrder() {
+        // Viewer-left (*_L) is anatomically Right (in front); viewer-right (*_R) is anatomically Left (behind)
+        assertEquals("Upper Arm R", PartSlot.UPPER_ARM_L.displayName)
+        assertEquals("Upper Arm L", PartSlot.UPPER_ARM_R.displayName)
+        assertEquals("Shoulder R", BoneId.CLAVICLE_L.displayName)
+        assertEquals("Shoulder L", BoneId.CLAVICLE_R.displayName)
+        assertEquals("SHR", BoneId.CLAVICLE_L.shortCode)
+        assertEquals("SHL", BoneId.CLAVICLE_R.shortCode)
+        assertEquals("Foot R", PartSlot.FOOT_L.displayName)
+        assertEquals("Foot L", PartSlot.FOOT_R.displayName)
+
+        val farArmMax = listOf(
+            PartSlot.UPPER_ARM_R, PartSlot.LOWER_ARM_R, PartSlot.FULL_ARM_R, PartSlot.HAND_R
         ).maxOf { it.defaultLayer }
-        val leftLegMin = listOf(
-            PartSlot.UPPER_LEG_L, PartSlot.LOWER_LEG_L, PartSlot.FULL_LEG_L, PartSlot.FOOT_L
-        ).minOf { it.defaultLayer }
-        val leftLegMax = listOf(
-            PartSlot.UPPER_LEG_L, PartSlot.LOWER_LEG_L, PartSlot.FULL_LEG_L, PartSlot.FOOT_L
-        ).maxOf { it.defaultLayer }
-        val rightLegMin = listOf(
+        val farLegMin = listOf(
             PartSlot.UPPER_LEG_R, PartSlot.LOWER_LEG_R, PartSlot.FULL_LEG_R, PartSlot.FOOT_R
         ).minOf { it.defaultLayer }
+        val farLegMax = listOf(
+            PartSlot.UPPER_LEG_R, PartSlot.LOWER_LEG_R, PartSlot.FULL_LEG_R, PartSlot.FOOT_R
+        ).maxOf { it.defaultLayer }
+        val nearLegMin = listOf(
+            PartSlot.UPPER_LEG_L, PartSlot.LOWER_LEG_L, PartSlot.FULL_LEG_L, PartSlot.FOOT_L
+        ).minOf { it.defaultLayer }
+        val nearArmMin = listOf(
+            PartSlot.UPPER_ARM_L, PartSlot.LOWER_ARM_L, PartSlot.FULL_ARM_L, PartSlot.HAND_L
+        ).minOf { it.defaultLayer }
 
-        assertTrue("Left arm must be strictly behind left leg", leftArmMax < leftLegMin)
-        assertTrue("Left leg must be strictly behind right leg", leftLegMax < rightLegMin)
-        assertTrue("Right leg must be behind torso", PartSlot.FOOT_R.defaultLayer < PartSlot.TORSO.defaultLayer)
+        assertTrue("Far arm (displayed Left) must be behind far leg", farArmMax < farLegMin)
+        assertTrue("Far leg (displayed Left) must be behind near leg", farLegMax < nearLegMin)
+        assertTrue("Near leg (displayed Right) must be behind torso", PartSlot.FOOT_L.defaultLayer < PartSlot.TORSO.defaultLayer)
+        assertTrue("Near arm (displayed Right) must be in front of torso", nearArmMin > PartSlot.TORSO.defaultLayer)
+        assertTrue("Near arm must be in front of hair", nearArmMin > PartSlot.HAIR.defaultLayer)
     }
 
     @Test
@@ -827,6 +842,19 @@ class RigForgeUnitTest {
         assertTrue(vm.uiState.value.canRedo)
         vm.redo()
         assertEquals(origWheels + 1, vm.uiState.value.vehicleProject.wheels.size)
+
+        // 5. Z-index slider setter propagates delta cleanly to child parts and supports Undo
+        vm.chooseInitialCategory(StudioCategory.HUMAN)
+        vm.selectPart(PartSlot.HEAD)
+        val origHeadLayer = vm.uiState.value.activeViewRig.getPart(PartSlot.HEAD).layerOffset
+        vm.beginEditBatch()
+        vm.setPartLayerOffsetWithChildren(PartSlot.HEAD, 6, continuous = true)
+        vm.endEditBatch()
+        assertEquals(6, vm.uiState.value.activeViewRig.getPart(PartSlot.HEAD).layerOffset)
+        assertEquals(6, vm.uiState.value.activeViewRig.getPart(PartSlot.HAIR).layerOffset)
+        assertEquals(6, vm.uiState.value.activeViewRig.getPart(PartSlot.EYES).layerOffset)
+        vm.undo()
+        assertEquals(origHeadLayer, vm.uiState.value.activeViewRig.getPart(PartSlot.HEAD).layerOffset)
     }
 }
 

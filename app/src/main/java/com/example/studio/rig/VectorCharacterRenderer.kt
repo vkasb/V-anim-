@@ -219,23 +219,23 @@ object VectorCharacterRenderer {
   }
 
   private fun creatorSlotBaseZ(slot: SpriteSlot): Int = when (slot) {
-    SpriteSlot.UPPER_ARM_L -> -10
-    SpriteSlot.LOWER_ARM_L, SpriteSlot.FULL_ARM_L -> -9
-    SpriteSlot.HAND_L -> -8
-    SpriteSlot.UPPER_LEG_L -> -5
-    SpriteSlot.LOWER_LEG_L, SpriteSlot.FULL_LEG_L -> -4
-    SpriteSlot.FOOT_L -> -3
-    SpriteSlot.UPPER_LEG_R -> 1
-    SpriteSlot.LOWER_LEG_R, SpriteSlot.FULL_LEG_R -> 2
-    SpriteSlot.FOOT_R, SpriteSlot.DHOTI_LEGS, SpriteSlot.DHOTI_LEGS_SEATED -> 3
+    SpriteSlot.UPPER_ARM_R -> -10
+    SpriteSlot.LOWER_ARM_R, SpriteSlot.FULL_ARM_R -> -9
+    SpriteSlot.HAND_R -> -8
+    SpriteSlot.UPPER_LEG_R -> -5
+    SpriteSlot.LOWER_LEG_R, SpriteSlot.FULL_LEG_R -> -4
+    SpriteSlot.FOOT_R -> -3
+    SpriteSlot.UPPER_LEG_L -> 1
+    SpriteSlot.LOWER_LEG_L, SpriteSlot.FULL_LEG_L -> 2
+    SpriteSlot.FOOT_L, SpriteSlot.DHOTI_LEGS, SpriteSlot.DHOTI_LEGS_SEATED -> 3
     SpriteSlot.TORSO -> 4
     SpriteSlot.NECK -> 5
     SpriteSlot.HEAD -> 10
     SpriteSlot.EYES, SpriteSlot.MOUTH -> 12
     SpriteSlot.HAIR -> 14
-    SpriteSlot.UPPER_ARM_R -> 15
-    SpriteSlot.LOWER_ARM_R, SpriteSlot.FULL_ARM_R -> 16
-    SpriteSlot.HAND_R -> 17
+    SpriteSlot.UPPER_ARM_L -> 15
+    SpriteSlot.LOWER_ARM_L, SpriteSlot.FULL_ARM_L -> 16
+    SpriteSlot.HAND_L -> 17
     SpriteSlot.JOINED_ARMS -> 18
   }
 

@@ -467,15 +467,30 @@ fun CustomBoneInspectorBody(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Layer Offset", style = MaterialTheme.typography.labelMedium, color = StudioTextSecondary)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { onUpdate { it.copy(layerOffset = (it.layerOffset - 1).coerceAtLeast(-25)) } }) {
-                        Text("-", color = StatusViolet, fontWeight = FontWeight.Bold)
-                    }
-                    Text(String.format("%+d", cb.layerOffset), style = MaterialTheme.typography.labelSmall, color = StudioTextPrimary)
-                    IconButton(onClick = { onUpdate { it.copy(layerOffset = (it.layerOffset + 1).coerceAtMost(25)) } }) {
-                        Text("+", color = StatusViolet, fontWeight = FontWeight.Bold)
-                    }
+                Text("Z-Index Offset", style = MaterialTheme.typography.labelMedium, color = StudioTextSecondary)
+                Text(
+                    String.format("Z %+d", cb.layerOffset),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = StatusViolet,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = { onUpdate { it.copy(layerOffset = (it.layerOffset - 1).coerceAtLeast(-25)) } }) {
+                    Text("−", color = StatusViolet, fontWeight = FontWeight.Bold)
+                }
+                androidx.compose.material3.Slider(
+                    value = cb.layerOffset.toFloat().coerceIn(-25f, 25f),
+                    onValueChange = { raw -> onUpdate { it.copy(layerOffset = kotlin.math.round(raw).toInt().coerceIn(-25, 25)) } },
+                    valueRange = -25f..25f,
+                    steps = 49,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = { onUpdate { it.copy(layerOffset = (it.layerOffset + 1).coerceAtMost(25)) } }) {
+                    Text("+", color = StatusViolet, fontWeight = FontWeight.Bold)
                 }
             }
         }

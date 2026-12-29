@@ -482,12 +482,15 @@ private fun InlineToolValueRow(
                 )
             }
             cb != null && state.activeTool == PartToolMode.LAYER -> {
-                InlineStepper(
-                    label = "Layer",
-                    value = cb.layerOffset,
+                InlineLayerSlider(
+                    label = cb.name,
+                    baseLayer = 0,
+                    offsetValue = cb.layerOffset,
                     accent = accent,
                     onDec = { viewModel.shiftCustomBoneLayerWithChildren(cb.id, -1) },
                     onInc = { viewModel.shiftCustomBoneLayerWithChildren(cb.id, 1) },
+                    onSlide = { target -> viewModel.setCustomBoneLayerOffsetWithChildren(cb.id, target, continuous = true) },
+                    onSlideFinished = viewModel::endEditBatch,
                 )
             }
             cb != null && state.activeTool == PartToolMode.PIVOT -> {
@@ -546,21 +549,27 @@ private fun InlineToolValueRow(
             state.editMode == EditMode.BONE && state.activeTool == PartToolMode.LAYER -> {
                 val bonePart = state.activeViewRig.parts.firstOrNull { it.slot.attachedBone == state.selectedBoneId }
                     ?: state.selectedPart
-                InlineStepper(
-                    label = "Layer (${state.selectedBoneId.shortCode})",
-                    value = bonePart.layerOffset,
+                InlineLayerSlider(
+                    label = state.selectedBoneId.shortCode,
+                    baseLayer = bonePart.slot.defaultLayer,
+                    offsetValue = bonePart.layerOffset,
                     accent = accent,
                     onDec = { viewModel.shiftBoneLayerWithChildren(state.selectedBoneId, -1) },
                     onInc = { viewModel.shiftBoneLayerWithChildren(state.selectedBoneId, 1) },
+                    onSlide = { target -> viewModel.setBoneLayerOffsetWithChildren(state.selectedBoneId, target, continuous = true) },
+                    onSlideFinished = viewModel::endEditBatch,
                 )
             }
             state.editMode == EditMode.PART_PNG && state.activeTool == PartToolMode.LAYER -> {
-                InlineStepper(
-                    label = "Layer",
-                    value = state.selectedPart.layerOffset,
+                InlineLayerSlider(
+                    label = state.selectedPartSlot.displayName,
+                    baseLayer = state.selectedPartSlot.defaultLayer,
+                    offsetValue = state.selectedPart.layerOffset,
                     accent = accent,
                     onDec = { viewModel.shiftPartLayerWithChildren(state.selectedPartSlot, -1) },
                     onInc = { viewModel.shiftPartLayerWithChildren(state.selectedPartSlot, 1) },
+                    onSlide = { target -> viewModel.setPartLayerOffsetWithChildren(state.selectedPartSlot, target, continuous = true) },
+                    onSlideFinished = viewModel::endEditBatch,
                 )
             }
             else -> {
@@ -796,27 +805,81 @@ private fun InlineSlider(
 }
 
 @Composable
-private fun InlineStepper(
+private fun InlineLayerSlider(
     label: String,
-    value: Int,
+    baseLayer: Int,
+    offsetValue: Int,
     accent: Color,
     onDec: () -> Unit,
     onInc: () -> Unit,
+    onSlide: (Int) -> Unit,
+    onSlideFinished: () -> Unit,
 ) {
-    Row(
+    val effectiveZ = baseLayer + offsetValue
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = StudioTextSecondary)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onDec) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Z-Index · $label",
+                style = MaterialTheme.typography.labelSmall,
+                color = StudioTextSecondary,
+                maxLines = 1,
+            )
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = accent.copy(alpha = 0.16f),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
+            ) {
+                Text(
+                    text = String.format("Z %+d  (%+d)", effectiveZ, offsetValue),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accent,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                        .testTag("layer_z_readout"),
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            IconButton(
+                onClick = onDec,
+                modifier = Modifier.testTag("layer_z_dec"),
+            ) {
                 Text("−", style = MaterialTheme.typography.titleMedium, color = accent, fontWeight = FontWeight.Bold)
             }
-            Text(String.format("%+d", value), style = MaterialTheme.typography.labelMedium, color = StudioTextPrimary, fontWeight = FontWeight.Bold)
-            IconButton(onClick = onInc) {
+            Slider(
+                value = offsetValue.toFloat().coerceIn(-25f, 25f),
+                onValueChange = { raw -> onSlide(kotlin.math.round(raw).toInt().coerceIn(-25, 25)) },
+                onValueChangeFinished = onSlideFinished,
+                valueRange = -25f..25f,
+                steps = 49,
+                colors = SliderDefaults.colors(
+                    thumbColor = accent,
+                    activeTrackColor = accent,
+                    inactiveTrackColor = StudioSurfaceHigh,
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(34.dp)
+                    .testTag("layer_z_slider"),
+            )
+            IconButton(
+                onClick = onInc,
+                modifier = Modifier.testTag("layer_z_inc"),
+            ) {
                 Text("+", style = MaterialTheme.typography.titleMedium, color = accent, fontWeight = FontWeight.Bold)
             }
         }
