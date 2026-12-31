@@ -1,7 +1,10 @@
 package com.example.studio.rigforge.draw
 
 import androidx.compose.ui.graphics.Color
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -17,7 +20,39 @@ enum class DrawTool(val label: String) {
     EYEDROPPER("Pick"),
 }
 
+enum class BrushType(val label: String) {
+    INK_PEN("Ink Pen"),
+    PENCIL("Pencil"),
+    MARKER("Marker"),
+    AIRBRUSH_SPRAY("Spray"),
+    SCRATCHED("Scratched"),
+    CALLIGRAPHY("Calligraphy"),
+    DASHED("Dashed"),
+    ERASER_HARD("Hard Erase"),
+    ERASER_SOFT("Soft Erase"),
+}
+
+enum class FillTexture(val label: String) {
+    SOLID("Solid"),
+    SPRAY("Spray"),
+    SCRATCHED("Scratched"),
+}
+
 data class DrawPoint(val x: Float, val y: Float)
+
+data class PlacedStamp(
+    val instanceId: String = "st_${System.nanoTime()}",
+    val stampId: String,
+    val centerX: Float = 256f,
+    val centerY: Float = 256f,
+    val scale: Float = 1f,
+    val rotationDeg: Float = 0f,
+    val flipH: Boolean = false,
+    val fillArgb: Int = 0xFF3B82F6.toInt(),
+    val outlineArgb: Int = 0xFF111827.toInt(),
+    val outlineWidthPx: Float = 4f,
+    val fillTexture: FillTexture = FillTexture.SOLID,
+)
 
 sealed class DrawAction {
     data class Stroke(
@@ -25,6 +60,8 @@ sealed class DrawAction {
         val argb: Int,
         val strokeWidthPx: Float,
         val isEraser: Boolean = false,
+        val brushType: BrushType = if (isEraser) BrushType.ERASER_HARD else BrushType.INK_PEN,
+        val smoothness: Float = 0.6f,
     ) : DrawAction()
 
     data class Shape(
@@ -34,6 +71,14 @@ sealed class DrawAction {
         val argb: Int,
         val strokeWidthPx: Float,
         val filled: Boolean = false,
+        val fillArgb: Int = argb,
+        val outlineArgb: Int = argb,
+        val outlineWidthPx: Float = strokeWidthPx,
+        val fillTexture: FillTexture = FillTexture.SOLID,
+    ) : DrawAction()
+
+    data class Stamp(
+        val placed: PlacedStamp,
     ) : DrawAction()
 
     data class FloodFill(
@@ -100,6 +145,25 @@ object ColorHexUtil {
         alpha = ((argb ushr 24) and 0xFF) / 255f,
     )
 
+    /**
+     * Converts a touch offset relative to the center of the circular color wheel into an ARGB color.
+     * Automatically lifts near-black value (< 0.35f) to 1f so tapping a bright hue on the wheel
+     * never returns a muddy/dark color.
+     */
+    fun pickWheelArgb(
+        dx: Float,
+        dy: Float,
+        radius: Float,
+        currentValue: Float,
+        alpha: Float = 1f,
+    ): Int {
+        val safeR = radius.coerceAtLeast(1f)
+        val angleDeg = ((atan2(dy, dx) * 180.0 / PI).toFloat() + 360f) % 360f
+        val sat = (hypot(dx, dy) / safeR).coerceIn(0f, 1f)
+        val liftedValue = if (currentValue < 0.35f) 1f else currentValue.coerceIn(0f, 1f)
+        return hsvToArgb(angleDeg, sat, liftedValue, alpha)
+    }
+
     fun hsvToArgb(hue: Float, sat: Float, value: Float, alpha: Float = 1f): Int {
         val h = ((hue % 360f) + 360f) % 360f
         val s = sat.coerceIn(0f, 1f)
@@ -160,6 +224,7 @@ object ColorHexUtil {
         0xFF3B82F6.toInt(), // Blue
         0xFF8B5CF6.toInt(), // Purple
         0xFFEC4899.toInt(), // Pink
+        0xFF92400E.toInt(), // Brown
         0xFF6B7280.toInt(), // Slate Gray
     )
 }

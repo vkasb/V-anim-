@@ -179,7 +179,6 @@ fun StudioExpandableDrawer(
             onPickVideo = onPickVideo,
             onPickLocalAudio = { onPickLocalAudio(VoiceEffect.NORMAL) },
           )
-          BottomSubTool.LOOK_WARDROBE -> LookWardrobeToolPanel(uiState, vm)
           BottomSubTool.FULL_ACTIONS -> FullPresetsToolPanel(uiState, vm)
           BottomSubTool.HAND_ACTIONS -> HandActionsToolPanel(uiState, vm)
           BottomSubTool.LEG_ACTIONS -> LegActionsToolPanel(uiState, vm)

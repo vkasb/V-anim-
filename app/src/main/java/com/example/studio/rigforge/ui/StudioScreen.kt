@@ -85,16 +85,26 @@ import com.example.studio.rigforge.model.BoneId
 import com.example.studio.rigforge.model.EditMode
 import com.example.studio.rigforge.model.PartSlot
 import com.example.studio.rigforge.model.ViewSide
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Checkroom
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Layers
 import com.example.studio.rigforge.ui.components.BackgroundColorDialog
 import com.example.studio.rigforge.ui.components.CanvasOverlayXSlider
 import com.example.studio.rigforge.ui.components.CanvasOverlayYSlider
 import com.example.studio.rigforge.ui.components.CategoryPickerDialog
 import com.example.studio.rigforge.ui.components.CharacterCanvas
 import com.example.studio.rigforge.ui.components.ExtraBonesPanel
+import com.example.studio.rigforge.ui.components.LayerManagerPopoverDialog
+import com.example.studio.rigforge.ui.components.NewCharacterNameDialog
 import com.example.studio.rigforge.ui.components.PartsPanel
 import com.example.studio.rigforge.ui.components.StudioBottomDock
 import com.example.studio.rigforge.ui.components.StudioTogglePill
 import com.example.studio.rigforge.ui.components.VehicleCanvas
+import com.example.studio.rigforge.ui.components.WardrobePopoverDialog
 import com.example.studio.rigforge.ui.theme.BoneCyan
 import com.example.studio.rigforge.ui.theme.PartAmber
 import com.example.studio.rigforge.ui.theme.StatusCoral
@@ -124,6 +134,10 @@ fun StudioScreen(
     onExitToStudio: (() -> Unit)? = null,
     onSaveToScene: (() -> Unit)? = null,
 ) {
+    var showWardrobePopover by remember { mutableStateOf(false) }
+    var showLayerManagerPopover by remember { mutableStateOf(false) }
+    var showNewCharDialog by remember { mutableStateOf(false) }
+
     Scaffold(
         containerColor = StudioObsidian,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -176,6 +190,9 @@ fun StudioScreen(
                             CreatorModeStrip(
                                 state = state,
                                 viewModel = viewModel,
+                                onOpenWardrobe = { showWardrobePopover = true },
+                                onOpenLayers = { showLayerManagerPopover = true },
+                                onOpenNewCharacter = { showNewCharDialog = true },
                             )
                             HorizontalDivider(color = StudioOutline, thickness = 1.dp)
                             StudioBottomDock(
@@ -235,6 +252,9 @@ fun StudioScreen(
                             CreatorModeStrip(
                                 state = state,
                                 viewModel = viewModel,
+                                onOpenWardrobe = { showWardrobePopover = true },
+                                onOpenLayers = { showLayerManagerPopover = true },
+                                onOpenNewCharacter = { showNewCharDialog = true },
                             )
                             HorizontalDivider(color = StudioOutline.copy(alpha = 0.6f), thickness = 1.dp)
                             StudioBottomDock(
@@ -266,6 +286,34 @@ fun StudioScreen(
             initialBitmap = initialBitmap,
             onSave = viewModel::saveDrawnBitmapToActiveLayer,
             onDismiss = viewModel::dismissDrawStudio,
+        )
+    }
+
+    if (showWardrobePopover && state.activeCategory.isCharacter) {
+        WardrobePopoverDialog(
+            onApplyPreset = { preset, fill, outline, outlineW, texture, scale ->
+                viewModel.applyWardrobePreset(preset, fill, outline, outlineW, texture, scale)
+            },
+            onDismiss = { showWardrobePopover = false },
+        )
+    }
+
+    if (showLayerManagerPopover && state.activeCategory.isCharacter) {
+        LayerManagerPopoverDialog(
+            state = state,
+            viewModel = viewModel,
+            onDismiss = { showLayerManagerPopover = false },
+        )
+    }
+
+    if (showNewCharDialog) {
+        NewCharacterNameDialog(
+            initialCategory = state.activeCategory,
+            onCreate = { name, cat ->
+                viewModel.createNewNamedCharacter(name, cat)
+                showNewCharDialog = false
+            },
+            onDismiss = { showNewCharDialog = false },
         )
     }
 
@@ -626,6 +674,9 @@ private fun CreatorTopBar(
 private fun CreatorModeStrip(
     state: StudioUiState,
     viewModel: StudioViewModel,
+    onOpenWardrobe: () -> Unit,
+    onOpenLayers: () -> Unit,
+    onOpenNewCharacter: () -> Unit,
 ) {
     val bgTint = when (val bg = state.canvasBackground) {
         is CanvasBackground.Solid -> Color(bg.colorHex)
@@ -640,12 +691,39 @@ private fun CreatorModeStrip(
             .padding(horizontal = 8.dp, vertical = 4.dp),
     ) {
         if (state.activeCategory.isCharacter) {
+            IconButton(
+                onClick = onOpenNewCharacter,
+                modifier = Modifier.testTag("btn_new_character"),
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = "New Character", tint = StatusEmerald)
+            }
             StudioTogglePill(
                 label = "Draw",
                 checked = state.showDrawStudio,
                 accent = StatusEmerald,
                 onToggle = { viewModel.openDrawStudio() },
                 modifier = Modifier.testTag("open_draw_studio_button"),
+            )
+            StudioTogglePill(
+                label = "Wardrobe",
+                checked = false,
+                accent = PartAmber,
+                onToggle = onOpenWardrobe,
+                modifier = Modifier.testTag("open_wardrobe_button"),
+            )
+            StudioTogglePill(
+                label = "Layers",
+                checked = false,
+                accent = StatusViolet,
+                onToggle = onOpenLayers,
+                modifier = Modifier.testTag("open_layers_button"),
+            )
+            StudioTogglePill(
+                label = "Auto-Rig",
+                checked = false,
+                accent = BoneCyan,
+                onToggle = viewModel::autoRigAllLayers,
+                modifier = Modifier.testTag("btn_auto_rig"),
             )
             StudioTogglePill(
                 label = "Rig",
@@ -668,6 +746,24 @@ private fun CreatorModeStrip(
                 onToggle = viewModel::toggleIkMode,
                 modifier = Modifier.testTag("ik_mode_toggle_button"),
             )
+            IconButton(
+                onClick = viewModel::cutSelectedLayerToClipboard,
+                modifier = Modifier.testTag("creator_cut_button"),
+            ) {
+                Icon(Icons.Filled.ContentCut, contentDescription = "Cut Layer", tint = PartAmber)
+            }
+            IconButton(
+                onClick = viewModel::copySelectedLayerToClipboard,
+                modifier = Modifier.testTag("creator_copy_button"),
+            ) {
+                Icon(Icons.Filled.ContentCopy, contentDescription = "Copy Layer", tint = BoneCyan)
+            }
+            IconButton(
+                onClick = viewModel::pasteLayerFromClipboard,
+                modifier = Modifier.testTag("creator_paste_button"),
+            ) {
+                Icon(Icons.Filled.ContentPaste, contentDescription = "Paste Layer", tint = StatusEmerald)
+            }
             IconButton(
                 onClick = viewModel::openPartsSheet,
                 modifier = Modifier.testTag("rail_base_button"),

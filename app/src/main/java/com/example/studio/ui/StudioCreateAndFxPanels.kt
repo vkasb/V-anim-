@@ -329,17 +329,11 @@ fun CharactersToolPanel(
             Spacer(Modifier.width(6.dp))
             Text("Edit Character in Creator", fontSize = 11.sp)
           }
-        }
-        Button(
-          onClick = { vm.selectSubTool(BottomSubTool.LOOK_WARDROBE) },
-          colors = ButtonDefaults.buttonColors(containerColor = CyanElectric, contentColor = StudioVoid),
-          modifier = Modifier.fillMaxWidth().testTag("btn_open_wardrobe"),
-        ) {
-          Icon(Icons.Default.Palette, contentDescription = null, modifier = Modifier.size(15.dp))
-          Spacer(Modifier.width(6.dp))
+        } else {
           Text(
-            if (selected.rigStyle.bodyForm == RigBodyForm.HUMAN) "Edit Colors, Shoes, Beard & Dress" else "Edit Creature Colors & Size",
-            fontSize = 11.sp,
+            "Appearance, clothes, colors & rigs are edited in Character Creator.",
+            fontSize = 10.sp,
+            color = TextSecondary,
           )
         }
         if (!selected.rigStyle.customSpriteSheetPath.isNullOrBlank()) {

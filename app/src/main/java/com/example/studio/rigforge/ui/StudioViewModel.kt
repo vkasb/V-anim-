@@ -2192,6 +2192,276 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         refreshEstimatedSize()
     }
 
+    fun createNewNamedCharacter(name: String, category: StudioCategory = StudioCategory.HUMAN) {
+        val cleanName = name.trim().ifEmpty { "New Character" }
+        val cat = if (category.isCharacter) category else StudioCategory.HUMAN
+        val fresh = RigTemplates.createProject(cat).copy(name = cleanName)
+        undoStacks[cat]?.clear()
+        redoStacks[cat]?.clear()
+        _uiState.update {
+            it.copy(
+                activeCategory = cat,
+                activeView = ViewSide.SIDE,
+                characterProjects = it.characterProjects + (cat to fresh),
+                editingStudioTemplateId = null,
+                selectedCustomBoneId = null,
+                showCategoryPicker = false,
+                canUndo = false,
+                canRedo = false,
+                cameraResetToken = it.cameraResetToken + 1,
+            )
+        }
+        draftRepo.saveCharacterDraft(fresh)
+        refreshEstimatedSize()
+        _events.tryEmit(StudioEvent.Toast("Created: $cleanName"))
+    }
+
+    fun autoRigAllLayers() {
+        mutateActiveCharacter(pushUndo = true) { project ->
+            project.updateView(ViewSide.SIDE) { view ->
+                com.example.studio.rigforge.rig.AutoRigEngine.autoRig(view)
+            }
+        }
+        _events.tryEmit(StudioEvent.Toast("Auto-Rig complete! 2-part legs & Z-Order applied."))
+    }
+
+    fun applyWardrobePreset(
+        preset: com.example.studio.rigforge.wardrobe.WardrobePreset,
+        fillArgb: Int = preset.defaultFillArgb,
+        outlineArgb: Int = preset.defaultOutlineArgb,
+        outlineWidthPx: Float = 8f,
+        fillTexture: com.example.studio.rigforge.draw.FillTexture = com.example.studio.rigforge.draw.FillTexture.SOLID,
+        sizeScale: Float = preset.defaultScale,
+    ) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            val assetId = withContext(Dispatchers.IO) {
+                val bmp = com.example.studio.rigforge.wardrobe.WardrobePresetCatalog.renderPresetBitmap(
+                    preset = preset,
+                    fillArgb = fillArgb,
+                    outlineArgb = outlineArgb,
+                    outlineWidthPx = outlineWidthPx,
+                    fillTexture = fillTexture,
+                )
+                assetStore.saveBitmapAsAsset(bmp)
+            }
+            _uiState.update { it.copy(isBusy = false) }
+            if (assetId == null) {
+                _events.tryEmit(StudioEvent.Toast("Failed to apply ${preset.label}", isError = true))
+                return@launch
+            }
+            mutateActiveCharacter(pushUndo = true) { project ->
+                project.updateView(ViewSide.SIDE) { view ->
+                    var next = view
+                    // Ensure 2-part legs stay active when applying lower garments or footwear
+                    if (preset.category == com.example.studio.rigforge.wardrobe.WardrobeCategory.LOWER ||
+                        preset.category == com.example.studio.rigforge.wardrobe.WardrobeCategory.FOOTWEAR
+                    ) {
+                        next = next.copy(parts = SmartOverlap.switchLimbMode(next.parts, PartGroup.LEG_L, useFull = false))
+                        next = next.copy(parts = SmartOverlap.switchLimbMode(next.parts, PartGroup.LEG_R, useFull = false))
+                    }
+                    when {
+                        preset.attachBothLegs && preset.targetSlot == PartSlot.UPPER_LEG_L -> {
+                            next = next.updatePart(PartSlot.UPPER_LEG_L) {
+                                it.copy(localAssetId = assetId, useVectorFallback = false, visible = true, scale = sizeScale)
+                            }.updatePart(PartSlot.UPPER_LEG_R) {
+                                it.copy(localAssetId = assetId, useVectorFallback = false, visible = true, scale = sizeScale)
+                            }
+                            if (preset.id != "bot_shorts") {
+                                next = next.updatePart(PartSlot.LOWER_LEG_L) {
+                                    it.copy(localAssetId = assetId, useVectorFallback = false, visible = true, scale = sizeScale * 0.92f)
+                                }.updatePart(PartSlot.LOWER_LEG_R) {
+                                    it.copy(localAssetId = assetId, useVectorFallback = false, visible = true, scale = sizeScale * 0.92f)
+                                }
+                            }
+                        }
+                        preset.attachBothLegs && preset.targetSlot == PartSlot.FOOT_L -> {
+                            next = next.updatePart(PartSlot.FOOT_L) {
+                                it.copy(localAssetId = assetId, useVectorFallback = false, visible = true, scale = sizeScale)
+                            }.updatePart(PartSlot.FOOT_R) {
+                                it.copy(localAssetId = assetId, useVectorFallback = false, visible = true, scale = sizeScale)
+                            }
+                        }
+                        preset.targetSlot != null -> {
+                            next = next.updatePart(preset.targetSlot) {
+                                it.copy(
+                                    localAssetId = assetId,
+                                    useVectorFallback = false,
+                                    visible = true,
+                                    scale = sizeScale,
+                                    offsetYNorm = preset.defaultOffsetYNorm,
+                                )
+                            }
+                        }
+                        preset.attachBothLegs -> {
+                            // E.g. Tamad / Payal on both lower legs
+                            val idL = "ward_${preset.id}_L"
+                            val idR = "ward_${preset.id}_R"
+                            val existing = next.customBones.filterNot { it.id == idL || it.id == idR }
+                            val pair = listOf(
+                                CustomBoneConfig(
+                                    id = idL,
+                                    name = "${preset.label} R",
+                                    parentBone = BoneId.LOWER_LEG_L,
+                                    offsetYNorm = preset.defaultOffsetYNorm,
+                                    localAssetId = assetId,
+                                    scale = sizeScale,
+                                    layerOffset = preset.defaultLayerOffset,
+                                    visible = true,
+                                ),
+                                CustomBoneConfig(
+                                    id = idR,
+                                    name = "${preset.label} L",
+                                    parentBone = BoneId.LOWER_LEG_R,
+                                    offsetYNorm = preset.defaultOffsetYNorm,
+                                    localAssetId = assetId,
+                                    scale = sizeScale,
+                                    layerOffset = preset.defaultLayerOffset - 1,
+                                    visible = true,
+                                ),
+                            )
+                            next = next.copy(customBones = existing + pair)
+                        }
+                        else -> {
+                            // Single fixed accessory layer (cap, pagdi, glasses, necklace, watch, bangles, bindi...)
+                            val slotId = "ward_${preset.id}"
+                            val existing = next.customBones.filterNot { it.id == slotId }
+                            val bone = CustomBoneConfig(
+                                id = slotId,
+                                name = preset.label,
+                                parentBone = preset.targetBone,
+                                offsetYNorm = preset.defaultOffsetYNorm,
+                                localAssetId = assetId,
+                                scale = sizeScale,
+                                layerOffset = preset.defaultLayerOffset,
+                                visible = true,
+                            )
+                            next = next.copy(customBones = existing + bone)
+                        }
+                    }
+                    next
+                }
+            }
+            refreshEstimatedSize()
+            _events.tryEmit(StudioEvent.Toast("${preset.label} applied!"))
+        }
+    }
+
+    fun copySelectedLayerToClipboard() {
+        val state = _uiState.value
+        val cb = state.selectedCustomBone
+        if (cb != null) {
+            com.example.studio.data.StudioClipboard.copyCustomBone(cb)
+            _events.tryEmit(StudioEvent.Toast("Copied layer: ${cb.name}"))
+        } else {
+            com.example.studio.data.StudioClipboard.copyPartLayer(state.selectedPart)
+            _events.tryEmit(StudioEvent.Toast("Copied part: ${state.selectedPartSlot.displayName}"))
+        }
+    }
+
+    fun cutSelectedLayerToClipboard() {
+        val state = _uiState.value
+        val cb = state.selectedCustomBone
+        if (cb != null) {
+            com.example.studio.data.StudioClipboard.copyCustomBone(cb)
+            deleteCustomBone(cb.id)
+            _events.tryEmit(StudioEvent.Toast("Cut layer: ${cb.name}"))
+        } else if (state.selectedPart.localAssetId != null) {
+            com.example.studio.data.StudioClipboard.copyPartLayer(state.selectedPart)
+            clearSelectedPartPng()
+            _events.tryEmit(StudioEvent.Toast("Cut part PNG: ${state.selectedPartSlot.displayName}"))
+        } else {
+            _events.tryEmit(StudioEvent.Toast("Nothing to cut"))
+        }
+    }
+
+    fun pasteLayerFromClipboard() {
+        val cbPaste = com.example.studio.data.StudioClipboard.pasteCustomBone(
+            newId = "cb_${UUID.randomUUID().toString().take(8)}",
+        )
+        if (cbPaste != null) {
+            mutateActiveCharacter(pushUndo = true) { project ->
+                project.updateView(ViewSide.SIDE) { view ->
+                    view.copy(customBones = view.customBones + cbPaste)
+                }
+            }
+            _uiState.update { it.copy(selectedCustomBoneId = cbPaste.id) }
+            _events.tryEmit(StudioEvent.Toast("Pasted layer: ${cbPaste.name}"))
+            return
+        }
+        val partPaste = com.example.studio.data.StudioClipboard.peekPartLayer()
+        if (partPaste != null) {
+            val slot = _uiState.value.selectedPartSlot
+            mutateActiveCharacter(pushUndo = true) { project ->
+                project.updateView(ViewSide.SIDE) { view ->
+                    view.updatePart(slot) {
+                        it.copy(
+                            localAssetId = partPaste.localAssetId,
+                            useVectorFallback = partPaste.useVectorFallback,
+                            visible = true,
+                            scale = partPaste.scale,
+                            rotationDeg = partPaste.rotationDeg,
+                            flipH = partPaste.flipH,
+                        )
+                    }
+                }
+            }
+            _events.tryEmit(StudioEvent.Toast("Pasted onto ${slot.displayName}"))
+        } else {
+            _events.tryEmit(StudioEvent.Toast("Clipboard is empty"))
+        }
+    }
+
+    fun duplicateCustomBone(customBoneId: String) {
+        val src = _uiState.value.activeViewRig.customBones.firstOrNull { it.id == customBoneId } ?: return
+        val dup = src.copy(
+            id = "cb_${UUID.randomUUID().toString().take(8)}",
+            name = "${src.name} Copy",
+            offsetXNorm = (src.offsetXNorm + 0.03f).coerceIn(-0.8f, 0.8f),
+            offsetYNorm = (src.offsetYNorm + 0.02f).coerceIn(-0.8f, 0.8f),
+        )
+        mutateActiveCharacter(pushUndo = true) { project ->
+            project.updateView(ViewSide.SIDE) { view ->
+                view.copy(customBones = view.customBones + dup)
+            }
+        }
+        _uiState.update { it.copy(selectedCustomBoneId = dup.id) }
+    }
+
+    fun toggleCustomBoneVisibility(customBoneId: String) {
+        mutateActiveCharacter(pushUndo = true) { project ->
+            project.updateView(ViewSide.SIDE) { view ->
+                view.copy(
+                    customBones = view.customBones.map { cb ->
+                        if (cb.id == customBoneId) cb.copy(visible = !cb.visible) else cb
+                    },
+                )
+            }
+        }
+    }
+
+    fun moveCustomBoneOrder(customBoneId: String, moveUp: Boolean) {
+        mutateActiveCharacter(pushUndo = true) { project ->
+            project.updateView(ViewSide.SIDE) { view ->
+                val list = view.customBones.toMutableList()
+                val idx = list.indexOfFirst { it.id == customBoneId }
+                if (idx < 0) return@updateView view
+                val target = if (moveUp) idx + 1 else idx - 1
+                if (target !in list.indices) {
+                    val delta = if (moveUp) 1 else -1
+                    list[idx] = list[idx].copy(layerOffset = (list[idx].layerOffset + delta).coerceIn(-25, 25))
+                } else {
+                    val tmp = list[idx]
+                    list[idx] = list[target]
+                    list[target] = tmp
+                    val zDelta = if (moveUp) 1 else -1
+                    list[target] = list[target].copy(layerOffset = (list[target].layerOffset + zDelta).coerceIn(-25, 25))
+                }
+                view.copy(customBones = list)
+            }
+        }
+    }
+
     private fun refreshEstimatedSize() {
         viewModelScope.launch(Dispatchers.IO) {
             val state = _uiState.value

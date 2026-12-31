@@ -1066,4 +1066,128 @@ class RigForgeUnitTest {
         val midBezier = com.example.studio.timeline.TimelineAndCameraMath.solveCubicBezier(0.5f, 0.42f, 0f, 0.58f, 1f)
         assertEquals(0.5f, midBezier, 0.02f)
     }
+
+    @Test
+    fun colorWheel_pickWheelArgb_liftsNearBlackValueToBrightHue() {
+        // Default outline/ink #111827 has very low HSV value; touching red (angle 0°) on wheel must yield bright red
+        val picked = com.example.studio.rigforge.draw.ColorHexUtil.pickWheelArgb(
+            dx = 100f,
+            dy = 0f,
+            radius = 100f,
+            currentValue = 0.15f,
+            alpha = 1f,
+        )
+        val r = (picked ushr 16) and 0xFF
+        val g = (picked ushr 8) and 0xFF
+        val b = picked and 0xFF
+        assertTrue("Expected bright red (>=240), got R=$r G=$g B=$b", r >= 240 && g <= 10 && b <= 10)
+
+        // When user already chose a mid brightness (e.g. 0.6f), preserve it
+        val midGreen = com.example.studio.rigforge.draw.ColorHexUtil.pickWheelArgb(
+            dx = -50f,
+            dy = 86.6f,
+            radius = 100f,
+            currentValue = 0.6f,
+            alpha = 1f,
+        )
+        val (_, _, vMid) = com.example.studio.rigforge.draw.ColorHexUtil.argbToHsv(midGreen)
+        assertEquals(0.6f, vMid, 0.03f)
+    }
+
+    @Test
+    fun vectorStampCatalog_hasOver50StampsAcrossAllCategories() {
+        val stamps = com.example.studio.rigforge.draw.VectorStampCatalog.allStamps
+        assertTrue("Expected >= 50 stamps, found ${stamps.size}", stamps.size >= 50)
+        assertEquals(stamps.size, stamps.map { it.id }.toSet().size)
+        for (cat in com.example.studio.rigforge.draw.StampCategory.entries) {
+            val count = stamps.count { it.category == cat }
+            assertTrue("Category ${cat.name} must not be empty", count > 0)
+        }
+    }
+
+    @Test
+    fun wardrobePresetCatalog_containsTraditionalIndianWearAndTamad() {
+        val ids = com.example.studio.rigforge.wardrobe.WardrobePresetCatalog.allPresets.map { it.id }.toSet()
+        val required = listOf("top_kurta", "bot_dhoti", "head_gandhi_cap", "foot_tamad", "foot_payal", "foot_chappal")
+        for (id in required) {
+            assertTrue("Missing wardrobe preset: $id", id in ids)
+        }
+    }
+
+    @Test
+    fun autoRigEngine_enforcesSplitTwoPartLegs_andMapsIndianAccessories() {
+        val base = RigTemplates.createProject(StudioCategory.HUMAN).sideView
+        val withFullLeg = base.copy(
+            parts = SmartOverlap.switchLimbMode(base.parts, com.example.studio.rigforge.model.PartGroup.LEG_L, useFull = true),
+            customBones = listOf(
+                CustomBoneConfig(id = "c1", name = "Gandhi Cap", parentBone = BoneId.TORSO, layerOffset = 0),
+                CustomBoneConfig(id = "c2", name = "Tamad", parentBone = BoneId.TORSO, layerOffset = 0),
+                CustomBoneConfig(id = "c3", name = "Watch", parentBone = BoneId.TORSO, layerOffset = 0),
+                CustomBoneConfig(id = "c4", name = "Kurta", parentBone = BoneId.HEAD, layerOffset = 0),
+                CustomBoneConfig(id = "c5", name = "Shoes", parentBone = BoneId.TORSO, layerOffset = 0),
+            ),
+        )
+        val rigged = com.example.studio.rigforge.rig.AutoRigEngine.autoRig(withFullLeg)
+        // Enforce 2-part split leg: FULL_LEG hidden, UPPER_LEG + LOWER_LEG + FOOT visible
+        assertFalse(rigged.parts.first { it.slot == PartSlot.FULL_LEG_L }.visible)
+        assertTrue(rigged.parts.first { it.slot == PartSlot.UPPER_LEG_L }.visible)
+        assertTrue(rigged.parts.first { it.slot == PartSlot.LOWER_LEG_L }.visible)
+        assertTrue(rigged.parts.first { it.slot == PartSlot.FOOT_L }.visible)
+
+        val byName = rigged.customBones.associateBy { it.name }
+        assertEquals(BoneId.HEAD, byName.getValue("Gandhi Cap").parentBone)
+        assertEquals(BoneId.LOWER_LEG_L, byName.getValue("Tamad").parentBone)
+        assertEquals(BoneId.LOWER_ARM_R, byName.getValue("Watch").parentBone)
+        assertEquals(BoneId.TORSO, byName.getValue("Kurta").parentBone)
+        assertEquals(BoneId.FOOT_L, byName.getValue("Shoes").parentBone)
+    }
+
+    @Test
+    fun studioClipboard_roundTripsStampBoneAndTimeShiftedStageElement() {
+        val clipboard = com.example.studio.data.StudioClipboard
+        clipboard.clearAll()
+
+        val stamp = com.example.studio.rigforge.draw.PlacedStamp(
+            instanceId = "s1",
+            stampId = "mouth_smile",
+            centerX = 120f,
+            centerY = 140f,
+            fillArgb = 0xFFFF0000.toInt(),
+            outlineArgb = 0xFF000000.toInt(),
+            fillTexture = com.example.studio.rigforge.draw.FillTexture.SPRAY,
+        )
+        clipboard.copyStamp(stamp)
+        val pastedStamp = clipboard.pasteStamp(offsetPx = 20f)
+        assertNotNull(pastedStamp)
+        assertEquals("mouth_smile", pastedStamp!!.stampId)
+        assertEquals(140f, pastedStamp.centerX, 0.01f)
+        assertEquals(com.example.studio.rigforge.draw.FillTexture.SPRAY, pastedStamp.fillTexture)
+
+        val bone = CustomBoneConfig(id = "b1", name = "Crown", parentBone = BoneId.HEAD, offsetXNorm = 0.1f, offsetYNorm = -0.2f)
+        clipboard.copyCustomBone(bone)
+        val pastedBone = clipboard.pasteCustomBone(newId = "b2", offsetNorm = 0.05f)
+        assertNotNull(pastedBone)
+        assertEquals("b2", pastedBone!!.id)
+        assertEquals("Crown Copy", pastedBone.name)
+        assertEquals(0.15f, pastedBone.offsetXNorm, 0.001f)
+
+        val elem = com.example.studio.model.StageElement(
+            id = "e1",
+            name = "Hero",
+            type = com.example.studio.model.StageElementType.CHARACTER,
+            startMs = 2000L,
+            endMs = 6000L,
+            transformKeyframes = listOf(com.example.studio.model.TransformKeyframe(timeMs = 2500L, x = 0.3f, y = 0.5f)),
+            poseKeyframes = listOf(com.example.studio.model.PoseKeyframe(timeMs = 3000L, boneAngles = mapOf(com.example.studio.model.BoneId.TORSO to 15f))),
+        )
+        clipboard.copyStageElement(elem)
+        val pastedElem = clipboard.pasteStageElement(newId = "e2", targetStartMs = 7000L)
+        assertNotNull(pastedElem)
+        assertEquals("e2", pastedElem!!.id)
+        assertEquals(7000L, pastedElem.startMs)
+        assertEquals(11000L, pastedElem.endMs)
+        assertEquals(7500L, pastedElem.transformKeyframes.first().timeMs)
+        assertEquals(8000L, pastedElem.poseKeyframes.first().timeMs)
+        assertEquals(15f, pastedElem.poseKeyframes.first().boneAngles[com.example.studio.model.BoneId.TORSO]!!, 0.01f)
+    }
 }

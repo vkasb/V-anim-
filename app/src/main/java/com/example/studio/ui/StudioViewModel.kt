@@ -3801,6 +3801,85 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
+  fun copySelectedElement() {
+    val selId = _uiState.value.selectedElementId ?: return
+    val el = _uiState.value.project.elements.firstOrNull { it.id == selId } ?: return
+    com.example.studio.data.StudioClipboard.copyStageElement(el)
+    _uiState.update { it.copy(statusBannerMessage = "Copied: ${el.name}") }
+  }
+
+  fun cutSelectedElement() {
+    val selId = _uiState.value.selectedElementId ?: return
+    val el = _uiState.value.project.elements.firstOrNull { it.id == selId } ?: return
+    com.example.studio.data.StudioClipboard.copyStageElement(el)
+    deleteSelectedElement()
+    _uiState.update { it.copy(statusBannerMessage = "Cut: ${el.name}") }
+  }
+
+  fun pasteElementAtPlayhead() {
+    val newId = "el_${UUID.randomUUID().toString().take(8)}"
+    val pasted = com.example.studio.data.StudioClipboard.pasteStageElement(
+      newId = newId,
+      targetStartMs = _uiState.value.playheadMs,
+    ) ?: run {
+      _uiState.update { it.copy(statusBannerMessage = "Clipboard is empty") }
+      return
+    }
+    commitProject(recordUndo = true) { proj ->
+      val maxZ = proj.elements.filter { it.type != StageElementType.BACKGROUND }.maxOfOrNull { it.zOrder } ?: 0
+      proj.copy(elements = proj.elements + pasted.copy(zOrder = maxZ + 1))
+    }
+    _uiState.update { it.copy(selectedElementId = newId, statusBannerMessage = "Pasted: ${pasted.name}") }
+  }
+
+  fun toggleCharacterVoiceMute(characterId: String) {
+    val tracksForChar = _uiState.value.project.audioTracks.filter { it.boundCharacterId == characterId }
+    if (tracksForChar.isEmpty()) {
+      _uiState.update { it.copy(statusBannerMessage = "No voice clips yet. Tap Mic to record.") }
+      return
+    }
+    val allMuted = tracksForChar.all { it.muted }
+    val nextMuted = !allMuted
+    commitProject(recordUndo = true) { proj ->
+      proj.copy(
+        audioTracks = proj.audioTracks.map { tr ->
+          if (tr.boundCharacterId == characterId) tr.copy(muted = nextMuted) else tr
+        },
+      )
+    }
+    _uiState.update { it.copy(statusBannerMessage = if (nextMuted) "Character muted" else "Character unmuted") }
+  }
+
+  fun addNewSceneSegment(durationMs: Long = 5000L) {
+    val existingBgs = _uiState.value.project.elements
+      .filter { it.type == StageElementType.BACKGROUND }
+      .sortedBy { it.startMs }
+    val nextStartMs = existingBgs.maxOfOrNull { it.endMs } ?: 0L
+    val lastPreset = existingBgs.lastOrNull()?.backgroundPreset ?: BackgroundPreset.GAON_CHAUPAL
+    val nextIndex = existingBgs.size + 1
+    val newBgId = "scene_${UUID.randomUUID().toString().take(8)}"
+    val newBg = StageElement(
+      id = newBgId,
+      name = "Scene $nextIndex",
+      type = StageElementType.BACKGROUND,
+      startMs = nextStartMs,
+      endMs = nextStartMs + durationMs.coerceAtLeast(1500L),
+      zOrder = -10,
+      backgroundPreset = lastPreset,
+      transformKeyframes = listOf(TransformKeyframe(timeMs = nextStartMs, x = 0.5f, y = 0.5f, scale = 1f)),
+    )
+    commitProject(recordUndo = true) { proj ->
+      proj.copy(elements = proj.elements + newBg)
+    }
+    _uiState.update {
+      it.copy(
+        playheadMs = nextStartMs,
+        selectedElementId = newBgId,
+        statusBannerMessage = "Added Scene $nextIndex",
+      )
+    }
+  }
+
   override fun onCleared() {
     super.onCleared()
     pausePlayback()
