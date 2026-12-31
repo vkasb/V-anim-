@@ -87,6 +87,8 @@ fun CharacterCanvas(
     onDragCustomBoneEndpoint: (customBoneId: String, newTipWorldPos: Offset, solvedRig: SolvedRig) -> Unit,
     onRotateBoneDrag: (boneId: BoneId, prevWorldPos: Offset, nextWorldPos: Offset, solvedRig: SolvedRig) -> Unit = { _, _, _, _ -> },
     onRotateCustomBoneDrag: (customBoneId: String, prevWorldPos: Offset, nextWorldPos: Offset, solvedRig: SolvedRig) -> Unit = { _, _, _, _ -> },
+    ikModeEnabled: Boolean = false,
+    onIkDragBone: (boneId: BoneId, targetWorldPos: Offset, solvedRig: SolvedRig) -> Unit = { _, _, _ -> },
     onDragStart: () -> Unit = {},
     onDragEnd: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -135,6 +137,8 @@ fun CharacterCanvas(
     val curOnDragCustomTip by rememberUpdatedState(onDragCustomBoneEndpoint)
     val curOnRotateBoneDrag by rememberUpdatedState(onRotateBoneDrag)
     val curOnRotateCustomDrag by rememberUpdatedState(onRotateCustomBoneDrag)
+    val curIkMode by rememberUpdatedState(ikModeEnabled)
+    val curOnIkDrag by rememberUpdatedState(onIkDragBone)
     val curOnDragStart by rememberUpdatedState(onDragStart)
     val curOnDragEnd by rememberUpdatedState(onDragEnd)
 
@@ -197,6 +201,7 @@ fun CharacterCanvas(
                                 val canCanvasDrag = when {
                                     curActiveTool == PartToolMode.LAYER -> false
                                     curSelectedCustom != null -> curActiveTool != PartToolMode.SIZE
+                                    curEditMode == EditMode.BONE && curIkMode && RigEngine.ikChainForBone(curSelectedBone) != null -> true
                                     curEditMode == EditMode.BONE -> curActiveTool == PartToolMode.MOVE || curActiveTool == PartToolMode.ROTATE
                                     else -> true
                                 }
@@ -235,16 +240,20 @@ fun CharacterCanvas(
                                                 }
                                             }
                                             curEditMode == EditMode.BONE -> {
-                                                when (curActiveTool) {
-                                                    PartToolMode.ROTATE -> {
+                                                val ikChain = if (curIkMode) RigEngine.ikChainForBone(curSelectedBone) else null
+                                                when {
+                                                    ikChain != null -> {
+                                                        curOnIkDrag(curSelectedBone, nextWorldPos, solved)
+                                                    }
+                                                    curActiveTool == PartToolMode.ROTATE -> {
                                                         curOnRotateBoneDrag(curSelectedBone, prevWorldPos, nextWorldPos, solved)
                                                     }
-                                                    PartToolMode.MOVE -> {
+                                                    curActiveTool == PartToolMode.MOVE -> {
                                                         val isChainLocked = RigEngine.getRestSpecs(curCategory, ViewSide.SIDE)[curSelectedBone]?.attachToParentEnd == true
                                                         val frameAngle = if (isChainLocked) 0f else (solved.bones[curSelectedBone]?.parentFrameAngleDeg ?: 0f)
                                                         curOnDragDelta(worldDelta, solved.rigHeightPx, frameAngle)
                                                     }
-                                                    PartToolMode.SIZE, PartToolMode.PIVOT, PartToolMode.LAYER -> Unit
+                                                    else -> Unit
                                                 }
                                             }
                                             else -> {

@@ -125,6 +125,8 @@ data class StudioUiState(
   val customVehicles: List<CustomVehicleTemplate> = emptyList(),
   val showCustomVehicleCreator: Boolean = false,
   val editingCustomVehicle: CustomVehicleTemplate? = null,
+  val editingCharacterRequest: CustomCharacterTemplate? = null,
+  val openRigForgeSignal: Int = 0,
   val isTimelineGroupMode: Boolean = false,
   val timelineGroupSelectedElementIds: Set<String> = emptySet(),
   val timelineGroupSelectedAudioIds: Set<String> = emptySet(),
@@ -823,6 +825,64 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       proj.copy(elements = proj.elements + el)
     }
     if (createdId.isNotEmpty()) selectElement(createdId)
+  }
+
+  fun openCharacterCreatorForEdit(template: CustomCharacterTemplate) {
+    _uiState.update {
+      it.copy(
+        editingCharacterRequest = template,
+        openRigForgeSignal = it.openRigForgeSignal + 1,
+      )
+    }
+  }
+
+  fun clearEditingCharacterRequest() {
+    _uiState.update { it.copy(editingCharacterRequest = null) }
+  }
+
+  fun saveOrUpdateCustomCharacter(
+    template: CustomCharacterTemplate,
+    addToStageNow: Boolean = true,
+  ) {
+    StudioItemPreviewCache.invalidate("custom_char_${template.id}")
+    val updated = CustomCharacterRepository.saveTemplate(appContext, template)
+    val newStyle = template.toRigStyle()
+    val hasExistingOnStage = _uiState.value.project.elements.any {
+      it.type == StageElementType.CHARACTER && it.rigStyle.customCharacterId == template.id
+    }
+    if (hasExistingOnStage) {
+      commitProject { proj ->
+        proj.copy(
+          elements = proj.elements.map { el ->
+            if (el.type == StageElementType.CHARACTER && el.rigStyle.customCharacterId == template.id) {
+              // Preserve keyframes, timing, scale, position, actions, and expressions; refresh look & rig only.
+              el.copy(
+                name = template.name,
+                rigStyle = newStyle.copy(
+                  isFrontView = el.rigStyle.isFrontView,
+                ),
+              )
+            } else {
+              el
+            }
+          },
+        )
+      }
+    }
+    _uiState.update {
+      it.copy(
+        customCharacters = updated,
+        editingCharacterRequest = null,
+        statusBannerMessage = if (hasExistingOnStage) {
+          "Updated on timeline: ${template.name}"
+        } else {
+          "Saved character: ${template.name}"
+        },
+      )
+    }
+    if (addToStageNow && !hasExistingOnStage) {
+      addCustomCharacterToStage(template)
+    }
   }
 
   fun duplicateCustomCharacter(templateId: String) {

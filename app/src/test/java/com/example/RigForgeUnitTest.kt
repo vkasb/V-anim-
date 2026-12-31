@@ -17,6 +17,8 @@ import com.example.studio.rigforge.rig.RigEngine
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -975,5 +977,93 @@ class RigForgeUnitTest {
         assertFalse(vm.uiState.value.isPartsToolsOpen)
         assertEquals(com.example.studio.rigforge.ui.CreatorDockSection.POSE, vm.uiState.value.activeDockSection)
     }
-}
 
+    @Test
+    fun colorHexUtil_parsesFormatsAndRoundTripsHsv() {
+        val hex = com.example.studio.rigforge.draw.ColorHexUtil.parseHexOrNull("#FF3B82")
+        assertNotNull(hex)
+        assertEquals("#FF3B82", com.example.studio.rigforge.draw.ColorHexUtil.formatHex(hex!!))
+
+        val argb = com.example.studio.rigforge.draw.ColorHexUtil.parseHexOrNull("#8000FF00")
+        assertNotNull(argb)
+        assertEquals(0x80, (argb!! ushr 24) and 0xFF)
+        assertEquals("#8000FF00", com.example.studio.rigforge.draw.ColorHexUtil.formatHex(argb, includeAlpha = true))
+
+        val shortHex = com.example.studio.rigforge.draw.ColorHexUtil.parseHexOrNull("f0a")
+        assertEquals("#FF00AA", com.example.studio.rigforge.draw.ColorHexUtil.formatHex(shortHex!!))
+
+        assertNull(com.example.studio.rigforge.draw.ColorHexUtil.parseHexOrNull("#12ZZ34"))
+        assertNull(com.example.studio.rigforge.draw.ColorHexUtil.parseHexOrNull("#12345"))
+
+        val (h, s, v) = com.example.studio.rigforge.draw.ColorHexUtil.argbToHsv(hex)
+        val back = com.example.studio.rigforge.draw.ColorHexUtil.hsvToArgb(h, s, v, 1f)
+        assertEquals(hex, back)
+    }
+
+    @Test
+    fun rigEngine_solveTwoBoneIk_bendsElbowWithoutStretchingBones() {
+        val project = RigTemplates.createProject(StudioCategory.HUMAN)
+        val solved = RigEngine.solveRig(
+            viewRig = project.sideView,
+            category = StudioCategory.HUMAN,
+            viewSide = ViewSide.SIDE,
+            anchorOrigin = Offset(200f, 300f),
+            rigHeightPx = 400f,
+            anim = PreviewAnim.IDLE,
+            timeSec = 0f,
+            applyAnimation = false,
+        )
+        assertEquals(BoneId.UPPER_ARM_L to BoneId.LOWER_ARM_L, RigEngine.ikChainForBone(BoneId.HAND_L))
+        assertEquals(BoneId.UPPER_LEG_R to BoneId.LOWER_LEG_R, RigEngine.ikChainForBone(BoneId.FOOT_R))
+        assertNull(RigEngine.ikChainForBone(BoneId.TORSO))
+
+        val upper = solved.bones[BoneId.UPPER_ARM_L]!!
+        val lower = solved.bones[BoneId.LOWER_ARM_L]!!
+        val target = upper.origin + Offset(40f, 55f)
+        val ik = RigEngine.solveTwoBoneIk(
+            upperBoneId = BoneId.UPPER_ARM_L,
+            lowerBoneId = BoneId.LOWER_ARM_L,
+            targetWorldPos = target,
+            solvedRig = solved,
+            category = StudioCategory.HUMAN,
+            viewSide = ViewSide.SIDE,
+            bendSign = 1f,
+        )
+        assertNotNull(ik)
+        val updatedRig = project.sideView
+            .setBoneRotation(ik!!.upperBoneId, ik.upperUserRotDeg)
+            .setBoneRotation(ik.lowerBoneId, ik.lowerUserRotDeg)
+        val reSolved = RigEngine.solveRig(
+            viewRig = updatedRig,
+            category = StudioCategory.HUMAN,
+            viewSide = ViewSide.SIDE,
+            anchorOrigin = Offset(200f, 300f),
+            rigHeightPx = 400f,
+            anim = PreviewAnim.IDLE,
+            timeSec = 0f,
+            applyAnimation = false,
+        )
+        // Bone lengths must remain identical (zero stretching)
+        assertEquals(upper.lengthPx, reSolved.bones[BoneId.UPPER_ARM_L]!!.lengthPx, 0.25f)
+        assertEquals(lower.lengthPx, reSolved.bones[BoneId.LOWER_ARM_L]!!.lengthPx, 0.25f)
+        // Hand/wrist tip must land close to the dragged target
+        val tipDist = (reSolved.bones[BoneId.LOWER_ARM_L]!!.end - target).getDistance()
+        assertTrue("IK tip should reach target closely, was ${tipDist}px away", tipDist < 2.5f)
+    }
+
+    @Test
+    fun timelineMath_shortestAngleAndCubicBezierWorkCorrectly() {
+        // Shortest path from 170° to -170° crosses +180° (midpoint ≈ ±180°, never 0°)
+        val mid = com.example.studio.timeline.TimelineAndCameraMath.lerpAngleDeg(170f, -170f, 0.5f)
+        assertEquals(180f, kotlin.math.abs(mid), 0.1f)
+
+        val q = com.example.studio.timeline.TimelineAndCameraMath.lerpAngleDeg(-10f, 10f, 0.5f)
+        assertEquals(0f, q, 0.1f)
+
+        // Cubic Bezier endpoints and interior value
+        assertEquals(0f, com.example.studio.timeline.TimelineAndCameraMath.solveCubicBezier(0f, 0.42f, 0f, 0.58f, 1f), 0.001f)
+        assertEquals(1f, com.example.studio.timeline.TimelineAndCameraMath.solveCubicBezier(1f, 0.42f, 0f, 0.58f, 1f), 0.001f)
+        val midBezier = com.example.studio.timeline.TimelineAndCameraMath.solveCubicBezier(0.5f, 0.42f, 0f, 0.58f, 1f)
+        assertEquals(0.5f, midBezier, 0.02f)
+    }
+}

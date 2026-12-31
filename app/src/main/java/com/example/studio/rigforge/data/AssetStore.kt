@@ -3,17 +3,24 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 class AssetStore(private val context: Context) {
     private val assetsDir: File = File(context.filesDir, "rig_assets").apply { mkdirs() }
-    private val cache = ConcurrentHashMap<String, ImageBitmap>()
+    private val cacheLock = Any()
+    private val cache: LruCache<String, ImageBitmap> = object : LruCache<String, ImageBitmap>(computeCacheBudgetBytes()) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int {
+            // 4 bytes per ARGB_8888 pixel, minimum 1 byte to keep LruCache happy.
+            val bytes = value.width.toLong() * value.height.toLong() * 4L
+            return bytes.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+        }
+    }
 
     /** Copies/normalizes an imported image URI into an internal transparent PNG and returns its assetId. */
     fun importFromUri(uri: Uri): String? {
@@ -49,10 +56,35 @@ class AssetStore(private val context: Context) {
             val id = UUID.randomUUID().toString().replace("-", "").take(16)
             val file = fileFor(id)
             FileOutputStream(file).use { it.write(pngBytes) }
-            cache.remove(id)
+            synchronized(cacheLock) { cache.remove(id) }
             id
         } catch (_: Exception) {
             null
+        }
+    }
+
+    /** Saves a drawn ARGB_8888 Bitmap as a compressed PNG asset and returns its assetId. */
+    fun saveBitmapAsAsset(bitmap: Bitmap): String? {
+        return try {
+            val pngBytes = encodePng(bitmap)
+            val id = UUID.randomUUID().toString().replace("-", "").take(16)
+            val file = fileFor(id)
+            FileOutputStream(file).use { it.write(pngBytes) }
+            synchronized(cacheLock) { cache.remove(id) }
+            id
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun overwriteAssetWithBitmap(assetId: String, bitmap: Bitmap): Boolean {
+        return try {
+            val pngBytes = encodePng(bitmap)
+            FileOutputStream(fileFor(assetId)).use { it.write(pngBytes) }
+            synchronized(cacheLock) { cache.remove(assetId) }
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -72,18 +104,32 @@ class AssetStore(private val context: Context) {
 
     fun byteSize(assetId: String?): Long = getFile(assetId)?.length() ?: 0L
 
+    fun loadAndroidBitmap(assetId: String?): Bitmap? {
+        val file = getFile(assetId) ?: return null
+        return try {
+            val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun loadImageBitmap(assetId: String?): ImageBitmap? {
         if (assetId.isNullOrBlank()) return null
-        cache[assetId]?.let { return it }
+        synchronized(cacheLock) { cache.get(assetId) }?.let { return it }
         val file = getFile(assetId) ?: return null
         return try {
             val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return null
             val imageBitmap = bitmap.asImageBitmap()
-            cache[assetId] = imageBitmap
+            synchronized(cacheLock) { cache.put(assetId, imageBitmap) }
             imageBitmap
         } catch (_: Exception) {
             null
         }
+    }
+
+    fun clearMemoryCache() {
+        synchronized(cacheLock) { cache.evictAll() }
     }
 
     fun encodePng(bitmap: Bitmap): ByteArray {
@@ -99,5 +145,10 @@ class AssetStore(private val context: Context) {
 
     companion object {
         private const val MAX_DIMENSION = 2048
+
+        private fun computeCacheBudgetBytes(): Int {
+            val eighthMax = Runtime.getRuntime().maxMemory() / 8L
+            return eighthMax.coerceIn(16L * 1024L * 1024L, 64L * 1024L * 1024L).toInt()
+        }
     }
 }

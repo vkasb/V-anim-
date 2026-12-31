@@ -80,7 +80,14 @@ data class EvaluatedElementState(
 
 object TimelineAndCameraMath {
 
-  fun applyCurve(t: Float, curve: InterpolationCurve): Float {
+  fun applyCurve(
+    t: Float,
+    curve: InterpolationCurve,
+    p1x: Float = 0.25f,
+    p1y: Float = 0.1f,
+    p2x: Float = 0.25f,
+    p2y: Float = 1.0f,
+  ): Float {
     val x = t.coerceIn(0f, 1f)
     return when (curve) {
       InterpolationCurve.LINEAR -> x
@@ -88,10 +95,58 @@ object TimelineAndCameraMath {
       InterpolationCurve.EASE_OUT -> 1f - (1f - x) * (1f - x) * (1f - x)
       InterpolationCurve.EASE_IN_OUT ->
         if (x < 0.5f) 4f * x * x * x else 1f - (-2f * x + 2f).let { it * it * it } / 2f
+      InterpolationCurve.CUSTOM_BEZIER -> solveCubicBezier(x, p1x, p1y, p2x, p2y)
     }
   }
 
+  /**
+   * Solves CSS/animation cubic-bezier(p1x, p1y, p2x, p2y) using Newton-Raphson with bisection fallback
+   * so custom easing curves stay monotonic, accurate, and fast on-device.
+   */
+  fun solveCubicBezier(x: Float, p1x: Float, p1y: Float, p2x: Float, p2y: Float): Float {
+    val targetX = x.coerceIn(0f, 1f)
+    if (targetX <= 0f || targetX >= 1f) return targetX
+    val cx1 = p1x.coerceIn(0f, 1f)
+    val cx2 = p2x.coerceIn(0f, 1f)
+
+    fun sampleX(u: Float): Float {
+      val inv = 1f - u
+      return 3f * inv * inv * u * cx1 + 3f * inv * u * u * cx2 + u * u * u
+    }
+    fun sampleDX(u: Float): Float {
+      val inv = 1f - u
+      return 3f * inv * inv * cx1 + 6f * inv * u * (cx2 - cx1) + 3f * u * u * (1f - cx2)
+    }
+    fun sampleY(u: Float): Float {
+      val inv = 1f - u
+      return 3f * inv * inv * u * p1y + 3f * inv * u * u * p2y + u * u * u
+    }
+
+    var lo = 0f
+    var hi = 1f
+    var u = targetX
+    for (i in 0 until 8) {
+      val err = sampleX(u) - targetX
+      if (kotlin.math.abs(err) < 0.0005f) break
+      if (err < 0f) lo = u else hi = u
+      val slope = sampleDX(u)
+      u = if (kotlin.math.abs(slope) > 1e-5f) {
+        (u - err / slope).coerceIn(lo, hi)
+      } else {
+        (lo + hi) * 0.5f
+      }
+    }
+    return sampleY(u)
+  }
+
   fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+  /** Shortest-angle interpolation in degrees (e.g., 350° -> 10° travels +20°, never -340°). */
+  fun lerpAngleDeg(a: Float, b: Float, t: Float): Float {
+    var delta = ((b - a) % 360f + 540f) % 360f - 180f
+    if (delta == -180f && b > a) delta = 180f
+    return a + delta * t
+  }
 
   fun evaluateFlipX(
     keyframes: List<TransformKeyframe>,
@@ -131,7 +186,7 @@ object TimelineAndCameraMath {
       x = lerp(a.x, b.x, t),
       y = lerp(a.y, b.y, t),
       scale = lerp(a.scale, b.scale, t),
-      rotationDeg = lerp(a.rotationDeg, b.rotationDeg, t),
+      rotationDeg = lerpAngleDeg(a.rotationDeg, b.rotationDeg, t),
       opacity = lerp(a.opacity, b.opacity, t).coerceIn(0f, 1f),
       flipX = stepFlipX,
     )
@@ -221,7 +276,7 @@ object TimelineAndCameraMath {
     val t = applyCurve((timeMs - a.timeMs) / span, b.curve)
     val allBones = (a.boneAngles.keys + b.boneAngles.keys).distinct()
     val merged = allBones.associateWith { bone ->
-      lerp(a.boneAngles[bone] ?: 0f, b.boneAngles[bone] ?: 0f, t)
+      lerpAngleDeg(a.boneAngles[bone] ?: 0f, b.boneAngles[bone] ?: 0f, t)
     }
     return Triple(merged, lerp(a.hipOffsetX, b.hipOffsetX, t), lerp(a.hipOffsetY, b.hipOffsetY, t))
   }
@@ -252,7 +307,7 @@ object TimelineAndCameraMath {
           panX = lerp(a.panX, b.panX, t),
           panY = lerp(a.panY, b.panY, t),
           zoom = lerp(a.zoom, b.zoom, t).coerceIn(0.4f, 3.5f),
-          rotationDeg = lerp(a.rotationDeg, b.rotationDeg, t),
+          rotationDeg = lerpAngleDeg(a.rotationDeg, b.rotationDeg, t),
           shakeIntensity = lerp(a.shakeIntensity, b.shakeIntensity, t),
         )
       }

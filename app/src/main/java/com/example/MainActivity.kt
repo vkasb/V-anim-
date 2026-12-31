@@ -320,6 +320,13 @@ fun VectorAnimStudioApp(
 
   LaunchedEffect(secretUnlockTrigger) {
     if (secretUnlockTrigger > 0) {
+      vm.clearEditingCharacterRequest()
+      showRigForgeCreator = true
+    }
+  }
+
+  LaunchedEffect(uiState.openRigForgeSignal) {
+    if (uiState.openRigForgeSignal > 0 && uiState.editingCharacterRequest != null) {
       showRigForgeCreator = true
     }
   }
@@ -445,7 +452,15 @@ fun VectorAnimStudioApp(
     Box(modifier = Modifier.fillMaxSize()) {
       if (showRigForgeCreator) {
         RigForgeHost(
-          onExitToStudio = { showRigForgeCreator = false },
+          onExitToStudio = {
+            vm.clearEditingCharacterRequest()
+            showRigForgeCreator = false
+          },
+          editingTemplate = uiState.editingCharacterRequest,
+          onSaveToScene = { template, addToStage ->
+            vm.saveOrUpdateCustomCharacter(template, addToStageNow = addToStage)
+            showRigForgeCreator = false
+          },
         )
       } else if (uiState.showCustomVehicleCreator) {
         CustomVehicleCreatorScreen(

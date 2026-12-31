@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.util.LruCache
 import com.example.studio.model.AudioClipTrack
 import com.example.studio.model.VoiceEffect
 import kotlinx.coroutines.CoroutineScope
@@ -19,7 +20,11 @@ import kotlin.math.abs
 
 class AudioMixerAndTtsEngine(private val context: Context) {
 
-  private val pcmCache = mutableMapOf<String, DecodedPcm>()
+  private val pcmCache = object : LruCache<String, DecodedPcm>(24 * 1024 * 1024) {
+    override fun sizeOf(key: String, value: DecodedPcm): Int {
+      return (value.samples.size.toLong() * 2L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+    }
+  }
   private var playbackJob: Job? = null
   private var audioTrack: AudioTrack? = null
   private val trackLock = Any()
@@ -44,7 +49,7 @@ class AudioMixerAndTtsEngine(private val context: Context) {
     val audioDir = File(context.filesDir, "audio").apply { mkdirs() }
     val rawWav = File(audioDir, "raw_mic_${UUID.randomUUID()}.wav")
     VoiceToAnimationEngine.writeWavFile(rawWav, cleanedRaw, sr, 1)
-    pcmCache[rawWav.absolutePath] = DecodedPcm(cleanedRaw, sr, 1)
+    pcmCache.put(rawWav.absolutePath, DecodedPcm(cleanedRaw, sr, 1))
 
     val processed = VoiceToAnimationEngine.applyVoiceEffect(cleanedRaw, sr, voiceEffect)
     val wavFile = File(audioDir, "mic_${UUID.randomUUID()}.wav")
@@ -52,7 +57,7 @@ class AudioMixerAndTtsEngine(private val context: Context) {
 
     val durationMs = ((processed.size.toLong() * 1000L) / sr).coerceAtLeast(250L)
     val envelope = VoiceToAnimationEngine.computeAmplitudeEnvelope(processed, sr, 1)
-    pcmCache[wavFile.absolutePath] = DecodedPcm(processed, sr, 1)
+    pcmCache.put(wavFile.absolutePath, DecodedPcm(processed, sr, 1))
 
     Result.success(
       AudioClipTrack(
@@ -87,7 +92,7 @@ class AudioMixerAndTtsEngine(private val context: Context) {
     val audioDir = File(context.filesDir, "audio").apply { mkdirs() }
     val rawWav = File(audioDir, "raw_imp_${UUID.randomUUID()}.wav")
     VoiceToAnimationEngine.writeWavFile(rawWav, decoded.samples, decoded.sampleRate, 1)
-    pcmCache[rawWav.absolutePath] = decoded
+    pcmCache.put(rawWav.absolutePath, decoded)
 
     val processed = VoiceToAnimationEngine.applyVoiceEffect(decoded.samples, decoded.sampleRate, voiceEffect)
     val wavFile = if (voiceEffect == VoiceEffect.NORMAL) {
@@ -100,7 +105,7 @@ class AudioMixerAndTtsEngine(private val context: Context) {
 
     val durationMs = ((processed.size.toLong() * 1000L) / decoded.sampleRate).coerceAtLeast(300L)
     val envelope = VoiceToAnimationEngine.computeAmplitudeEnvelope(processed, decoded.sampleRate, 1)
-    pcmCache[wavFile.absolutePath] = DecodedPcm(processed, decoded.sampleRate, 1)
+    pcmCache.put(wavFile.absolutePath, DecodedPcm(processed, decoded.sampleRate, 1))
 
     Result.success(
       AudioClipTrack(
@@ -148,7 +153,7 @@ class AudioMixerAndTtsEngine(private val context: Context) {
 
     val durationMs = ((processed.size.toLong() * 1000L) / raw.sampleRate).coerceAtLeast(250L)
     val envelope = VoiceToAnimationEngine.computeAmplitudeEnvelope(processed, raw.sampleRate, 1)
-    pcmCache[outFile.absolutePath] = DecodedPcm(processed, raw.sampleRate, 1)
+    pcmCache.put(outFile.absolutePath, DecodedPcm(processed, raw.sampleRate, 1))
 
     val baseOrigin = if (track.sourceLabel.startsWith("Mic")) "Mic" else "Local Audio"
     Result.success(
@@ -169,9 +174,9 @@ class AudioMixerAndTtsEngine(private val context: Context) {
   }
 
   private suspend fun loadPcmCached(path: String): DecodedPcm? {
-    pcmCache[path]?.let { return it }
+    pcmCache.get(path)?.let { return it }
     val loaded = VoiceToAnimationEngine.decodeAudioFileToMonoPcm(path) ?: return null
-    pcmCache[path] = loaded
+    pcmCache.put(path, loaded)
     return loaded
   }
 
@@ -424,5 +429,6 @@ class AudioMixerAndTtsEngine(private val context: Context) {
 
   fun release() {
     stopRealtimePlayback()
+    pcmCache.evictAll()
   }
 }

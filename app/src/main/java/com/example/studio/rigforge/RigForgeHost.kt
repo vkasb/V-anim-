@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.studio.model.CustomCharacterTemplate
 import com.example.studio.rigforge.ui.PendingImageTarget
 import com.example.studio.rigforge.ui.StudioEvent
 import com.example.studio.rigforge.ui.StudioScreen
@@ -24,6 +25,8 @@ import com.example.studio.rigforge.ui.theme.RigForgeTheme
 @Composable
 fun RigForgeHost(
     onExitToStudio: () -> Unit,
+    editingTemplate: CustomCharacterTemplate? = null,
+    onSaveToScene: ((CustomCharacterTemplate, Boolean) -> Unit)? = null,
     vm: StudioViewModel = viewModel(),
 ) {
     val context = LocalContext.current
@@ -32,9 +35,14 @@ fun RigForgeHost(
     var manifestPreview by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pendingSceneExport by remember { mutableStateOf(false) }
 
-    // Open Category Picker each time the Character Creator is launched from Settings
-    LaunchedEffect(Unit) {
-        vm.openCategoryPicker()
+    // Open Category Picker for new character, or preload exact character when editing from Timeline
+    LaunchedEffect(editingTemplate?.id) {
+        if (editingTemplate != null) {
+            vm.loadExistingStudioCharacter(editingTemplate)
+        } else {
+            vm.clearEditingStudioTemplate()
+            vm.openCategoryPicker()
+        }
     }
 
     // Zero-permission SAF image picker supporting transparent PNG files cleanly
@@ -88,6 +96,7 @@ fun RigForgeHost(
 
     BackHandler {
         when {
+            state.showDrawStudio -> vm.dismissDrawStudio()
             manifestPreview != null -> manifestPreview = null
             state.showBgColorDialog -> vm.dismissBgColorDialog()
             state.showExportDialog -> vm.dismissExportDialog()
@@ -106,6 +115,10 @@ fun RigForgeHost(
             manifestPreview = manifestPreview,
             onDismissManifestPreview = { manifestPreview = null },
             viewModel = vm,
+            onExitToStudio = onExitToStudio,
+            onSaveToScene = onSaveToScene?.let { callback ->
+                { vm.saveCurrentCharacterToScene(addToStageNow = true, onSaved = callback) }
+            },
             onPickImage = { target: PendingImageTarget ->
                 vm.setPendingImageTarget(target)
                 imagePickerLauncher.launch(arrayOf("image/png", "image/*"))

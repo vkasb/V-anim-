@@ -1,4 +1,5 @@
 package com.example.studio.rigforge.ui
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -29,24 +30,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AccessibilityNew
-import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Archive
-import androidx.compose.material.icons.filled.Category
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.HideImage
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.LinearScale
-import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -54,6 +52,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -73,7 +72,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -82,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.studio.rigforge.data.AssetStore
+import com.example.studio.rigforge.draw.DrawStudioSheet
 import com.example.studio.rigforge.model.BoneId
 import com.example.studio.rigforge.model.EditMode
 import com.example.studio.rigforge.model.PartSlot
@@ -108,7 +107,6 @@ import com.example.studio.rigforge.ui.theme.StudioSurfaceElevated
 import com.example.studio.rigforge.ui.theme.StudioTextMuted
 import com.example.studio.rigforge.ui.theme.StudioTextPrimary
 import com.example.studio.rigforge.ui.theme.StudioTextSecondary
-import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -123,6 +121,8 @@ fun StudioScreen(
     onExportZip: (isScene: Boolean) -> Unit,
     onShareZip: (isScene: Boolean) -> Unit,
     onImportZip: () -> Unit,
+    onExitToStudio: (() -> Unit)? = null,
+    onSaveToScene: (() -> Unit)? = null,
 ) {
     Scaffold(
         containerColor = StudioObsidian,
@@ -132,27 +132,40 @@ fun StudioScreen(
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .navigationBarsPadding()
-                    .padding(bottom = 120.dp),
+                    .padding(bottom = 12.dp),
             )
         },
     ) { _ ->
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isExpanded = maxWidth >= 720.dp
-            val showBottomBar = !state.isFullscreenCanvas &&
+            val showBottomPanel = !state.isFullscreenCanvas &&
                 (!state.activeCategory.isCharacter || state.activeDockSection != CreatorDockSection.NONE)
+
             if (isExpanded) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    FullHeightCanvasStage(
-                        state = state,
-                        assetStore = assetStore,
-                        viewModel = viewModel,
-                        onPickImage = onPickImage,
-                        bottomBarVisible = showBottomBar,
+                    Column(
                         modifier = Modifier
-                            .weight(1.3f)
+                            .weight(1.2f)
                             .fillMaxHeight(),
-                    )
-                    if (showBottomBar) {
+                    ) {
+                        if (!state.isFullscreenCanvas) {
+                            CreatorTopBar(
+                                state = state,
+                                viewModel = viewModel,
+                                onExitToStudio = onExitToStudio,
+                                onSaveToScene = onSaveToScene,
+                            )
+                        }
+                        CleanCanvasStage(
+                            state = state,
+                            assetStore = assetStore,
+                            viewModel = viewModel,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                        )
+                    }
+                    if (showBottomPanel) {
                         Column(
                             modifier = Modifier
                                 .weight(0.95f)
@@ -160,26 +173,40 @@ fun StudioScreen(
                                 .background(StudioSurface)
                                 .statusBarsPadding(),
                         ) {
-                            Spacer(Modifier.weight(1f))
+                            CreatorModeStrip(
+                                state = state,
+                                viewModel = viewModel,
+                            )
+                            HorizontalDivider(color = StudioOutline, thickness = 1.dp)
                             StudioBottomDock(
                                 state = state,
                                 viewModel = viewModel,
                                 onPickImage = onPickImage,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
                             )
                         }
                     }
                 }
             } else {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    FullHeightCanvasStage(
+                    if (!state.isFullscreenCanvas) {
+                        CreatorTopBar(
+                            state = state,
+                            viewModel = viewModel,
+                            onExitToStudio = onExitToStudio,
+                            onSaveToScene = onSaveToScene,
+                        )
+                    }
+                    // Top ~52%: clean, unobstructed canvas
+                    CleanCanvasStage(
                         state = state,
                         assetStore = assetStore,
                         viewModel = viewModel,
-                        onPickImage = onPickImage,
-                        bottomBarVisible = showBottomBar,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .weight(if (showBottomPanel) 0.52f else 1f),
                     )
                     if (state.isBusy) {
                         LinearProgressIndicator(
@@ -191,22 +218,55 @@ fun StudioScreen(
                         )
                     }
                     AnimatedVisibility(
-                        visible = showBottomBar,
+                        visible = showBottomPanel,
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(0.48f),
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
+                        // Bottom ~48%: clean mode bar + smooth scrollable tools panel
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(StudioSurface),
+                        ) {
                             HorizontalDivider(color = StudioOutline, thickness = 1.dp)
+                            CreatorModeStrip(
+                                state = state,
+                                viewModel = viewModel,
+                            )
+                            HorizontalDivider(color = StudioOutline.copy(alpha = 0.6f), thickness = 1.dp)
                             StudioBottomDock(
                                 state = state,
                                 viewModel = viewModel,
                                 onPickImage = onPickImage,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    // Full-screen 50/50 Layer Drawing Studio
+    if (state.showDrawStudio && state.activeCategory.isCharacter) {
+        val targetCustomId = state.drawStudioTargetCustomBoneId
+        val targetCustom = targetCustomId?.let { id -> state.activeViewRig.customBones.firstOrNull { it.id == id } }
+        val layerName = targetCustom?.name ?: state.selectedPartSlot.displayName
+        val existingAssetId = targetCustom?.localAssetId ?: state.selectedPart.localAssetId
+        val initialBitmap = remember(existingAssetId, state.showDrawStudio) {
+            existingAssetId?.let { assetStore.loadAndroidBitmap(it) }
+        }
+        DrawStudioSheet(
+            layerName = layerName,
+            initialBitmap = initialBitmap,
+            onSave = viewModel::saveDrawnBitmapToActiveLayer,
+            onDismiss = viewModel::dismissDrawStudio,
+        )
     }
 
     if (state.showBgColorDialog) {
@@ -225,7 +285,7 @@ fun StudioScreen(
             containerColor = StudioSurfaceElevated,
             title = {
                 Text(
-                    text = "Export ZIP",
+                    text = "Export ZIP Backup",
                     color = StatusEmerald,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
@@ -236,7 +296,7 @@ fun StudioScreen(
                     OutlinedTextField(
                         value = exportName,
                         onValueChange = { exportName = it },
-                        label = { Text("Name") },
+                        label = { Text("Character Name") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -259,7 +319,7 @@ fun StudioScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = StatusEmerald, contentColor = StudioObsidian),
                     modifier = Modifier.testTag("confirm_export_zip_button"),
                 ) {
-                    Text("Export")
+                    Text("Export ZIP")
                 }
             },
             dismissButton = {
@@ -446,12 +506,215 @@ fun StudioScreen(
 }
 
 @Composable
-private fun FullHeightCanvasStage(
+private fun CreatorTopBar(
+    state: StudioUiState,
+    viewModel: StudioViewModel,
+    onExitToStudio: (() -> Unit)?,
+    onSaveToScene: (() -> Unit)?,
+) {
+    Surface(
+        color = StudioSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+        ) {
+            if (onExitToStudio != null) {
+                IconButton(onClick = onExitToStudio, modifier = Modifier.testTag("creator_back_button")) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to Timeline",
+                        tint = StudioTextPrimary,
+                    )
+                }
+            }
+            Text(
+                text = if (state.activeCategory.isCharacter) state.activeCharacter.name else state.vehicleProject.name,
+                color = StudioTextPrimary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 4.dp),
+            )
+            IconButton(
+                onClick = viewModel::undo,
+                enabled = state.canUndo,
+                modifier = Modifier.testTag("undo_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Undo,
+                    contentDescription = "Undo",
+                    tint = if (state.canUndo) BoneCyan else StudioTextMuted.copy(alpha = 0.35f),
+                )
+            }
+            IconButton(
+                onClick = viewModel::redo,
+                enabled = state.canRedo,
+                modifier = Modifier.testTag("redo_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Redo,
+                    contentDescription = "Redo",
+                    tint = if (state.canRedo) BoneCyan else StudioTextMuted.copy(alpha = 0.35f),
+                )
+            }
+            if (state.activeCategory.isCharacter) {
+                IconButton(
+                    onClick = viewModel::togglePlaying,
+                    modifier = Modifier.testTag("rail_play_pause_button"),
+                ) {
+                    Icon(
+                        imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (state.isPlaying) stringResource(R.string.toggle_pause) else stringResource(R.string.toggle_play),
+                        tint = if (state.isPlaying) StatusEmerald else StudioTextPrimary,
+                    )
+                }
+            } else {
+                IconButton(
+                    onClick = viewModel::toggleWheelSpin,
+                    modifier = Modifier.testTag("rail_play_pause_button"),
+                ) {
+                    Icon(
+                        imageVector = if (state.wheelSpinEnabled) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = "Toggle Wheel Spin",
+                        tint = if (state.wheelSpinEnabled) StatusEmerald else StudioTextPrimary,
+                    )
+                }
+            }
+            if (onSaveToScene != null && state.activeCategory.isCharacter) {
+                Button(
+                    onClick = onSaveToScene,
+                    enabled = !state.isBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = StatusEmerald, contentColor = StudioObsidian),
+                    modifier = Modifier
+                        .height(36.dp)
+                        .testTag("save_to_scene_button"),
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = if (state.editingStudioTemplateId != null) "Update" else "Save",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            IconButton(
+                onClick = viewModel::toggleFullscreenCanvas,
+                modifier = Modifier.testTag("fullscreen_toggle_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Fullscreen,
+                    contentDescription = "Fullscreen Canvas",
+                    tint = BoneCyan,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreatorModeStrip(
+    state: StudioUiState,
+    viewModel: StudioViewModel,
+) {
+    val bgTint = when (val bg = state.canvasBackground) {
+        is CanvasBackground.Solid -> Color(bg.colorHex)
+        else -> BoneCyan
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        if (state.activeCategory.isCharacter) {
+            StudioTogglePill(
+                label = "Draw",
+                checked = state.showDrawStudio,
+                accent = StatusEmerald,
+                onToggle = { viewModel.openDrawStudio() },
+                modifier = Modifier.testTag("open_draw_studio_button"),
+            )
+            StudioTogglePill(
+                label = "Rig",
+                checked = state.isPartsToolsOpen,
+                accent = PartAmber,
+                onToggle = { viewModel.toggleDockSection(CreatorDockSection.PARTS) },
+                modifier = Modifier.testTag("rail_parts_button"),
+            )
+            StudioTogglePill(
+                label = "Pose",
+                checked = state.activeDockSection == CreatorDockSection.POSE,
+                accent = BoneCyan,
+                onToggle = { viewModel.toggleDockSection(CreatorDockSection.POSE) },
+                modifier = Modifier.testTag("rail_pose_button"),
+            )
+            StudioTogglePill(
+                label = if (state.ikModeEnabled) "IK ON" else "IK",
+                checked = state.ikModeEnabled,
+                accent = StatusViolet,
+                onToggle = viewModel::toggleIkMode,
+                modifier = Modifier.testTag("ik_mode_toggle_button"),
+            )
+            IconButton(
+                onClick = viewModel::openPartsSheet,
+                modifier = Modifier.testTag("rail_base_button"),
+            ) {
+                Icon(Icons.Filled.Tune, contentDescription = "Base Parts & Overlap", tint = BoneCyan)
+            }
+            IconButton(
+                onClick = viewModel::toggleSkeleton,
+                modifier = Modifier.testTag("toggle_skeleton_button"),
+            ) {
+                Icon(
+                    Icons.Filled.LinearScale,
+                    contentDescription = stringResource(R.string.toggle_skeleton),
+                    tint = if (state.showSkeleton) BoneCyan else StudioTextMuted,
+                )
+            }
+        }
+        IconButton(
+            onClick = viewModel::togglePngs,
+            modifier = Modifier.testTag("toggle_pngs_button"),
+        ) {
+            Icon(
+                imageVector = if (state.showPngs) Icons.Filled.Image else Icons.Filled.HideImage,
+                contentDescription = "Toggle PNG Visibility",
+                tint = if (state.showPngs) PartAmber else StudioTextMuted,
+            )
+        }
+        IconButton(
+            onClick = viewModel::openBgColorDialog,
+            modifier = Modifier.testTag("background_color_button"),
+        ) {
+            Icon(Icons.Filled.Palette, contentDescription = "Background Color", tint = bgTint)
+        }
+        IconButton(
+            onClick = viewModel::openExportDialog,
+            modifier = Modifier.testTag("open_export_dialog_button"),
+        ) {
+            Icon(Icons.Filled.Archive, contentDescription = stringResource(R.string.action_export_zip), tint = StatusEmerald)
+        }
+    }
+}
+
+@Composable
+private fun CleanCanvasStage(
     state: StudioUiState,
     assetStore: AssetStore,
     viewModel: StudioViewModel,
-    onPickImage: (PendingImageTarget) -> Unit,
-    bottomBarVisible: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val accent = when {
@@ -464,6 +727,8 @@ private fun FullHeightCanvasStage(
     val yVal = viewModel.overlayYNorm(state)
     val xReadout = viewModel.overlayXReadout(state)
     val yReadout = viewModel.overlayYReadout(state)
+    val showXYOverlays = !state.isFullscreenCanvas &&
+        (!state.activeCategory.isCharacter || state.activeTool == PartToolMode.MOVE)
 
     Box(modifier = modifier) {
         if (state.activeCategory.isCharacter) {
@@ -491,6 +756,8 @@ private fun FullHeightCanvasStage(
                 onDragCustomBoneEndpoint = viewModel::applyCustomBoneEndpointDrag,
                 onRotateBoneDrag = viewModel::applyBoneRotationDrag,
                 onRotateCustomBoneDrag = viewModel::applyCustomBoneRotationDrag,
+                ikModeEnabled = state.ikModeEnabled,
+                onIkDragBone = viewModel::applyTwoBoneIkDrag,
                 onDragStart = viewModel::beginEditBatch,
                 onDragEnd = viewModel::endEditBatch,
             )
@@ -512,7 +779,6 @@ private fun FullHeightCanvasStage(
         }
 
         if (state.isFullscreenCanvas) {
-            // Fullscreen mode: only a single floating restore button stays visible over 100% Canvas
             Surface(
                 onClick = viewModel::toggleFullscreenCanvas,
                 shape = RoundedCornerShape(12.dp),
@@ -537,405 +803,49 @@ private fun FullHeightCanvasStage(
             return@Box
         }
 
-        // Top Overlay: Horizontal X precision slider right below status bar inset
-        CanvasOverlayXSlider(
-            value = xVal,
-            readout = xReadout,
-            accent = accent,
-            onValueChange = viewModel::setOverlayX,
-            onDragStart = viewModel::beginEditBatch,
-            onDragEnd = viewModel::endEditBatch,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(start = 8.dp, end = 8.dp, top = 4.dp),
-        )
-
-        // Right Overlay: Vertical Y precision slider (clears top X slider and bottom action strip)
-        val yBottomPad = if (bottomBarVisible) 50.dp else 56.dp
-        CanvasOverlayYSlider(
-            value = yVal,
-            readout = yReadout,
-            accent = accent,
-            onValueChange = viewModel::setOverlayY,
-            onDragStart = viewModel::beginEditBatch,
-            onDragEnd = viewModel::endEditBatch,
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .statusBarsPadding()
-                .then(if (bottomBarVisible) Modifier else Modifier.navigationBarsPadding())
-                .padding(top = 52.dp, bottom = yBottomPad, end = 6.dp),
-        )
-
-        val bgIconTint = when (val bg = state.canvasBackground) {
-            is CanvasBackground.Solid -> Color(bg.colorHex)
-            else -> BoneCyan
-        }
-        val selectedCb = state.selectedCustomBone
-        val canDelete = if (state.activeCategory.isCharacter) {
-            selectedCb != null || state.selectedPart.localAssetId != null
-        } else {
-            false
-        }
-        val isFlipped = selectedCb?.flipH ?: state.selectedPart.flipH
-
-        // Left Overlay: Bottom-aligned compact non-scrolling rail starting right above the bottom strip
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .statusBarsPadding()
-                .then(if (bottomBarVisible) Modifier else Modifier.navigationBarsPadding())
-                .padding(top = 52.dp, bottom = 48.dp, start = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            CanvasIconButton(
-                icon = Icons.Filled.Fullscreen,
-                label = "Full",
-                contentDescription = "Fullscreen Canvas",
-                active = false,
-                accent = BoneCyan,
-                onClick = viewModel::toggleFullscreenCanvas,
-                testTag = "fullscreen_toggle_button",
+        // X/Y precision sliders only appear when Move tool is active — keeps canvas clean & unobstructed
+        if (showXYOverlays) {
+            CanvasOverlayXSlider(
+                value = xVal,
+                readout = xReadout,
+                accent = accent,
+                onValueChange = viewModel::setOverlayX,
+                onDragStart = viewModel::beginEditBatch,
+                onDragEnd = viewModel::endEditBatch,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(start = 8.dp, end = 8.dp, top = 4.dp),
             )
+            CanvasOverlayYSlider(
+                value = yVal,
+                readout = yReadout,
+                accent = accent,
+                onValueChange = viewModel::setOverlayY,
+                onDragStart = viewModel::beginEditBatch,
+                onDragEnd = viewModel::endEditBatch,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(top = 44.dp, bottom = 8.dp, end = 6.dp),
+            )
+        }
 
-            if (state.activeCategory.isCharacter) {
-                CanvasIconButton(
-                    icon = Icons.Filled.AccessibilityNew,
-                    label = "Pose",
-                    contentDescription = "Pose & Animations",
-                    active = state.activeDockSection == CreatorDockSection.POSE,
-                    accent = StatusEmerald,
-                    onClick = { viewModel.toggleDockSection(CreatorDockSection.POSE) },
-                    testTag = "rail_pose_button",
-                )
-                CanvasIconButton(
-                    icon = Icons.Filled.Tune,
-                    label = "Base",
-                    contentDescription = "Base Parts & Overlap",
-                    active = state.showPartsSheet,
-                    accent = BoneCyan,
-                    onClick = viewModel::openPartsSheet,
-                    testTag = "rail_base_button",
+        // Subtle status pill when IK Mode is active
+        if (state.activeCategory.isCharacter && state.ikModeEnabled) {
+            Surface(
+                color = StatusViolet.copy(alpha = 0.9f),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(8.dp),
+            ) {
+                Text(
+                    text = "IK Active · Drag hand/foot",
+                    color = StudioObsidian,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
             }
-
-            CanvasIconButton(
-                icon = Icons.Filled.Archive,
-                label = "ZIP",
-                contentDescription = stringResource(R.string.action_export_zip),
-                active = true,
-                accent = StatusEmerald,
-                onClick = viewModel::openExportDialog,
-                testTag = "open_export_dialog_button",
-            )
-            CanvasIconButton(
-                icon = Icons.Filled.Palette,
-                label = "BG",
-                contentDescription = "Background Color",
-                active = state.canvasBackground is CanvasBackground.Solid,
-                accent = bgIconTint,
-                onClick = viewModel::openBgColorDialog,
-                testTag = "background_color_button",
-            )
-            CanvasIconButton(
-                icon = if (state.showPngs) Icons.Filled.Image else Icons.Filled.HideImage,
-                label = "View",
-                contentDescription = "Toggle PNG",
-                active = state.showPngs,
-                accent = PartAmber,
-                onClick = viewModel::togglePngs,
-                testTag = "toggle_pngs_button",
-            )
-
-            if (state.activeCategory.isCharacter) {
-                CanvasIconButton(
-                    icon = Icons.Filled.LinearScale,
-                    label = "Rig",
-                    contentDescription = stringResource(R.string.toggle_skeleton),
-                    active = state.showSkeleton,
-                    accent = BoneCyan,
-                    onClick = viewModel::toggleSkeleton,
-                    testTag = "toggle_skeleton_button",
-                )
-                CanvasIconButton(
-                    icon = Icons.Filled.Delete,
-                    label = "Del",
-                    contentDescription = stringResource(R.string.action_clear_png),
-                    active = canDelete,
-                    enabled = canDelete,
-                    accent = StatusCoral,
-                    onClick = viewModel::deleteSelectedSelection,
-                    testTag = "rail_delete_button",
-                )
-            }
-        }
-
-        // Bottom-of-Canvas Strip: 8 buttons side-by-side (white-marked buttons placed in red-marked slots)
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .then(if (bottomBarVisible) Modifier else Modifier.navigationBarsPadding())
-                .padding(horizontal = 6.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (state.activeCategory.isCharacter) {
-                CanvasStripButton(
-                    icon = Icons.Filled.Flip,
-                    label = "Flip",
-                    contentDescription = "Flip Horizontal",
-                    active = isFlipped,
-                    accent = if (selectedCb != null) StatusViolet else PartAmber,
-                    onClick = viewModel::toggleFlipSelected,
-                    testTag = "rail_flip_button",
-                    modifier = Modifier.weight(1f),
-                )
-                CanvasStripButton(
-                    icon = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    label = if (state.isPlaying) "Pause" else "Play",
-                    contentDescription = if (state.isPlaying) stringResource(R.string.toggle_pause) else stringResource(R.string.toggle_play),
-                    active = state.isPlaying,
-                    accent = StatusEmerald,
-                    onClick = viewModel::togglePlaying,
-                    testTag = "rail_play_pause_button",
-                    modifier = Modifier.weight(1f),
-                )
-                CanvasStripButton(
-                    icon = Icons.Filled.SwapHoriz,
-                    label = if (state.editMode == EditMode.BONE) "Bones" else "PNGs",
-                    contentDescription = "Switch Bones or PNGs Mode",
-                    active = state.editMode == EditMode.BONE,
-                    accent = if (state.editMode == EditMode.BONE) BoneCyan else PartAmber,
-                    onClick = viewModel::toggleEditMode,
-                    testTag = "rail_mode_button",
-                    modifier = Modifier.weight(1f),
-                )
-                CanvasStripButton(
-                    icon = Icons.Filled.Category,
-                    label = "Parts",
-                    contentDescription = "Body Parts & Bones",
-                    active = state.isPartsToolsOpen,
-                    accent = PartAmber,
-                    onClick = { viewModel.toggleDockSection(CreatorDockSection.PARTS) },
-                    testTag = "rail_parts_button",
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                CanvasStripButton(
-                    icon = if (state.wheelSpinEnabled) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    label = if (state.wheelSpinEnabled) "Pause" else "Play",
-                    contentDescription = "Toggle Wheel Spin",
-                    active = state.wheelSpinEnabled,
-                    accent = StatusEmerald,
-                    onClick = viewModel::toggleWheelSpin,
-                    testTag = "rail_play_pause_button",
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            CanvasStripButton(
-                icon = Icons.AutoMirrored.Filled.Undo,
-                label = "Undo",
-                contentDescription = "Undo",
-                active = state.canUndo,
-                enabled = state.canUndo,
-                accent = BoneCyan,
-                onClick = viewModel::undo,
-                testTag = "undo_button",
-                modifier = Modifier.weight(1f),
-            )
-            CanvasStripButton(
-                icon = Icons.AutoMirrored.Filled.Redo,
-                label = "Redo",
-                contentDescription = "Redo",
-                active = state.canRedo,
-                enabled = state.canRedo,
-                accent = BoneCyan,
-                onClick = viewModel::redo,
-                testTag = "redo_button",
-                modifier = Modifier.weight(1f),
-            )
-
-            if (state.activeCategory.isCharacter) {
-                CanvasStripButton(
-                    icon = Icons.Filled.OpenWith,
-                    label = "Tools",
-                    contentDescription = "Move, Size, Pivot, Layer, Rotate",
-                    active = state.isPartsToolsOpen,
-                    accent = PartAmber,
-                    onClick = { viewModel.toggleDockSection(CreatorDockSection.TOOLS) },
-                    testTag = "rail_tools_button",
-                    modifier = Modifier.weight(1f),
-                )
-                CanvasStripButton(
-                    icon = Icons.Filled.AddPhotoAlternate,
-                    label = "PNG",
-                    contentDescription = stringResource(R.string.action_upload_png),
-                    active = true,
-                    accent = StatusEmerald,
-                    filledAccent = true,
-                    onClick = {
-                        if (selectedCb != null) {
-                            onPickImage(PendingImageTarget.CUSTOM_BONE)
-                        } else {
-                            if (state.editMode == EditMode.BONE) viewModel.setEditMode(EditMode.PART_PNG)
-                            onPickImage(PendingImageTarget.PART_SLOT)
-                        }
-                    },
-                    testTag = "rail_upload_png_button",
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                CanvasStripButton(
-                    icon = Icons.Filled.AddPhotoAlternate,
-                    label = "PNG",
-                    contentDescription = stringResource(R.string.action_upload_png),
-                    active = true,
-                    accent = StatusEmerald,
-                    filledAccent = true,
-                    onClick = {
-                        val target = when (state.vehicleTab) {
-                            VehicleTab.ROTOR -> PendingImageTarget.VEHICLE_ROTOR
-                            VehicleTab.WHEELS -> PendingImageTarget.VEHICLE_WHEEL
-                            else -> PendingImageTarget.VEHICLE_BODY
-                        }
-                        onPickImage(target)
-                    },
-                    testTag = "rail_upload_png_button",
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CanvasIconButton(
-    icon: ImageVector,
-    label: String,
-    contentDescription: String,
-    active: Boolean,
-    accent: Color,
-    enabled: Boolean = true,
-    filledAccent: Boolean = false,
-    onClick: () -> Unit,
-    testTag: String,
-) {
-    val bgColor = when {
-        filledAccent && enabled -> accent
-        else -> StudioSurface.copy(alpha = if (active) 0.94f else 0.80f)
-    }
-    val contentColor = when {
-        !enabled -> StudioTextMuted.copy(alpha = 0.42f)
-        filledAccent -> StudioObsidian
-        active -> accent
-        else -> StudioTextPrimary
-    }
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(10.dp),
-        color = bgColor,
-        border = BorderStroke(
-            width = if (active) 1.4.dp else 1.dp,
-            color = when {
-                !enabled -> StudioOutline.copy(alpha = 0.35f)
-                filledAccent -> accent
-                active -> accent
-                else -> StudioOutline
-            },
-        ),
-        modifier = Modifier
-            .size(width = 42.dp, height = 38.dp)
-            .testTag(testTag),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = contentColor,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = label,
-                fontSize = 8.sp,
-                lineHeight = 9.sp,
-                fontWeight = if (active || filledAccent) FontWeight.Bold else FontWeight.Medium,
-                color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Clip,
-            )
-        }
-    }
-}
-
-@Composable
-private fun CanvasStripButton(
-    icon: ImageVector,
-    label: String,
-    contentDescription: String,
-    active: Boolean,
-    accent: Color,
-    enabled: Boolean = true,
-    filledAccent: Boolean = false,
-    onClick: () -> Unit,
-    testTag: String,
-    modifier: Modifier = Modifier,
-) {
-    val bgColor = when {
-        filledAccent && enabled -> accent
-        else -> StudioSurface.copy(alpha = if (active) 0.94f else 0.80f)
-    }
-    val contentColor = when {
-        !enabled -> StudioTextMuted.copy(alpha = 0.38f)
-        filledAccent -> StudioObsidian
-        active -> accent
-        else -> StudioTextPrimary
-    }
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = RoundedCornerShape(10.dp),
-        color = bgColor,
-        border = BorderStroke(
-            width = if (active && enabled) 1.3.dp else 1.dp,
-            color = when {
-                !enabled -> StudioOutline.copy(alpha = 0.30f)
-                filledAccent -> accent
-                active -> accent
-                else -> StudioOutline
-            },
-        ),
-        modifier = modifier
-            .height(38.dp)
-            .testTag(testTag),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = contentColor,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = label,
-                fontSize = 8.sp,
-                lineHeight = 9.sp,
-                fontWeight = if (active && enabled || filledAccent) FontWeight.Bold else FontWeight.Medium,
-                color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Clip,
-            )
         }
     }
 }

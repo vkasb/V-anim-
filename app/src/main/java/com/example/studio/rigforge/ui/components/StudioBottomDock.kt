@@ -1,6 +1,6 @@
 package com.example.studio.rigforge.ui.components
+
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,21 +14,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Flip
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LinearScale
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
@@ -48,10 +47,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.studio.rigforge.model.BoneId
 import com.example.studio.rigforge.model.EditMode
-import com.example.studio.rigforge.model.PartSlot
 import com.example.studio.rigforge.model.PreviewAnim
 import com.example.studio.rigforge.model.ViewRigData
 import com.example.studio.rigforge.model.WheelStyle
@@ -75,6 +74,10 @@ import com.example.studio.rigforge.ui.theme.StudioTextMuted
 import com.example.studio.rigforge.ui.theme.StudioTextPrimary
 import com.example.studio.rigforge.ui.theme.StudioTextSecondary
 
+/**
+ * Clean vertically-scrollable bottom panel (~48% screen height).
+ * Zero duplicate Flip/Delete/PNG/Eye buttons and no redundant Arrow Nudge Bar.
+ */
 @Composable
 fun StudioBottomDock(
     state: StudioUiState,
@@ -89,87 +92,18 @@ fun StudioBottomDock(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
-                .padding(top = 6.dp, bottom = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+                .padding(top = 8.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (state.activeCategory.isCharacter) {
                 CharacterDockContent(state = state, viewModel = viewModel, onPickImage = onPickImage)
             } else {
                 VehicleDockContent(state = state, viewModel = viewModel, onPickImage = onPickImage)
-                HorizontalDivider(color = StudioOutline.copy(alpha = 0.55f), thickness = 1.dp)
-                ArrowNudgeBar(viewModel = viewModel)
             }
         }
     }
-}
-
-@Composable
-private fun ArrowNudgeBar(viewModel: StudioViewModel) {
-    // Icon-only Arrow Nudge Bar (Left, Up, Down, Right, Reset)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-                IconButton(
-                    onClick = { viewModel.nudgeSelection(-1, 0) },
-                    modifier = Modifier.testTag("nudge_left"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                        contentDescription = stringResource(R.string.cd_nudge_left),
-                        tint = BoneCyan,
-                        modifier = Modifier.size(30.dp),
-                    )
-                }
-                IconButton(
-                    onClick = { viewModel.nudgeSelection(0, -1) },
-                    modifier = Modifier.testTag("nudge_up"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.KeyboardArrowUp,
-                        contentDescription = stringResource(R.string.cd_nudge_up),
-                        tint = BoneCyan,
-                        modifier = Modifier.size(30.dp),
-                    )
-                }
-                IconButton(
-                    onClick = { viewModel.nudgeSelection(0, 1) },
-                    modifier = Modifier.testTag("nudge_down"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.KeyboardArrowDown,
-                        contentDescription = stringResource(R.string.cd_nudge_down),
-                        tint = BoneCyan,
-                        modifier = Modifier.size(30.dp),
-                    )
-                }
-                IconButton(
-                    onClick = { viewModel.nudgeSelection(1, 0) },
-                    modifier = Modifier.testTag("nudge_right"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = stringResource(R.string.cd_nudge_right),
-                        tint = BoneCyan,
-                        modifier = Modifier.size(30.dp),
-                    )
-                }
-                IconButton(
-                    onClick = viewModel::resetSelectedTransform,
-                    modifier = Modifier.testTag("nudge_reset"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = stringResource(R.string.action_reset),
-                        tint = StudioTextPrimary,
-                        modifier = Modifier.size(25.dp),
-                    )
-                }
-            }
 }
 
 @Composable
@@ -188,24 +122,19 @@ private fun CharacterDockContent(
         CreatorDockSection.NONE -> Unit
 
         CreatorDockSection.POSE -> {
-            // Separate Pose / Animation chips bar (Play/Pause lives standalone in the left rail)
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "Pose",
+                    text = "Pose & Action Preview",
                     style = MaterialTheme.typography.labelMedium,
                     color = StatusEmerald,
                     fontWeight = FontWeight.Bold,
                 )
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(PreviewAnim.entries) { anim ->
                         CompactPill(
                             label = anim.label.lowercase().replaceFirstChar { it.uppercase() },
@@ -220,7 +149,9 @@ private fun CharacterDockContent(
         }
 
         CreatorDockSection.PARTS, CreatorDockSection.TOOLS -> {
-            // Parts and Tools stay open together so switching parts & adjusting tools needs no extra taps.
+            val selectedCb = state.selectedCustomBone
+
+            // Row 1: Mode switch (Bones / PNGs) + +Bone + Part/Bone Chips
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -228,130 +159,211 @@ private fun CharacterDockContent(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-            item {
-                Surface(
-                    onClick = viewModel::openAddBoneDialog,
-                    shape = RoundedCornerShape(10.dp),
-                    color = StatusViolet.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, StatusViolet.copy(alpha = 0.65f)),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("add_extra_bone_button"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                item {
+                    Surface(
+                        onClick = viewModel::toggleEditMode,
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (state.editMode == EditMode.BONE) BoneCyan.copy(alpha = 0.2f) else PartAmber.copy(alpha = 0.2f),
+                        border = BorderStroke(1.dp, if (state.editMode == EditMode.BONE) BoneCyan else PartAmber),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("rail_mode_button"),
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = "Add Bone", tint = StatusViolet, modifier = Modifier.size(16.dp))
-                        Text("Bone", style = MaterialTheme.typography.labelMedium, color = StatusViolet, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-
-        if (state.editMode == EditMode.BONE && state.selectedCustomBoneId == null) {
-            items(BoneId.entries) { bone ->
-                val isConnector = bone == BoneId.CLAVICLE_L || bone == BoneId.CLAVICLE_R ||
-                    bone == BoneId.HIP_L || bone == BoneId.HIP_R
-                CompactPill(
-                    label = bone.shortCode,
-                    checked = bone == state.selectedBoneId,
-                    accent = if (isConnector) PartAmber else BoneCyan,
-                    onClick = { viewModel.selectBone(bone) },
-                    testTag = "bone_chip_${bone.name.lowercase()}",
-                )
-            }
-        } else {
-            val activeParts = state.activeViewRig.parts.filter {
-                it.visible || it.localAssetId != null || it.slot.group.name == "CORE"
-            }
-            items(activeParts, key = { it.slot.name }) { part ->
-                CompactPill(
-                    label = part.slot.displayName,
-                    checked = state.selectedCustomBoneId == null && part.slot == state.selectedPartSlot,
-                    accent = PartAmber,
-                    onClick = { viewModel.selectPart(part.slot) },
-                    testTag = "part_chip_${part.slot.lowerName}",
-                )
-            }
-        }
-
-        items(state.activeViewRig.customBones, key = { it.id }) { cb ->
-            CompactPill(
-                label = cb.name,
-                checked = state.selectedCustomBoneId == cb.id,
-                accent = StatusViolet,
-                onClick = { viewModel.selectCustomBone(cb.id) },
-                testTag = "custom_bone_chip_${cb.id}",
-            )
-        }
-        }
-
-        HorizontalDivider(color = StudioOutline.copy(alpha = 0.55f), thickness = 1.dp)
-
-        val selectedCb = state.selectedCustomBone
-
-    // Inline contextual slider/stepper row when Size / Rotate / Layer / Custom Bone is active
-    if (selectedCb != null && state.activeTool != PartToolMode.MOVE) {
-        InlineToolValueRow(state = state, viewModel = viewModel, accent = StatusViolet)
-    } else if (selectedCb == null && state.activeTool != PartToolMode.MOVE && state.activeTool != PartToolMode.PIVOT) {
-        InlineToolValueRow(state = state, viewModel = viewModel, accent = activeAccent)
-    }
-
-    // Row 3: Tool pills + Flip + Visibility + Green Upload PNG icon button
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        LazyRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            item {
-                CompactPill(
-                    label = "${state.fineNudgeMultiplier}x",
-                    checked = state.fineNudgeMultiplier > 1,
-                    accent = activeAccent,
-                    onClick = viewModel::cycleNudgeStep,
-                    testTag = "nudge_step_button",
-                )
-            }
-            items(PartToolMode.entries) { tool ->
-                CompactPill(
-                    label = tool.label,
-                    checked = state.activeTool == tool,
-                    accent = activeAccent,
-                    onClick = { viewModel.setActiveTool(tool) },
-                    testTag = "tool_${tool.name.lowercase()}",
-                )
-            }
-            if (selectedCb != null) {
-                item {
-                    IconButton(onClick = { viewModel.updateCustomBone(selectedCb.id, true) { it.copy(flipH = !it.flipH) } }) {
-                        Icon(Icons.Filled.Flip, contentDescription = "Flip", tint = if (selectedCb.flipH) StatusViolet else StudioTextSecondary)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.SwapHoriz,
+                                contentDescription = "Switch Bones or PNGs",
+                                tint = if (state.editMode == EditMode.BONE) BoneCyan else PartAmber,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = if (state.editMode == EditMode.BONE) "Bones" else "PNGs",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (state.editMode == EditMode.BONE) BoneCyan else PartAmber,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
                 item {
-                    IconButton(onClick = { viewModel.deleteCustomBone(selectedCb.id) }) {
-                        Icon(Icons.Filled.Delete, contentDescription = "Delete Bone", tint = StatusCoral)
+                    Surface(
+                        onClick = viewModel::openAddBoneDialog,
+                        shape = RoundedCornerShape(10.dp),
+                        color = StatusViolet.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, StatusViolet.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("add_extra_bone_button"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = "Add Bone", tint = StatusViolet, modifier = Modifier.size(16.dp))
+                            Text("Bone", style = MaterialTheme.typography.labelMedium, color = StatusViolet, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
-            } else if (state.editMode == EditMode.PART_PNG) {
-                item {
-                    IconButton(onClick = { viewModel.updateSelectedPart({ it.copy(flipH = !it.flipH) }, true) }) {
-                        Icon(
-                            Icons.Filled.Flip,
-                            contentDescription = "Flip",
-                            tint = if (state.selectedPart.flipH) PartAmber else StudioTextSecondary,
+
+                if (state.editMode == EditMode.BONE && selectedCb == null) {
+                    items(BoneId.entries) { bone ->
+                        val isConnector = bone == BoneId.CLAVICLE_L || bone == BoneId.CLAVICLE_R ||
+                            bone == BoneId.HIP_L || bone == BoneId.HIP_R
+                        CompactPill(
+                            label = bone.shortCode,
+                            checked = bone == state.selectedBoneId,
+                            accent = if (isConnector) PartAmber else BoneCyan,
+                            onClick = { viewModel.selectBone(bone) },
+                            testTag = "bone_chip_${bone.name.lowercase()}",
+                        )
+                    }
+                } else {
+                    val activeParts = state.activeViewRig.parts.filter {
+                        it.visible || it.localAssetId != null || it.slot.group.name == "CORE"
+                    }
+                    items(activeParts, key = { it.slot.name }) { part ->
+                        CompactPill(
+                            label = part.slot.displayName,
+                            checked = selectedCb == null && part.slot == state.selectedPartSlot,
+                            accent = PartAmber,
+                            onClick = { viewModel.selectPart(part.slot) },
+                            testTag = "part_chip_${part.slot.lowerName}",
                         )
                     }
                 }
+
+                items(state.activeViewRig.customBones, key = { it.id }) { cb ->
+                    CompactPill(
+                        label = cb.name,
+                        checked = selectedCb?.id == cb.id,
+                        accent = StatusViolet,
+                        onClick = { viewModel.selectCustomBone(cb.id) },
+                        testTag = "custom_bone_chip_${cb.id}",
+                    )
+                }
+            }
+
+            HorizontalDivider(color = StudioOutline.copy(alpha = 0.5f), thickness = 1.dp)
+
+            // Row 2: Transform Tool Pills (Move, Size, Pivot, Layer, Rotate)
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                items(PartToolMode.entries) { tool ->
+                    CompactPill(
+                        label = tool.label,
+                        checked = state.activeTool == tool,
+                        accent = activeAccent,
+                        onClick = { viewModel.setActiveTool(tool) },
+                        testTag = "tool_${tool.name.lowercase()}",
+                    )
+                }
                 item {
-                    IconButton(onClick = { viewModel.togglePartVisibility(state.selectedPartSlot) }) {
+                    CompactPill(
+                        label = "${state.fineNudgeMultiplier}x",
+                        checked = state.fineNudgeMultiplier > 1,
+                        accent = activeAccent,
+                        onClick = viewModel::cycleNudgeStep,
+                        testTag = "nudge_step_button",
+                    )
+                }
+            }
+
+            // Contextual Slider / Z-Index Control
+            if (selectedCb != null && state.activeTool != PartToolMode.MOVE) {
+                InlineToolValueRow(state = state, viewModel = viewModel, accent = StatusViolet)
+            } else if (selectedCb == null && state.activeTool != PartToolMode.MOVE && state.activeTool != PartToolMode.PIVOT) {
+                InlineToolValueRow(state = state, viewModel = viewModel, accent = activeAccent)
+            }
+
+            HorizontalDivider(color = StudioOutline.copy(alpha = 0.5f), thickness = 1.dp)
+
+            // Row 3: Single Clean Action Strip (NO duplicates!) — Draw, PNG, Flip, Show/Hide, Delete, Reset
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    onClick = { viewModel.openDrawStudio(selectedCb?.id) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = StatusEmerald.copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, StatusEmerald),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("action_draw_layer_button"),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    ) {
+                        Icon(Icons.Filled.Brush, contentDescription = "Draw on Layer", tint = StatusEmerald, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Draw", color = StatusEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Surface(
+                    onClick = {
+                        if (selectedCb != null) {
+                            onPickImage(PendingImageTarget.CUSTOM_BONE)
+                        } else {
+                            if (state.editMode == EditMode.BONE) viewModel.setEditMode(EditMode.PART_PNG)
+                            onPickImage(PendingImageTarget.PART_SLOT)
+                        }
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    color = StatusEmerald,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("upload_part_png_button"),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.AddPhotoAlternate,
+                            contentDescription = stringResource(R.string.action_upload_png),
+                            tint = StudioObsidian,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text("PNG", color = StudioObsidian, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                IconButton(
+                    onClick = viewModel::toggleFlipSelected,
+                    modifier = Modifier.testTag("action_flip_button"),
+                ) {
+                    val isFlipped = selectedCb?.flipH ?: state.selectedPart.flipH
+                    Icon(
+                        Icons.Filled.Flip,
+                        contentDescription = "Flip Horizontal",
+                        tint = if (isFlipped) activeAccent else StudioTextSecondary,
+                    )
+                }
+
+                if (selectedCb == null) {
+                    IconButton(
+                        onClick = { viewModel.togglePartVisibility(state.selectedPartSlot) },
+                        modifier = Modifier.testTag("action_visibility_button"),
+                    ) {
                         Icon(
                             imageVector = if (state.selectedPart.visible) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
                             contentDescription = stringResource(R.string.cd_toggle_visibility),
@@ -359,45 +371,31 @@ private fun CharacterDockContent(
                         )
                     }
                 }
-                if (state.selectedPart.localAssetId != null) {
-                    item {
-                        IconButton(onClick = viewModel::clearSelectedPartPng) {
-                            Icon(Icons.Filled.Delete, contentDescription = stringResource(R.string.action_clear_png), tint = StatusCoral)
-                        }
-                    }
+
+                val canDelete = selectedCb != null || state.selectedPart.localAssetId != null
+                IconButton(
+                    onClick = viewModel::deleteSelectedSelection,
+                    enabled = canDelete,
+                    modifier = Modifier.testTag("action_delete_button"),
+                ) {
+                    Icon(
+                        Icons.Filled.Delete,
+                        contentDescription = stringResource(R.string.action_clear_png),
+                        tint = if (canDelete) StatusCoral else StudioTextMuted.copy(alpha = 0.35f),
+                    )
+                }
+
+                IconButton(
+                    onClick = viewModel::resetSelectedTransform,
+                    modifier = Modifier.testTag("nudge_reset"),
+                ) {
+                    Icon(
+                        Icons.Filled.Refresh,
+                        contentDescription = stringResource(R.string.action_reset),
+                        tint = StudioTextPrimary,
+                    )
                 }
             }
-        }
-
-        // Emerald Upload PNG button (matches screenshot right green square button)
-        Surface(
-            onClick = {
-                if (selectedCb != null) {
-                    onPickImage(PendingImageTarget.CUSTOM_BONE)
-                } else {
-                    if (state.editMode == EditMode.BONE) viewModel.setEditMode(EditMode.PART_PNG)
-                    onPickImage(PendingImageTarget.PART_SLOT)
-                }
-            },
-            shape = RoundedCornerShape(12.dp),
-            color = StatusEmerald,
-            modifier = Modifier
-                .size(48.dp)
-                .testTag("upload_part_png_button"),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.AddPhotoAlternate,
-                    contentDescription = stringResource(R.string.action_upload_png),
-                    tint = StudioObsidian,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-        }
-    }
-
-    HorizontalDivider(color = StudioOutline.copy(alpha = 0.55f), thickness = 1.dp)
-    ArrowNudgeBar(viewModel = viewModel)
         }
     }
 }
@@ -551,7 +549,6 @@ private fun VehicleDockContent(
     viewModel: StudioViewModel,
     onPickImage: (PendingImageTarget) -> Unit,
 ) {
-    // Row 1: Spin toggle + Drive Speed slider
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -577,7 +574,6 @@ private fun VehicleDockContent(
         }
     }
 
-    // Row 2: Vehicle tabs + Wheel chips
     LazyRow(
         modifier = Modifier
             .fillMaxWidth()
@@ -623,7 +619,6 @@ private fun VehicleDockContent(
         }
     }
 
-    // Row 3: Contextual wheel/rotor size slider + green upload PNG button
     Row(
         modifier = Modifier
             .fillMaxWidth()

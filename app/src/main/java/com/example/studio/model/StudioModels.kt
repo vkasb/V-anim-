@@ -38,6 +38,7 @@ enum class InterpolationCurve(val label: String) {
   EASE_IN("Ease In"),
   EASE_OUT("Ease Out"),
   EASE_IN_OUT("Ease In-Out"),
+  CUSTOM_BEZIER("Bezier"),
 }
 
 enum class CharacterAction(

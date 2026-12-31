@@ -3,10 +3,14 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.studio.data.CustomCharacterRepository
+import com.example.studio.data.CustomSceneRepository
+import com.example.studio.model.CustomCharacterTemplate
 import com.example.studio.rigforge.data.AssetStore
 import com.example.studio.rigforge.data.DraftRepository
 import com.example.studio.rigforge.data.ImportedPack
 import com.example.studio.rigforge.data.ManifestSerializer
+import com.example.studio.rigforge.data.RigForgeStudioBridge
 import com.example.studio.rigforge.data.ZipPackManager
 import com.example.studio.rigforge.data.ZipResult
 import com.example.studio.rigforge.model.BoneId
@@ -131,6 +135,10 @@ data class StudioUiState(
     val showPackSheet: Boolean = false,
     val showPartsSheet: Boolean = false,
     val showAddBoneDialog: Boolean = false,
+    val showDrawStudio: Boolean = false,
+    val ikModeEnabled: Boolean = false,
+    val editingStudioTemplateId: String? = null,
+    val drawStudioTargetCustomBoneId: String? = null,
     /** Shown on first launch so the user chooses Human, Animal, Bird, or Vehicle first. */
     val showCategoryPicker: Boolean = true,
 ) {
@@ -227,6 +235,143 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun dismissPartsSheet() {
         _uiState.update { it.copy(showPartsSheet = false) }
+    }
+
+    fun toggleIkMode() {
+        _uiState.update {
+            val next = !it.ikModeEnabled
+            _events.tryEmit(
+                StudioEvent.Toast(
+                    if (next) "IK Mode ON: Drag hand/foot to bend elbow/knee" else "IK Mode OFF: Direct bone control",
+                ),
+            )
+            it.copy(ikModeEnabled = next)
+        }
+    }
+
+    fun openDrawStudio(customBoneId: String? = null) {
+        _uiState.update {
+            it.copy(
+                showDrawStudio = true,
+                drawStudioTargetCustomBoneId = customBoneId ?: if (it.selectedCustomBoneId != null) it.selectedCustomBoneId else null,
+            )
+        }
+    }
+
+    fun dismissDrawStudio() {
+        _uiState.update { it.copy(showDrawStudio = false, drawStudioTargetCustomBoneId = null) }
+    }
+
+    fun clearEditingStudioTemplate() {
+        _uiState.update { it.copy(editingStudioTemplateId = null) }
+    }
+
+    fun loadExistingStudioCharacter(template: CustomCharacterTemplate) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            val res = withContext(Dispatchers.IO) {
+                RigForgeStudioBridge.loadTemplateIntoProject(template, assetStore)
+            }
+            _uiState.update { it.copy(isBusy = false) }
+            res.onSuccess { proj ->
+                val cat = if (proj.category.isCharacter) proj.category else StudioCategory.HUMAN
+                undoStacks[cat]?.clear()
+                redoStacks[cat]?.clear()
+                _uiState.update {
+                    it.copy(
+                        activeCategory = cat,
+                        activeView = ViewSide.SIDE,
+                        characterProjects = it.characterProjects + (cat to proj),
+                        editingStudioTemplateId = template.id,
+                        showCategoryPicker = false,
+                        selectedCustomBoneId = null,
+                        cameraResetToken = it.cameraResetToken + 1,
+                        canUndo = false,
+                        canRedo = false,
+                    )
+                }
+                draftRepo.saveCharacterDraft(proj)
+                refreshEstimatedSize()
+                _events.tryEmit(StudioEvent.Toast("Editing: ${template.name}"))
+            }.onFailure { err ->
+                _events.tryEmit(StudioEvent.Toast("Failed to load character: ${err.message}", isError = true))
+            }
+        }
+    }
+
+    fun saveCurrentCharacterToScene(
+        addToStageNow: Boolean = true,
+        onSaved: (CustomCharacterTemplate, Boolean) -> Unit,
+    ) {
+        val state = _uiState.value
+        if (!state.activeCategory.isCharacter) {
+            _events.tryEmit(StudioEvent.Toast("Open a Human, Animal, or Bird to save to scene.", isError = true))
+            return
+        }
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            val res = withContext(Dispatchers.IO) {
+                RigForgeStudioBridge.exportProjectToTemplate(
+                    project = state.activeCharacter,
+                    zipPackManager = zipPackManager,
+                    characterPartsDir = CustomCharacterRepository.partsDir(app),
+                    sceneImagesDir = CustomSceneRepository.imagesDir(app),
+                    preserveTemplateId = state.editingStudioTemplateId,
+                )
+            }
+            _uiState.update { it.copy(isBusy = false) }
+            res.onSuccess { template ->
+                _uiState.update { it.copy(editingStudioTemplateId = null) }
+                onSaved(template, addToStageNow)
+            }.onFailure { err ->
+                _events.tryEmit(StudioEvent.Toast(err.message ?: "Save failed", isError = true))
+            }
+        }
+    }
+
+    fun saveDrawnBitmapToActiveLayer(bitmap: android.graphics.Bitmap) {
+        val state = _uiState.value
+        val targetCustomId = state.drawStudioTargetCustomBoneId
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true) }
+            val assetId = withContext(Dispatchers.IO) {
+                assetStore.saveBitmapAsAsset(bitmap)
+            }
+            _uiState.update { it.copy(isBusy = false) }
+            if (assetId == null) {
+                _events.tryEmit(StudioEvent.Toast("Failed to save drawing layer", isError = true))
+                return@launch
+            }
+            if (targetCustomId != null) {
+                mutateActiveCharacter(pushUndo = true) { project ->
+                    project.updateView(state.activeView) { rig ->
+                        rig.copy(
+                            customBones = rig.customBones.map { cb ->
+                                if (cb.id == targetCustomId) cb.copy(localAssetId = assetId, visible = true) else cb
+                            },
+                        )
+                    }
+                }
+                _events.tryEmit(StudioEvent.Toast("Drawing saved to custom bone!"))
+            } else {
+                val slot = state.selectedPartSlot
+                mutateActiveCharacter(pushUndo = true) { project ->
+                    project.updateView(state.activeView) { rig ->
+                        rig.updatePart(slot) {
+                            it.copy(
+                                localAssetId = assetId,
+                                useVectorFallback = false,
+                                visible = true,
+                            )
+                        }
+                    }
+                }
+                _events.tryEmit(StudioEvent.Toast("Drawing saved to ${slot.displayName}!"))
+            }
+            _uiState.update { it.copy(showDrawStudio = false, drawStudioTargetCustomBoneId = null) }
+            refreshEstimatedSize()
+        }
     }
 
     fun openAddBoneDialog() {
@@ -1232,6 +1377,41 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
             project.updateView(state.activeView) { view ->
                 view.setBoneRotation(boneId, nextRot)
+            }
+        }
+    }
+
+    /**
+     * Real-time 2-Bone IK drag: dragging a hand/foot/forearm/shin bends the elbow or knee
+     * smoothly using Law of Cosines while preserving exact bone lengths.
+     */
+    fun applyTwoBoneIkDrag(
+        draggedBoneId: BoneId,
+        targetWorldPos: Offset,
+        solvedRig: SolvedRig,
+    ) {
+        val state = _uiState.value
+        val chain = RigEngine.ikChainForBone(draggedBoneId) ?: return
+        val (upperId, lowerId) = chain
+        val bendSign = when (upperId) {
+            BoneId.UPPER_ARM_L, BoneId.UPPER_ARM_R -> 1f
+            BoneId.UPPER_LEG_L, BoneId.UPPER_LEG_R -> -1f
+            else -> 1f
+        }
+        val solved = RigEngine.solveTwoBoneIk(
+            upperBoneId = upperId,
+            lowerBoneId = lowerId,
+            targetWorldPos = targetWorldPos,
+            solvedRig = solvedRig,
+            category = state.activeCategory,
+            viewSide = state.activeView,
+            bendSign = bendSign,
+        ) ?: return
+        mutateActiveCharacter(pushUndo = false, continuous = true) { project ->
+            project.updateView(state.activeView) { view ->
+                view
+                    .setBoneRotation(solved.upperBoneId, solved.upperUserRotDeg)
+                    .setBoneRotation(solved.lowerBoneId, solved.lowerUserRotDeg)
             }
         }
     }

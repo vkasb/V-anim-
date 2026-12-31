@@ -315,7 +315,21 @@ fun CharactersToolPanel(
     }
 
     if (selected != null && selected.type == StageElementType.CHARACTER) {
+      val matchingCustomTpl = selected.rigStyle.customCharacterId?.let { cid ->
+        customChars.firstOrNull { it.id == cid }
+      }
       SectionCard("Selected: ${selected.name}") {
+        if (matchingCustomTpl != null) {
+          Button(
+            onClick = { vm.openCharacterCreatorForEdit(matchingCustomTpl) },
+            colors = ButtonDefaults.buttonColors(containerColor = EmeraldAudio, contentColor = StudioVoid),
+            modifier = Modifier.fillMaxWidth().testTag("btn_edit_in_creator"),
+          ) {
+            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Edit Character in Creator", fontSize = 11.sp)
+          }
+        }
         Button(
           onClick = { vm.selectSubTool(BottomSubTool.LOOK_WARDROBE) },
           colors = ButtonDefaults.buttonColors(containerColor = CyanElectric, contentColor = StudioVoid),

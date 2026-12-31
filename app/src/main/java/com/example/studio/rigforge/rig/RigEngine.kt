@@ -652,6 +652,85 @@ object RigEngine {
         return RigMath.normalizeDegrees(currentAngleDeg + delta)
     }
 
+    data class TwoBoneIkResult(
+        val upperBoneId: BoneId,
+        val lowerBoneId: BoneId,
+        val upperUserRotDeg: Float,
+        val lowerUserRotDeg: Float,
+    )
+
+    /** Maps a dragged end-effector or forearm/shin bone to its (upper, lower) 2-bone IK chain. */
+    fun ikChainForBone(boneId: BoneId): Pair<BoneId, BoneId>? = when (boneId) {
+        BoneId.HAND_L, BoneId.LOWER_ARM_L -> BoneId.UPPER_ARM_L to BoneId.LOWER_ARM_L
+        BoneId.HAND_R, BoneId.LOWER_ARM_R -> BoneId.UPPER_ARM_R to BoneId.LOWER_ARM_R
+        BoneId.FOOT_L, BoneId.LOWER_LEG_L -> BoneId.UPPER_LEG_L to BoneId.LOWER_LEG_L
+        BoneId.FOOT_R, BoneId.LOWER_LEG_R -> BoneId.UPPER_LEG_R to BoneId.LOWER_LEG_R
+        else -> null
+    }
+
+    /**
+     * Analytical Law-of-Cosines 2-Bone IK solver for Character Creator.
+     * Keeps both upper and lower bone lengths unchanged while smoothly bending the elbow/knee.
+     */
+    fun solveTwoBoneIk(
+        upperBoneId: BoneId,
+        lowerBoneId: BoneId,
+        targetWorldPos: Offset,
+        solvedRig: SolvedRig,
+        category: StudioCategory,
+        viewSide: ViewSide,
+        bendSign: Float = 1f,
+    ): TwoBoneIkResult? {
+        val upper = solvedRig.bones[upperBoneId] ?: return null
+        val lower = solvedRig.bones[lowerBoneId] ?: return null
+        val specs = getRestSpecs(category, viewSide)
+        val upperSpec = specs[upperBoneId] ?: return null
+        val lowerSpec = specs[lowerBoneId] ?: return null
+
+        val l1 = upper.lengthPx.coerceAtLeast(4f)
+        val l2 = lower.lengthPx.coerceAtLeast(4f)
+        val vec = targetWorldPos - upper.origin
+        val minReach = kotlin.math.abs(l1 - l2) + 2f
+        val maxReach = (l1 + l2) - 0.5f
+        val dist = vec.getDistance().coerceIn(minReach, maxReach)
+
+        val baseWorldAngleRad = kotlin.math.atan2(vec.y.toDouble(), vec.x.toDouble())
+        val cosAlpha = (((l1 * l1) + (dist * dist) - (l2 * l2)) / (2.0 * l1 * dist)).coerceIn(-1.0, 1.0)
+        val cosBeta = (((l1 * l1) + (l2 * l2) - (dist * dist)) / (2.0 * l1 * l2)).coerceIn(-1.0, 1.0)
+        val alpha = kotlin.math.acos(cosAlpha)
+        val beta = kotlin.math.acos(cosBeta)
+
+        val s = if (bendSign >= 0f) 1.0 else -1.0
+        val upperTargetWorldDeg = Math.toDegrees(baseWorldAngleRad + s * alpha).toFloat()
+        val lowerTargetWorldDeg = Math.toDegrees(baseWorldAngleRad + s * (alpha - (PI - beta))).toFloat()
+
+        // Convert world vector angles (atan2, 0°=+X) into local bone frame angles (0°=+Y for downward limbs)
+        val upperLocalVec = RigMath.inverseRotate(
+            Offset(cos(Math.toRadians(upperTargetWorldDeg.toDouble())).toFloat(), sin(Math.toRadians(upperTargetWorldDeg.toDouble())).toFloat()),
+            upper.parentFrameAngleDeg,
+        )
+        val upperDesiredLocalDeg = RigMath.angleFromLocalVector(upperLocalVec, upperSpec.pointsUp)
+        val upperAnimRot = solvedRig.animPose.boneDeltaDeg[upperBoneId] ?: 0f
+        val newUpperUserRot = RigMath.normalizeDegrees(upperDesiredLocalDeg - upperSpec.restAngleDeg - upperAnimRot)
+
+        // Lower bone's parent frame rotation is the upper bone's new cumulative frame angle
+        val upperNewFrameDeg = upper.parentFrameAngleDeg + upperSpec.restAngleDeg + newUpperUserRot + upperAnimRot
+        val lowerLocalVec = RigMath.inverseRotate(
+            Offset(cos(Math.toRadians(lowerTargetWorldDeg.toDouble())).toFloat(), sin(Math.toRadians(lowerTargetWorldDeg.toDouble())).toFloat()),
+            upperNewFrameDeg,
+        )
+        val lowerDesiredLocalDeg = RigMath.angleFromLocalVector(lowerLocalVec, lowerSpec.pointsUp)
+        val lowerAnimRot = solvedRig.animPose.boneDeltaDeg[lowerBoneId] ?: 0f
+        val newLowerUserRot = RigMath.normalizeDegrees(lowerDesiredLocalDeg - lowerSpec.restAngleDeg - lowerAnimRot)
+
+        return TwoBoneIkResult(
+            upperBoneId = upperBoneId,
+            lowerBoneId = lowerBoneId,
+            upperUserRotDeg = newUpperUserRot,
+            lowerUserRotDeg = newLowerUserRot,
+        )
+    }
+
     fun isUpwardSlot(slot: PartSlot): Boolean = when (slot) {
         PartSlot.HEAD,
         PartSlot.HAIR,
