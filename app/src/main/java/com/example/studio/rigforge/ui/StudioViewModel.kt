@@ -1600,7 +1600,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun nudgeSelection(dxSteps: Int, dySteps: Int) {
         val state = _uiState.value
-        val stepNorm = 0.005f * state.fineNudgeMultiplier
+        val stepNorm = 0.002f * state.fineNudgeMultiplier
         val dx = dxSteps * stepNorm
         val dy = dySteps * stepNorm
 
@@ -1638,8 +1638,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        val stepDeg = 2f * state.fineNudgeMultiplier
-        val stepScale = 0.05f * state.fineNudgeMultiplier
+        val stepDeg = 1f * state.fineNudgeMultiplier
+        val stepScale = 0.02f * state.fineNudgeMultiplier
         val dirScalar = dxSteps - dySteps
 
         if (cbId != null) {

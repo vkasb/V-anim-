@@ -163,7 +163,7 @@ object RigEngine {
 
     // Exact Human bone lengths as fractions of total character height `h`
     const val TORSO_LEN_NORM = 0.270f
-    const val NECK_LEN_NORM = 0.056f
+    const val NECK_LEN_NORM = 0.036f
     const val HEAD_LEN_NORM = 0.205f
     const val UPPER_ARM_LEN_NORM = 0.132f
     const val LOWER_ARM_LEN_NORM = 0.122f

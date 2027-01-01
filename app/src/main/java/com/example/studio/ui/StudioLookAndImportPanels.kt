@@ -88,6 +88,7 @@ import com.example.studio.model.CharacterOutfit
 import com.example.studio.model.ClothPattern
 import com.example.studio.model.FaceStyle
 import com.example.studio.model.FootwearStyle
+import com.example.studio.model.GarmentCutStyle
 import com.example.studio.model.HairStyle
 import com.example.studio.model.HandHeldProp
 import com.example.studio.model.LiveNatureFx
@@ -398,6 +399,25 @@ fun LookWardrobeToolPanel(uiState: StudioUiState, vm: StudioViewModel) {
               label = { Text(outfit.label, fontSize = 10.sp) },
               modifier = Modifier.testTag("outfit_${outfit.name.lowercase()}"),
             )
+          }
+        }
+      }
+
+      SectionCard("Kurta / Hem Cut") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          GarmentCutStyle.entries.forEach { cut ->
+            FilterChip(
+              selected = style.garmentCut == cut,
+              onClick = { vm.updateCharacterStyle(selected.id, style.copy(garmentCut = cut)) },
+              label = { Text(cut.label, fontSize = 10.sp) },
+              colors = FilterChipDefaults.filterChipColors(selectedContainerColor = CyanElectric, selectedLabelColor = StudioVoid),
+              modifier = Modifier.testTag("garment_cut_${cut.name.lowercase()}"),
+            )
+          }
+        }
+        if (style.garmentCut != GarmentCutStyle.NONE) {
+          LabeledSlider("Cut Depth (${(style.garmentCutDepth * 100).toInt()}%)", style.garmentCutDepth, 0.08f..0.65f) {
+            vm.updateCharacterStyle(selected.id, style.copy(garmentCutDepth = it))
           }
         }
       }

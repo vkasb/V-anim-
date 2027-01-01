@@ -17,6 +17,7 @@ import com.example.studio.model.ClothPattern
 import com.example.studio.model.CustomPartAttachment
 import com.example.studio.model.FacialExpression
 import com.example.studio.model.FootwearStyle
+import com.example.studio.model.GarmentCutStyle
 import com.example.studio.model.HairStyle
 import com.example.studio.model.HandHeldProp
 import com.example.studio.model.MouthShape
@@ -198,10 +199,10 @@ object VectorCharacterRenderer {
     SpriteSlot.FULL_LEG_R -> 11
     SpriteSlot.DHOTI_LEGS -> 14
     SpriteSlot.DHOTI_LEGS_SEATED -> 14
-    SpriteSlot.UPPER_ARM_L -> if (isFrontView) 42 else -10
-    SpriteSlot.LOWER_ARM_L -> if (isFrontView) 43 else -9
-    SpriteSlot.HAND_L -> if (isFrontView) 44 else -8
-    SpriteSlot.FULL_ARM_L -> if (isFrontView) 43 else -9
+    SpriteSlot.UPPER_ARM_L -> if (isFrontView) 42 else 60
+    SpriteSlot.LOWER_ARM_L -> if (isFrontView) 43 else 61
+    SpriteSlot.HAND_L -> if (isFrontView) 44 else 62
+    SpriteSlot.FULL_ARM_L -> if (isFrontView) 43 else 61
     SpriteSlot.NECK -> 26
     SpriteSlot.TORSO -> 30
     SpriteSlot.HEAD -> 50
@@ -209,10 +210,10 @@ object VectorCharacterRenderer {
     SpriteSlot.MOUTH -> 53
     SpriteSlot.HAIR -> 54
     SpriteSlot.JOINED_ARMS -> 58
-    SpriteSlot.UPPER_ARM_R -> 60
-    SpriteSlot.LOWER_ARM_R -> 61
-    SpriteSlot.HAND_R -> 62
-    SpriteSlot.FULL_ARM_R -> 61
+    SpriteSlot.UPPER_ARM_R -> if (isFrontView) 60 else -10
+    SpriteSlot.LOWER_ARM_R -> if (isFrontView) 61 else -9
+    SpriteSlot.HAND_R -> if (isFrontView) 62 else -8
+    SpriteSlot.FULL_ARM_R -> if (isFrontView) 61 else -9
   }
 
   private fun shouldRenderCustomPart(
@@ -1109,36 +1110,69 @@ object VectorCharacterRenderer {
     val frontShRefX = if (rig.isFrontView) torso?.endX else null
     val frontShRefY = if (rig.isFrontView) torso?.endY else null
 
-    // 3. Back Arm (strictly behind BOTH legs & torso in 3/4 view; symmetrical side arm in Front view) + Hand
-    val armLUpperCol = if (isSleeveless) (if (rig.isFrontView) skin else skinShade) else (if (rig.isFrontView) shirt else shirtShade)
-    val armLLowerCol = if (isFullSleeve) (if (rig.isFrontView) shirt else shirtShade) else (if (rig.isFrontView) skin else skinShade)
+    // 3. Left Arm (front overlapping arm in 3/4 view matching user design; symmetrical side arm in Front view) + Hand
+    val armLIsFront = !rig.isFrontView
+    val armLUpperCol = if (isSleeveless) skin else shirt
+    val armLLowerCol = if (isFullSleeve) shirt else skin
     if (!isSuppressed(SpriteSlot.UPPER_ARM_L) && !isSuppressed(SpriteSlot.LOWER_ARM_L)) {
       queueTwoBoneLimb(
-        baseZ = if (rig.isFrontView) 42 else -10, upperId = BoneId.UPPER_ARM_L, lowerId = BoneId.LOWER_ARM_L,
-        rRoot = h * (if (rig.isFrontView) 0.032f else 0.030f) * ls, rMid = h * 0.026f * ls, rEnd = h * 0.019f * ls,
+        baseZ = if (rig.isFrontView) 42 else 60, upperId = BoneId.UPPER_ARM_L, lowerId = BoneId.LOWER_ARM_L,
+        rRoot = h * (if (armLIsFront) 0.033f else 0.032f) * ls,
+        rMid = h * (if (armLIsFront) 0.0265f else 0.026f) * ls,
+        rEnd = h * (if (armLIsFront) 0.020f else 0.019f) * ls,
         upperColor = armLUpperCol,
-        upperShade = darken(armLUpperCol, if (rig.isFrontView) 0.84f else 0.86f),
+        upperShade = darken(armLUpperCol, 0.84f),
         lowerColor = armLLowerCol,
-        lowerShade = darken(armLLowerCol, if (rig.isFrontView) 0.84f else 0.86f),
+        lowerShade = darken(armLLowerCol, 0.84f),
         sleeveRatioOnUpper = if (isSleeveless || isFullSleeve) null else sleeveRatio,
         clothPattern = if (!isSleeveless) activeClothPattern else ClothPattern.NONE,
-        strokeRootCap = !rig.isFrontView || isSleeveless,
+        strokeRootCap = isSleeveless,
         outerShoulderRefX = frontShRefX,
         outerShoulderRefY = frontShRefY,
       )
     }
     if (!isSuppressed(SpriteSlot.HAND_L)) {
       rig.bones[BoneId.HAND_L]?.let { handL ->
-        renderLayers += boneZ(if (rig.isFrontView) 44 else -8, BoneId.HAND_L) to {
-          ComicCharacterPartPainters.drawComicHand(
-            canvas, handL, if (rig.isFrontView) skin else skinShade, h, ls, fillPaint, outlinePaint,
-            artStyle = if (isStickman) CharacterArtStyle.STICKMAN else artStyle,
-          )
+        renderLayers += boneZ(if (rig.isFrontView) 44 else 62, BoneId.HAND_L) to {
+          val activeProp = if (armLIsFront) style.resolvedHandProp() else HandHeldProp.NONE
+          val effectiveHandArt = if (isStickman) CharacterArtStyle.STICKMAN else artStyle
+          if (activeProp == HandHeldProp.PHONE_MOBILE) {
+            ComicCharacterPartPainters.drawComicHand(canvas, handL, skin, h, ls, fillPaint, outlinePaint, artStyle = effectiveHandArt)
+            ComicCharacterPartPainters.drawHandHeldProp(
+              canvas = canvas,
+              prop = activeProp,
+              handBone = handL,
+              anchorY = footAnchorY ?: (handL.endY + h * 0.35f),
+              flipX = rig.flipX,
+              h = h,
+              opacity = opacity,
+              accent = accent,
+              fillPaint = fillPaint,
+              outlinePaint = outlinePaint,
+            )
+            ComicCharacterPartPainters.drawMobileGripTabs(canvas, handL, skin, h, rig.flipX, fillPaint, outlinePaint)
+          } else {
+            if (activeProp != HandHeldProp.NONE) {
+              ComicCharacterPartPainters.drawHandHeldProp(
+                canvas = canvas,
+                prop = activeProp,
+                handBone = handL,
+                anchorY = footAnchorY ?: (handL.endY + h * 0.35f),
+                flipX = rig.flipX,
+                h = h,
+                opacity = opacity,
+                accent = accent,
+                fillPaint = fillPaint,
+                outlinePaint = outlinePaint,
+              )
+            }
+            ComicCharacterPartPainters.drawComicHand(canvas, handL, skin, h, ls, fillPaint, outlinePaint, artStyle = effectiveHandArt)
+          }
         }
       }
     }
 
-    // 4. Seamless Neck (baseZ = 26 behind Torso 30 so neck connects cleanly without piercing chest!)
+    // 4. Short, Seamless Neck (baseZ = 26 behind Torso 30 & Head 50, tucked cleanly into collar)
     val neck = rig.bones[BoneId.NECK]
     if (neck != null && !isSuppressed(SpriteSlot.NECK)) {
       renderLayers += boneZ(26, BoneId.NECK) to {
@@ -1158,17 +1192,17 @@ object VectorCharacterRenderer {
           val nDy = neck.endY - neck.startY
           val nLen = hypot(nDx, nDy).coerceAtLeast(4f)
           val nAng = atan2(nDy, nDx) * (180f / PI.toFloat())
-          val nr = h * if (isKid) 0.035f else 0.032f
+          val nr = h * if (isKid) 0.036f else 0.033f
           canvas.save()
           canvas.translate(neck.startX, neck.startY)
           canvas.rotate(nAng)
           fillPaint.colorFilter = null
           fillPaint.alpha = alphaInt
           fillPaint.shader = LinearGradient(0f, -nr, 0f, nr, skinShade, darken(skinShade, 0.90f), Shader.TileMode.CLAMP)
-          canvas.drawRect(-nLen * 0.18f, -nr, nLen * 1.40f, nr, fillPaint)
+          canvas.drawRect(-nLen * 0.30f, -nr, nLen * 1.45f, nr, fillPaint)
           fillPaint.shader = null
-          canvas.drawLine(-nLen * 0.10f, -nr, nLen * 1.25f, -nr, outlinePaint)
-          canvas.drawLine(-nLen * 0.10f, nr, nLen * 1.25f, nr, outlinePaint)
+          canvas.drawLine(-nLen * 0.15f, -nr, nLen * 1.25f, -nr, outlinePaint)
+          canvas.drawLine(-nLen * 0.15f, nr, nLen * 1.25f, nr, outlinePaint)
           canvas.restore()
         }
       }
@@ -1228,30 +1262,35 @@ object VectorCharacterRenderer {
       }
     }
 
-    // 7. Front Arm + Hand + Optional Held Prop
+    // 7. Right Arm (behind torso & legs in 3/4 view matching user design; front overlapping arm in Front view) + Hand
+    val armRIsBack = !rig.isFrontView
+    val armRUpperCol = if (isSleeveless) (if (armRIsBack) skinShade else skin) else (if (armRIsBack) shirtShade else shirt)
+    val armRLowerCol = if (isFullSleeve) (if (armRIsBack) shirtShade else shirt) else (if (armRIsBack) skinShade else skin)
     if (!isSuppressed(SpriteSlot.UPPER_ARM_R) && !isSuppressed(SpriteSlot.LOWER_ARM_R)) {
       queueTwoBoneLimb(
-        baseZ = 60, upperId = BoneId.UPPER_ARM_R, lowerId = BoneId.LOWER_ARM_R,
-        rRoot = h * (if (rig.isFrontView) 0.032f else 0.033f) * ls, rMid = h * 0.0265f * ls, rEnd = h * 0.020f * ls,
-        upperColor = if (isSleeveless) skin else shirt,
-        upperShade = darken(if (isSleeveless) skin else shirt, 0.84f),
-        lowerColor = if (isFullSleeve) shirt else skin,
-        lowerShade = darken(if (isFullSleeve) shirt else skin, 0.84f),
+        baseZ = if (rig.isFrontView) 60 else -10, upperId = BoneId.UPPER_ARM_R, lowerId = BoneId.LOWER_ARM_R,
+        rRoot = h * (if (armRIsBack) 0.030f else 0.032f) * ls,
+        rMid = h * (if (armRIsBack) 0.026f else 0.0265f) * ls,
+        rEnd = h * (if (armRIsBack) 0.019f else 0.020f) * ls,
+        upperColor = armRUpperCol,
+        upperShade = darken(armRUpperCol, if (armRIsBack) 0.86f else 0.84f),
+        lowerColor = armRLowerCol,
+        lowerShade = darken(armRLowerCol, if (armRIsBack) 0.86f else 0.84f),
         sleeveRatioOnUpper = if (isSleeveless || isFullSleeve) null else sleeveRatio,
         clothPattern = if (!isSleeveless) activeClothPattern else ClothPattern.NONE,
-        strokeRootCap = !rig.isFrontView && isSleeveless || (rig.isFrontView && isSleeveless),
+        strokeRootCap = armRIsBack || isSleeveless,
         outerShoulderRefX = frontShRefX,
         outerShoulderRefY = frontShRefY,
       )
     }
     if (!isSuppressed(SpriteSlot.HAND_R)) {
       rig.bones[BoneId.HAND_R]?.let { handR ->
-        renderLayers += boneZ(62, BoneId.HAND_R) to {
-          val activeProp = style.resolvedHandProp()
+        renderLayers += boneZ(if (rig.isFrontView) 62 else -8, BoneId.HAND_R) to {
+          val activeProp = if (rig.isFrontView) style.resolvedHandProp() else HandHeldProp.NONE
           val effectiveHandArt = if (isStickman) CharacterArtStyle.STICKMAN else artStyle
+          val handCol = if (armRIsBack) skinShade else skin
           if (activeProp == HandHeldProp.PHONE_MOBILE) {
-            // Cradle phone cleanly in front of palm so fingers never poke through or cover the screen
-            ComicCharacterPartPainters.drawComicHand(canvas, handR, skin, h, ls, fillPaint, outlinePaint, artStyle = effectiveHandArt)
+            ComicCharacterPartPainters.drawComicHand(canvas, handR, handCol, h, ls, fillPaint, outlinePaint, artStyle = effectiveHandArt)
             ComicCharacterPartPainters.drawHandHeldProp(
               canvas = canvas,
               prop = activeProp,
@@ -1264,7 +1303,7 @@ object VectorCharacterRenderer {
               fillPaint = fillPaint,
               outlinePaint = outlinePaint,
             )
-            ComicCharacterPartPainters.drawMobileGripTabs(canvas, handR, skin, h, rig.flipX, fillPaint, outlinePaint)
+            ComicCharacterPartPainters.drawMobileGripTabs(canvas, handR, handCol, h, rig.flipX, fillPaint, outlinePaint)
           } else {
             if (activeProp != HandHeldProp.NONE) {
               ComicCharacterPartPainters.drawHandHeldProp(
@@ -1280,7 +1319,7 @@ object VectorCharacterRenderer {
                 outlinePaint = outlinePaint,
               )
             }
-            ComicCharacterPartPainters.drawComicHand(canvas, handR, skin, h, ls, fillPaint, outlinePaint, artStyle = effectiveHandArt)
+            ComicCharacterPartPainters.drawComicHand(canvas, handR, handCol, h, ls, fillPaint, outlinePaint, artStyle = effectiveHandArt)
           }
         }
       }
@@ -1372,15 +1411,64 @@ object VectorCharacterRenderer {
         close()
       }
     } else {
+      val lShEdge = -h * (if (isSlim) 0.068f else if (isKid) 0.072f else 0.080f) * ts
+      val rShEdge = frontChestX
+      val hemY = len * 0.14f
+      val cutDepth = style.garmentCutDepth.coerceIn(0.05f, 0.70f)
+      val slitH = len * (0.12f + cutDepth * 0.34f)
+      val slitW = (frontBellyX - backHipX) * 0.14f
       Path().apply {
-        moveTo(cx34 * 0.35f, len * 0.12f)
-        cubicTo(backHipX * 0.70f, len * 0.12f, backHipX * 1.02f, len * 0.02f, backHipX, -len * 0.16f)
-        // Clean vertical-curved spine contour directly up to neck back (zero shoulder protrusion behind neck!)
-        cubicTo(backHipX * 0.94f, -len * 0.46f, backNeckX * 1.42f, -len * 0.76f, backNeckX, -len * 0.96f)
-        quadTo(cx34 * 0.45f, -len * 0.98f, frontChestX * 0.56f, -len * 0.94f)
-        quadTo(frontChestX * 0.92f, -len * 0.85f, frontChestX, -len * 0.66f)
-        cubicTo(frontChestX * 1.02f, -len * 0.48f, frontWaistX, -len * 0.32f, frontBellyX, -len * 0.14f)
-        cubicTo(frontBellyX * 1.02f, len * 0.04f, frontBellyX * 0.72f, len * 0.12f, cx34 * 0.35f, len * 0.12f)
+        // Sloping rounded shoulders + relaxed kurta silhouette matching user's red-kurta character
+        when (style.garmentCut) {
+          GarmentCutStyle.SIDE_SLIT -> {
+            moveTo(frontBellyX * 0.92f, hemY)
+            quadTo(cx34 * 0.45f, hemY + len * 0.03f, backHipX * 0.56f, hemY)
+            lineTo(backHipX * 0.78f, hemY - slitH)
+            lineTo(backHipX * 0.98f, hemY - len * 0.02f)
+          }
+          GarmentCutStyle.DOUBLE_SLIT -> {
+            moveTo(frontBellyX * 0.96f, hemY - len * 0.02f)
+            lineTo(frontBellyX * 0.74f, hemY - slitH)
+            lineTo(frontBellyX * 0.52f, hemY)
+            quadTo(cx34 * 0.40f, hemY + len * 0.035f, backHipX * 0.52f, hemY)
+            lineTo(backHipX * 0.76f, hemY - slitH)
+            lineTo(backHipX * 0.98f, hemY - len * 0.02f)
+          }
+          GarmentCutStyle.CURVED_HEM -> {
+            moveTo(frontBellyX * 0.96f, hemY - slitH * 0.55f)
+            quadTo(cx34 * 0.45f, hemY + len * 0.09f, backHipX * 0.96f, hemY - slitH * 0.55f)
+          }
+          GarmentCutStyle.CENTER_SPLIT -> {
+            val midSplitX = (backHipX + frontBellyX) * 0.44f
+            moveTo(frontBellyX * 0.94f, hemY)
+            lineTo(midSplitX + slitW * 0.8f, hemY)
+            lineTo(midSplitX, hemY - slitH)
+            lineTo(midSplitX - slitW * 0.8f, hemY)
+            lineTo(backHipX * 0.94f, hemY)
+          }
+          GarmentCutStyle.NONE -> {
+            moveTo(cx34 * 0.35f, hemY)
+            cubicTo(backHipX * 0.70f, hemY, backHipX * 1.00f, len * 0.04f, backHipX, -len * 0.14f)
+          }
+        }
+        if (style.garmentCut != GarmentCutStyle.NONE) {
+          cubicTo(backHipX * 1.02f, len * 0.01f, backHipX * 0.98f, -len * 0.24f, backHipX * 0.94f, -len * 0.42f)
+        } else {
+          lineTo(backHipX * 0.94f, -len * 0.42f)
+        }
+        // Smooth left/back sloping shoulder curving up into collar
+        cubicTo(lShEdge * 1.02f, -len * 0.68f, lShEdge * 0.98f, -len * 0.83f, lShEdge * 0.76f, -len * 0.89f)
+        quadTo(backNeckX * 1.15f, -len * 0.95f, backNeckX * 0.62f, -len * 0.94f)
+        // Soft curved collar dip across top under shortened neck
+        quadTo(cx34 * 0.40f, -len * 0.90f, frontChestX * 0.44f, -len * 0.94f)
+        // Smooth right/front sloping shoulder descending cleanly
+        quadTo(rShEdge * 0.86f, -len * 0.91f, rShEdge, -len * 0.78f)
+        cubicTo(rShEdge * 1.02f, -len * 0.56f, frontWaistX * 0.98f, -len * 0.32f, frontBellyX, -len * 0.10f)
+        if (style.garmentCut == GarmentCutStyle.NONE) {
+          cubicTo(frontBellyX * 1.02f, len * 0.05f, frontBellyX * 0.74f, hemY, cx34 * 0.35f, hemY)
+        } else {
+          quadTo(frontBellyX * 1.01f, len * 0.03f, frontBellyX * 0.94f, hemY - if (style.garmentCut == GarmentCutStyle.CURVED_HEM) slitH * 0.55f else if (style.garmentCut == GarmentCutStyle.DOUBLE_SLIT) len * 0.02f else 0f)
+        }
         close()
       }
     }
@@ -1797,15 +1885,19 @@ object VectorCharacterRenderer {
       }
     }
 
-    // Crisp waistband / belt strap ("patti") near bottom of belly across outfits
-    if (style.outfit != CharacterOutfit.BEACHWEAR_TWO_PIECE) {
+    // Crisp waistband / belt strap ("patti") on non-kurta outfits (skip on kurtas so hem slit stays clean)
+    val isKurtaOutfit = style.outfit in setOf(
+      CharacterOutfit.KURTA_DHOTI, CharacterOutfit.GAMCHA_KURTA, CharacterOutfit.SALWAR_KAMEEZ,
+    )
+    if (style.outfit != CharacterOutfit.BEACHWEAR_TWO_PIECE && !isKurtaOutfit) {
       val usesSash = style.outfit in setOf(
-        CharacterOutfit.KURTA_DHOTI, CharacterOutfit.GAMCHA_KURTA, CharacterOutfit.SAREE_TRADITIONAL,
-        CharacterOutfit.SALWAR_KAMEEZ, CharacterOutfit.FROCK_DRESS, CharacterOutfit.PARTY_DRESS,
+        CharacterOutfit.SAREE_TRADITIONAL, CharacterOutfit.FROCK_DRESS, CharacterOutfit.PARTY_DRESS,
         CharacterOutfit.WIDE_GOWN, CharacterOutfit.ANKLE_MAXI, CharacterOutfit.VEST_LUNGI,
       )
       val pattiColor = if (usesSash) darken(accent, 0.88f) else darken(pants, 0.45f)
-      val pattiRect = RectF(backHipX * 1.06f, -len * 0.135f, frontBellyX * 1.06f, -len * 0.01f)
+      val beltTop = -len * 0.155f
+      val beltBot = -len * 0.035f
+      val pattiRect = RectF(backHipX * 1.06f, beltTop, frontBellyX * 1.06f, beltBot)
       fillPaint.color = pattiColor
       canvas.drawRect(pattiRect, fillPaint)
       val pattiOutline = Paint(outlinePaint).apply { strokeWidth = (outlinePaint.strokeWidth * 0.72f).coerceAtLeast(1.3f) }
@@ -1814,7 +1906,7 @@ object VectorCharacterRenderer {
       // Small front clasp / patti highlight
       fillPaint.color = if (usesSash) lighten(accent, 1.18f) else Color.argb(alphaInt, 250, 204, 21)
       val claspCx = if (isFront) 0f else frontChestX * 0.43f
-      val buckle = RectF(claspCx - h * 0.015f, -len * 0.125f, claspCx + h * 0.015f, -len * 0.02f)
+      val buckle = RectF(claspCx - h * 0.015f, beltTop + len * 0.01f, claspCx + h * 0.015f, beltBot - len * 0.01f)
       canvas.drawRoundRect(buckle, 3f, 3f, fillPaint)
       canvas.drawRoundRect(buckle, 3f, 3f, pattiOutline)
     }
@@ -1926,15 +2018,52 @@ object VectorCharacterRenderer {
       else -> shirtShade
     }
 
+    val cutDepth = style.garmentCutDepth.coerceIn(0.05f, 0.70f)
+    val skirtSlitH = len * dropRatio * (0.20f + cutDepth * 0.48f)
+    val skirtBotY = len * dropRatio
+    val lHemX = backHipX * flare + sway * 0.6f
+    val rHemX = frontBellyX * flare + sway
+    val skirtMidX = (lHemX + rHemX) * 0.5f
+    val slitSpan = (rHemX - lHemX) * 0.14f
+    val applySkirtCut = isKurtaHem || style.outfit == CharacterOutfit.TRENCHCOAT || style.garmentCut != GarmentCutStyle.NONE && !isLungiOrSaree
     val skirt = Path().apply {
       moveTo(backHipX * 0.92f, -len * 0.10f)
       quadTo(frontBellyX * 0.25f, -len * 0.05f, frontBellyX * 0.96f, -len * 0.10f)
       cubicTo(
         frontBellyX * 1.15f, len * dropRatio * 0.4f,
-        frontBellyX * flare + sway, len * dropRatio * 0.82f,
-        frontBellyX * flare + sway, len * dropRatio,
+        rHemX, len * dropRatio * 0.82f,
+        rHemX, if (applySkirtCut && style.garmentCut == GarmentCutStyle.CURVED_HEM) skirtBotY - skirtSlitH * 0.55f else skirtBotY,
       )
-      quadTo(frontBellyX * 0.2f + sway * 0.5f, len * (dropRatio + 0.08f), backHipX * flare + sway * 0.6f, len * dropRatio)
+      if (applySkirtCut) {
+        when (style.garmentCut) {
+          GarmentCutStyle.SIDE_SLIT -> {
+            quadTo(skirtMidX, skirtBotY + len * 0.06f, lHemX + slitSpan * 2.2f, skirtBotY)
+            lineTo(lHemX + slitSpan * 1.0f, skirtBotY - skirtSlitH)
+            lineTo(lHemX, skirtBotY - len * 0.02f)
+          }
+          GarmentCutStyle.DOUBLE_SLIT -> {
+            lineTo(rHemX - slitSpan * 1.0f, skirtBotY - skirtSlitH)
+            lineTo(rHemX - slitSpan * 2.2f, skirtBotY)
+            quadTo(skirtMidX, skirtBotY + len * 0.06f, lHemX + slitSpan * 2.2f, skirtBotY)
+            lineTo(lHemX + slitSpan * 1.0f, skirtBotY - skirtSlitH)
+            lineTo(lHemX, skirtBotY - len * 0.02f)
+          }
+          GarmentCutStyle.CURVED_HEM -> {
+            quadTo(skirtMidX, skirtBotY + len * 0.14f, lHemX, skirtBotY - skirtSlitH * 0.55f)
+          }
+          GarmentCutStyle.CENTER_SPLIT -> {
+            lineTo(skirtMidX + slitSpan * 0.85f, skirtBotY)
+            lineTo(skirtMidX, skirtBotY - skirtSlitH)
+            lineTo(skirtMidX - slitSpan * 0.85f, skirtBotY)
+            lineTo(lHemX, skirtBotY)
+          }
+          GarmentCutStyle.NONE -> {
+            quadTo(frontBellyX * 0.2f + sway * 0.5f, len * (dropRatio + 0.08f), lHemX, skirtBotY)
+          }
+        }
+      } else {
+        quadTo(frontBellyX * 0.2f + sway * 0.5f, len * (dropRatio + 0.08f), lHemX, skirtBotY)
+      }
       cubicTo(
         backHipX * 1.16f + sway * 0.4f, len * dropRatio * 0.65f,
         backHipX * 1.02f, len * dropRatio * 0.30f,

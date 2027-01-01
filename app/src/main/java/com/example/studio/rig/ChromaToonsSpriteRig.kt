@@ -113,7 +113,7 @@ data class EvaluatedRigWorld(
 object ChromaToonsRigEngine {
 
   private const val TORSO_LEN = 0.270f
-  private const val NECK_LEN = 0.056f
+  private const val NECK_LEN = 0.036f
   private const val HEAD_LEN = 0.205f
   private const val UPPER_ARM_LEN = 0.132f
   private const val LOWER_ARM_LEN = 0.122f
@@ -1168,7 +1168,7 @@ object ChromaToonsRigEngine {
     RigBodyForm.HUMAN -> if (bodyBuild == BodyBuild.KID) {
       CreatureDims(
         torsoLen = 0.228f * h,
-        neckLen = 0.048f * h,
+        neckLen = 0.030f * h,
         headLen = 0.235f * h,
         uArmLen = 0.105f * h,
         lArmLen = 0.095f * h,

@@ -1411,13 +1411,13 @@ private fun StudioStageQuickDock(
       ) {
         if (selectedEl.type == StageElementType.CHARACTER) {
           FloatingPillAction(
-            icon = Icons.Default.AccessibilityNew,
-            label = if (uiState.ikEditMode) "IK ON" else "IK",
-            tint = if (uiState.ikEditMode) VioletRig else TextSecondary,
-            tag = "pill_ik_mode",
+            icon = Icons.Default.Edit,
+            label = "Edit",
+            tint = VioletRig,
+            tag = "pill_edit_character",
             compact = compact,
             modifier = Modifier.weight(1f),
-            onClick = vm::toggleIkEditMode,
+            onClick = vm::openSelectedCharacterInCreator,
           )
         }
         if (selectedEl.type == StageElementType.PROP_VEHICLE) {

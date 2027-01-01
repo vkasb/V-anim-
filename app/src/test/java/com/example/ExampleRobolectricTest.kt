@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.studio.data.LocalProjectRepository
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -59,7 +60,7 @@ class ExampleRobolectricTest {
     vm.nudgeSelectedBonePositionX(moveRight = true)
     val afterRightEl = vm.uiState.value.project.elements.first { it.id == charEl.id }
     val afterRightOffset = afterRightEl.boneXOffsets[com.example.studio.model.BoneId.UPPER_ARM_L] ?: 0f
-    assertTrue("Right button should shift bone X positive", afterRightOffset > 0.01f)
+    assertTrue("Right button should shift bone X positive with fine step", afterRightOffset in 0.003f..0.005f)
     val afterRightAngle = com.example.studio.timeline.TimelineAndCameraMath.evaluateCharacterBoneAngle(
       afterRightEl,
       vm.uiState.value.playheadMs,
@@ -542,6 +543,49 @@ class ExampleRobolectricTest {
     val legGap = kotlin.math.abs(world.bones[com.example.studio.model.BoneId.UPPER_LEG_R]!!.startX - world.bones[com.example.studio.model.BoneId.UPPER_LEG_L]!!.startX)
     assertTrue("Built-in 3/4 view shoulders must be separated (got $armGap)", armGap > 80f)
     assertTrue("Built-in 3/4 view hips must be separated (got $legGap)", legGap > 50f)
+  }
+
+  @Test
+  fun `direct character edit preserves timeline and look settings with fine micro nudge`() {
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    val vm = com.example.studio.ui.StudioViewModel(app)
+    val charEl = vm.uiState.value.project.elements.first {
+      it.type == com.example.studio.model.StageElementType.CHARACTER
+    }
+    vm.selectElement(charEl.id)
+    assertEquals(com.example.studio.model.GarmentCutStyle.SIDE_SLIT, charEl.rigStyle.garmentCut)
+
+    // Customize Look garment cut + outline
+    val updatedStyle = charEl.rigStyle.copy(
+      garmentCut = com.example.studio.model.GarmentCutStyle.DOUBLE_SLIT,
+      garmentCutDepth = 0.42f,
+      showOutline = false,
+    )
+    vm.updateCharacterStyle(charEl.id, updatedStyle)
+    val kfCountBefore = vm.uiState.value.project.elements.first { it.id == charEl.id }.transformKeyframes.size
+
+    // Verify fine micro-nudge step (0.004f instead of 0.015f)
+    vm.selectBone(com.example.studio.model.BoneId.UPPER_ARM_L)
+    vm.nudgeSelectedBonePositionX(moveRight = true)
+    val nudgedOffset = vm.uiState.value.project.elements.first { it.id == charEl.id }.boneXOffsets[com.example.studio.model.BoneId.UPPER_ARM_L] ?: 0f
+    assertTrue("Default micro-nudge must be fine (<= 0.005f), got ${kotlin.math.abs(nudgedOffset)}", kotlin.math.abs(nudgedOffset) in 0.003f..0.005f)
+
+    // Open built-in character directly in Character Creator
+    vm.openSelectedCharacterInCreator()
+    val req = vm.uiState.value.editingCharacterRequest
+    assertNotNull("Built-in character must open in Character Creator", req)
+    assertEquals(charEl.id, vm.uiState.value.editingStageElementId)
+
+    // Save back from Creator to timeline
+    vm.saveOrUpdateCustomCharacter(req!!.copy(name = "Edited Hero"), addToStageNow = true)
+    val afterEdit = vm.uiState.value.project.elements.first { it.id == charEl.id }
+    assertEquals("Edited Hero", afterEdit.name)
+    assertEquals(kfCountBefore, afterEdit.transformKeyframes.size)
+    assertEquals(com.example.studio.model.GarmentCutStyle.DOUBLE_SLIT, afterEdit.rigStyle.garmentCut)
+    assertEquals(0.42f, afterEdit.rigStyle.garmentCutDepth, 0.001f)
+    assertEquals(false, afterEdit.rigStyle.showOutline)
+    assertNull(vm.uiState.value.editingStageElementId)
+    assertEquals("Edit", com.example.studio.model.BottomSubTool.IK_POSE.label)
   }
 }
 

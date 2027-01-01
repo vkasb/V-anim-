@@ -52,6 +52,7 @@ import com.example.studio.model.OverlayEffectPreset
 import com.example.studio.model.ParticlePreset
 import com.example.studio.model.PoseKeyframe
 import com.example.studio.model.PropCategory
+import com.example.studio.model.RigBodyForm
 import com.example.studio.model.SavedImageAsset
 import com.example.studio.model.SpritePartCrop
 import com.example.studio.model.StageElement
@@ -126,6 +127,7 @@ data class StudioUiState(
   val showCustomVehicleCreator: Boolean = false,
   val editingCustomVehicle: CustomVehicleTemplate? = null,
   val editingCharacterRequest: CustomCharacterTemplate? = null,
+  val editingStageElementId: String? = null,
   val openRigForgeSignal: Int = 0,
   val isTimelineGroupMode: Boolean = false,
   val timelineGroupSelectedElementIds: Set<String> = emptySet(),
@@ -845,17 +847,64 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     if (createdId.isNotEmpty()) selectElement(createdId)
   }
 
-  fun openCharacterCreatorForEdit(template: CustomCharacterTemplate) {
+  fun openCharacterCreatorForEdit(template: CustomCharacterTemplate, stageElementId: String? = null) {
     _uiState.update {
       it.copy(
         editingCharacterRequest = template,
+        editingStageElementId = stageElementId,
         openRigForgeSignal = it.openRigForgeSignal + 1,
       )
     }
   }
 
+  fun openSelectedCharacterInCreator() {
+    val selectedId = _uiState.value.selectedElementId ?: return
+    val el = _uiState.value.project.elements.firstOrNull {
+      it.id == selectedId && it.type == StageElementType.CHARACTER
+    } ?: return
+    val existingCustom = el.rigStyle.customCharacterId?.let { cid ->
+      _uiState.value.customCharacters.firstOrNull { it.id == cid }
+    }
+    if (existingCustom != null) {
+      openCharacterCreatorForEdit(existingCustom, stageElementId = el.id)
+      return
+    }
+    val basePresetId = el.rigStyle.presetId
+      .takeIf { it.isNotBlank() && !it.startsWith("custom_") }
+      ?: "aadmi"
+    val linkedTemplate = CustomCharacterTemplate(
+      id = el.rigStyle.customCharacterId ?: "stage_${el.id}",
+      name = el.name,
+      roleTag = "Edited",
+      categoryKind = when (el.rigStyle.bodyForm) {
+        RigBodyForm.BIRD -> CustomCreatorKind.BIRD
+        RigBodyForm.QUADRUPED, RigBodyForm.INSECT -> CustomCreatorKind.ANIMAL
+        RigBodyForm.HUMAN -> CustomCreatorKind.HUMAN
+      },
+      baseTemplateId = basePresetId,
+      parts = el.rigStyle.customParts,
+      boneXOffsets = el.rigStyle.customBoneXOffsets,
+      boneYOffsets = el.rigStyle.customBoneYOffsets,
+      boneScales = el.rigStyle.customBoneScales,
+      boneRotations = el.rigStyle.customBoneRotations,
+      extraBoneXOffsets = el.rigStyle.customExtraBoneXOffsets,
+      extraBoneYOffsets = el.rigStyle.customExtraBoneYOffsets,
+      extraBoneScales = el.rigStyle.customExtraBoneScales,
+      extraBoneRotations = el.rigStyle.customExtraBoneRotations,
+      useCreatorExactRig = el.rigStyle.useCreatorExactRig,
+      customBones = el.rigStyle.customBones,
+      customRig = el.rigStyle.customRig,
+      skinColorHex = el.rigStyle.skinColorHex,
+      shirtColorHex = el.rigStyle.shirtColorHex,
+      pantsColorHex = el.rigStyle.pantsColorHex,
+      hairColorHex = el.rigStyle.hairColorHex,
+      defaultFrontView = el.rigStyle.isFrontView,
+    )
+    openCharacterCreatorForEdit(linkedTemplate, stageElementId = el.id)
+  }
+
   fun clearEditingCharacterRequest() {
-    _uiState.update { it.copy(editingCharacterRequest = null) }
+    _uiState.update { it.copy(editingCharacterRequest = null, editingStageElementId = null) }
   }
 
   fun saveOrUpdateCustomCharacter(
@@ -865,20 +914,62 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     StudioItemPreviewCache.invalidate("custom_char_${template.id}")
     val updated = CustomCharacterRepository.saveTemplate(appContext, template)
     val newStyle = template.toRigStyle()
+    val targetStageId = _uiState.value.editingStageElementId
     val hasExistingOnStage = _uiState.value.project.elements.any {
-      it.type == StageElementType.CHARACTER && it.rigStyle.customCharacterId == template.id
+      it.type == StageElementType.CHARACTER && (
+        (targetStageId != null && it.id == targetStageId) ||
+          it.rigStyle.customCharacterId == template.id
+        )
     }
     if (hasExistingOnStage) {
       commitProject { proj ->
         proj.copy(
           elements = proj.elements.map { el ->
-            if (el.type == StageElementType.CHARACTER && el.rigStyle.customCharacterId == template.id) {
-              // Preserve keyframes, timing, scale, position, actions, and expressions; refresh look & rig only.
+            val matchesTarget = (targetStageId != null && el.id == targetStageId) ||
+              el.rigStyle.customCharacterId == template.id
+            if (el.type == StageElementType.CHARACTER && matchesTarget) {
+              // Preserve timeline keyframes, timing, scale, position, actions, expressions,
+              // and Animator Look customizations (garment cut, outline, outfit, hair, etc.).
+              val mergedRigStyle = newStyle.copy(
+                skinColorHex = el.rigStyle.skinColorHex,
+                shirtColorHex = el.rigStyle.shirtColorHex,
+                pantsColorHex = el.rigStyle.pantsColorHex,
+                hairColorHex = el.rigStyle.hairColorHex,
+                accentColorHex = el.rigStyle.accentColorHex,
+                shoeColorHex = el.rigStyle.shoeColorHex,
+                hairStyle = el.rigStyle.hairStyle,
+                outfit = el.rigStyle.outfit,
+                bodyBuild = el.rigStyle.bodyBuild,
+                footwearStyle = el.rigStyle.footwearStyle,
+                hasGlasses = el.rigStyle.hasGlasses,
+                hasMoustache = el.rigStyle.hasMoustache,
+                hasBeard = el.rigStyle.hasBeard,
+                hasBindi = el.rigStyle.hasBindi,
+                hasTilak = el.rigStyle.hasTilak,
+                hasHalo = el.rigStyle.hasHalo,
+                hasSunglasses = el.rigStyle.hasSunglasses,
+                hasNeckChain = el.rigStyle.hasNeckChain,
+                hasCheckPattern = el.rigStyle.hasCheckPattern,
+                clothPattern = el.rigStyle.clothPattern,
+                hasDressRibbon = el.rigStyle.hasDressRibbon,
+                hasCheekBlush = el.rigStyle.hasCheekBlush,
+                hasWrinkles = el.rigStyle.hasWrinkles,
+                hasWalkingStick = el.rigStyle.hasWalkingStick,
+                hasGamcha = el.rigStyle.hasGamcha,
+                heightFactor = el.rigStyle.heightFactor,
+                widthFactor = el.rigStyle.widthFactor,
+                handProp = el.rigStyle.handProp,
+                artStyle = el.rigStyle.artStyle,
+                faceStyle = el.rigStyle.faceStyle,
+                showOutline = el.rigStyle.showOutline,
+                garmentCut = el.rigStyle.garmentCut,
+                garmentCutDepth = el.rigStyle.garmentCutDepth,
+                isFrontView = el.rigStyle.isFrontView,
+                customCharacterId = template.id,
+              )
               el.copy(
                 name = template.name,
-                rigStyle = newStyle.copy(
-                  isFrontView = el.rigStyle.isFrontView,
-                ),
+                rigStyle = mergedRigStyle,
               )
             } else {
               el
@@ -891,6 +982,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       it.copy(
         customCharacters = updated,
         editingCharacterRequest = null,
+        editingStageElementId = null,
         statusBannerMessage = if (hasExistingOnStage) {
           "Updated on timeline: ${template.name}"
         } else {
@@ -2151,7 +2243,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  fun nudgeSelectedBonePositionX(moveRight: Boolean, stepRatio: Float = 0.015f) {
+  fun nudgeSelectedBonePositionX(moveRight: Boolean, stepRatio: Float = 0.004f) {
     val id = _uiState.value.selectedElementId ?: return
     val bone = _uiState.value.selectedBone ?: return
     commitProject { proj ->
@@ -2184,7 +2276,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  fun nudgeSelectedBonePositionY(moveDown: Boolean, stepRatio: Float = 0.015f) {
+  fun nudgeSelectedBonePositionY(moveDown: Boolean, stepRatio: Float = 0.004f) {
     val id = _uiState.value.selectedElementId ?: return
     val bone = _uiState.value.selectedBone ?: return
     commitProject { proj ->

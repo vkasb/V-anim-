@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LinkOff
@@ -295,24 +296,17 @@ fun IkAndTransformToolPanel(uiState: StudioUiState, vm: StudioViewModel) {
         }
       }
       if (selected.type == StageElementType.CHARACTER) {
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-          Button(
-            onClick = vm::toggleIkEditMode,
-            colors = ButtonDefaults.buttonColors(
-              containerColor = if (uiState.ikEditMode) VioletRig else StudioSurfaceHighest,
-              contentColor = if (uiState.ikEditMode) StudioVoid else TextPrimary,
-            ),
-            modifier = Modifier.weight(1f).testTag("btn_ik_mode_panel"),
-          ) {
-            Icon(Icons.Default.AccessibilityNew, contentDescription = null, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(4.dp))
-            Text(if (uiState.ikEditMode) "IK Mode ON" else "Enable Bone IK", fontSize = 10.sp)
-          }
-          OutlinedButton(onClick = vm::clearCustomIkPoseAtPlayhead, modifier = Modifier.weight(1f)) {
-            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(3.dp))
-            Text("Reset IK", fontSize = 10.sp)
-          }
+        Button(
+          onClick = vm::openSelectedCharacterInCreator,
+          colors = ButtonDefaults.buttonColors(
+            containerColor = VioletRig,
+            contentColor = StudioVoid,
+          ),
+          modifier = Modifier.fillMaxWidth().testTag("btn_edit_character_creator"),
+        ) {
+          Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("Edit Character in Creator", fontSize = 12.sp)
         }
       }
       LabeledSlider("Scale (${"%.2f".format(evalTransform.scale)}x)", evalTransform.scale.coerceIn(0.05f, 12.0f), 0.05f..12.0f) {

@@ -1445,6 +1445,14 @@ enum class ClothPattern(val label: String) {
   ZIGZAG_CHEVRON("Zigzag"),
 }
 
+enum class GarmentCutStyle(val label: String) {
+  NONE("None"),
+  SIDE_SLIT("Side Cut"),
+  DOUBLE_SLIT("Double Cut"),
+  CURVED_HEM("Curved"),
+  CENTER_SPLIT("Center Cut"),
+}
+
 @Immutable
 data class CharacterRigStyle(
   val presetId: String = "kisan",
@@ -1499,6 +1507,8 @@ data class CharacterRigStyle(
   val artStyle: CharacterArtStyle = CharacterArtStyle.COMIC_CLASSIC,
   val faceStyle: FaceStyle = FaceStyle.DEFAULT_CARTOON,
   val showOutline: Boolean = true,
+  val garmentCut: GarmentCutStyle = GarmentCutStyle.SIDE_SLIT,
+  val garmentCutDepth: Float = 0.28f,
 ) {
   fun hasCustomPartOverrides(): Boolean =
     customParts.any { it.hasCustomPng() || !it.visible } || customHideUnassignedBase || (customRig?.isActive() == true)
@@ -1648,7 +1658,7 @@ enum class BottomSubTool(val label: String, val category: BottomMenuCategory) {
   FULL_ACTIONS("Actions", BottomMenuCategory.ANIMATE),
   HAND_ACTIONS("Hands", BottomMenuCategory.ANIMATE),
   LEG_ACTIONS("Legs", BottomMenuCategory.ANIMATE),
-  IK_POSE("IK Pose", BottomMenuCategory.ANIMATE),
+  IK_POSE("Edit", BottomMenuCategory.ANIMATE),
   FACE_BLINK("Face", BottomMenuCategory.ANIMATE),
   LOOK_WARDROBE("Look", BottomMenuCategory.ANIMATE),
   ATTACH_LINK("Link", BottomMenuCategory.ANIMATE),

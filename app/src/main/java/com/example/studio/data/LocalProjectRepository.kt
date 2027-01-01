@@ -680,6 +680,8 @@ object LocalProjectRepository {
       "artStyle" to e.rigStyle.artStyle.name,
       "faceStyle" to e.rigStyle.faceStyle.name,
       "showOutline" to e.rigStyle.showOutline,
+      "garmentCut" to e.rigStyle.garmentCut.name,
+      "garmentCutDepth" to e.rigStyle.garmentCutDepth,
       "customSpriteCrops" to e.rigStyle.customSpriteCrops.map { c ->
         mapOf(
           "slot" to c.slot.name,
@@ -1015,6 +1017,8 @@ object LocalProjectRepository {
         artStyle = enumOrDefault(rs.str("artStyle"), CharacterArtStyle.COMIC_CLASSIC),
         faceStyle = enumOrDefault(rs.str("faceStyle"), FaceStyle.DEFAULT_CARTOON),
         showOutline = rs.bool("showOutline", true),
+        garmentCut = enumOrDefault(rs.str("garmentCut"), com.example.studio.model.GarmentCutStyle.SIDE_SLIT),
+        garmentCutDepth = rs.flt("garmentCutDepth", 0.28f).coerceIn(0.05f, 0.70f),
       )
     } else CharacterRigStyle()
 
