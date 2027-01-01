@@ -225,8 +225,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     if (undoStack.isEmpty()) return
     val prev = undoStack.removeLast()
     redoStack.addLast(_uiState.value.project)
-    _uiState.update {
-      it.copy(project = prev, canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty())
+    _uiState.update { state ->
+      val validElId = state.selectedElementId?.takeIf { id -> prev.elements.any { it.id == id } }
+      val validAudId = state.selectedAudioTrackId?.takeIf { id -> prev.audioTracks.any { it.id == id } }
+      state.copy(
+        project = prev,
+        selectedElementId = validElId,
+        selectedAudioTrackId = validAudId,
+        selectedKeyframeTimeMs = if (validElId != state.selectedElementId) null else state.selectedKeyframeTimeMs,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
     }
     viewModelScope.launch(Dispatchers.IO) {
       LocalProjectRepository.saveProject(appContext, prev)
@@ -237,8 +246,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     if (redoStack.isEmpty()) return
     val next = redoStack.removeLast()
     undoStack.addLast(_uiState.value.project)
-    _uiState.update {
-      it.copy(project = next, canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty())
+    _uiState.update { state ->
+      val validElId = state.selectedElementId?.takeIf { id -> next.elements.any { it.id == id } }
+      val validAudId = state.selectedAudioTrackId?.takeIf { id -> next.audioTracks.any { it.id == id } }
+      state.copy(
+        project = next,
+        selectedElementId = validElId,
+        selectedAudioTrackId = validAudId,
+        selectedKeyframeTimeMs = if (validElId != state.selectedElementId) null else state.selectedKeyframeTimeMs,
+        canUndo = undoStack.isNotEmpty(),
+        canRedo = redoStack.isNotEmpty(),
+      )
     }
     viewModelScope.launch(Dispatchers.IO) {
       LocalProjectRepository.saveProject(appContext, next)
@@ -2695,68 +2713,223 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   // ---- NLE Timeline Tools ----
 
   fun splitSelectedAtPlayhead() {
-    val t = _uiState.value.playheadMs
-    val elId = _uiState.value.selectedElementId
-    val audioId = _uiState.value.selectedAudioTrackId
+    val state = _uiState.value
+    val t = state.playheadMs
+    val elId = state.selectedElementId
+    val audioId = state.selectedAudioTrackId
 
-    if (audioId != null && (elId == null || _uiState.value.activeCategory == BottomMenuCategory.VOICE)) {
+    if (audioId != null && (elId == null || state.activeCategory == BottomMenuCategory.VOICE)) {
       splitAudioTrackAtPlayhead(audioId)
       return
     }
 
-    val el = _uiState.value.project.elements.firstOrNull { it.id == elId } ?: return
-    if (t <= el.startMs + 150L || t >= el.endMs - 150L) return
-    val lane = TimelineLanePlanner.resolveElementLanes(_uiState.value.project.elements)[el.id] ?: 0
-    val first = el.copy(endMs = t, timelineLane = lane)
+    val el = state.project.elements.firstOrNull { it.id == elId }
+    if (el == null) {
+      if (audioId != null) {
+        splitAudioTrackAtPlayhead(audioId)
+      } else {
+        _uiState.update { it.copy(statusBannerMessage = "Select a clip or audio to split") }
+      }
+      return
+    }
+    if (el.locked) {
+      _uiState.update { it.copy(statusBannerMessage = "Layer is locked. Unlock to split.") }
+      return
+    }
+    if (t <= el.startMs + 150L || t >= el.endMs - 150L) {
+      _uiState.update {
+        it.copy(
+          statusBannerMessage = "Move playhead inside clip (${"%.1f".format(el.startMs / 1000f)}s–${"%.1f".format(el.endMs / 1000f)}s) to split",
+        )
+      }
+      return
+    }
+    val lane = TimelineLanePlanner.resolveElementLanes(state.project.elements)[el.id] ?: 0
+    val defaultY = if (el.type == StageElementType.BACKGROUND) 0.5f else 0.68f
+    val splitTransform = TimelineAndCameraMath.evaluateTransform(el.transformKeyframes, t, defaultY = defaultY)
+    val splitFlipX = TimelineAndCameraMath.evaluateFlipX(el.transformKeyframes, t, el.flipX)
+    val splitAnchorTransform = TransformKeyframe(
+      timeMs = t,
+      x = splitTransform.x,
+      y = splitTransform.y,
+      scale = splitTransform.scale,
+      rotationDeg = splitTransform.rotationDeg,
+      opacity = splitTransform.opacity,
+      curve = InterpolationCurve.LINEAR,
+      flipX = splitFlipX,
+    )
+
+    val firstTransformKfs = buildList {
+      addAll(el.transformKeyframes.filter { it.timeMs < t })
+      add(splitAnchorTransform.copy(id = UUID.randomUUID().toString()))
+    }.sortedBy { it.timeMs }
+    val secondTransformKfs = buildList {
+      add(splitAnchorTransform.copy(id = UUID.randomUUID().toString()))
+      addAll(el.transformKeyframes.filter { it.timeMs > t }.map { it.copy(id = UUID.randomUUID().toString()) })
+    }.sortedBy { it.timeMs }
+
+    val activeAction = TimelineAndCameraMath.evaluateActionTransition(el.actionKeyframes, t, el.speed).first
+    val firstActionKfs = el.actionKeyframes.filter { it.timeMs <= t }.ifEmpty { listOf(activeAction.copy(id = UUID.randomUUID().toString(), timeMs = el.startMs)) }
+    val secondActionKfs = buildList {
+      add(activeAction.copy(id = UUID.randomUUID().toString(), timeMs = t))
+      addAll(el.actionKeyframes.filter { it.timeMs > t }.map { it.copy(id = UUID.randomUUID().toString()) })
+    }
+
+    val activeUpper = TimelineAndCameraMath.evaluateUpperActionTransition(el.upperActionKeyframes, t, el.speed).first
+    val firstUpperKfs = el.upperActionKeyframes.filter { it.timeMs <= t }
+    val secondUpperKfs = if (el.upperActionKeyframes.isEmpty()) emptyList() else buildList {
+      if (el.upperActionKeyframes.any { it.timeMs <= t }) add(activeUpper.copy(id = UUID.randomUUID().toString(), timeMs = t))
+      addAll(el.upperActionKeyframes.filter { it.timeMs > t }.map { it.copy(id = UUID.randomUUID().toString()) })
+    }
+
+    val activeLower = TimelineAndCameraMath.evaluateLowerActionTransition(el.lowerActionKeyframes, t, el.speed).first
+    val firstLowerKfs = el.lowerActionKeyframes.filter { it.timeMs <= t }
+    val secondLowerKfs = if (el.lowerActionKeyframes.isEmpty()) emptyList() else buildList {
+      if (el.lowerActionKeyframes.any { it.timeMs <= t }) add(activeLower.copy(id = UUID.randomUUID().toString(), timeMs = t))
+      addAll(el.lowerActionKeyframes.filter { it.timeMs > t }.map { it.copy(id = UUID.randomUUID().toString()) })
+    }
+
+    val activeExpr = TimelineAndCameraMath.evaluateExpression(el.expressionKeyframes, t)
+    val firstExprKfs = el.expressionKeyframes.filter { it.timeMs <= t }.ifEmpty { listOf(ExpressionKeyframe(timeMs = el.startMs, expression = activeExpr)) }
+    val secondExprKfs = buildList {
+      add(ExpressionKeyframe(timeMs = t, expression = activeExpr))
+      addAll(el.expressionKeyframes.filter { it.timeMs > t }.map { it.copy(id = UUID.randomUUID().toString()) })
+    }
+
+    val (poseAngles, hipX, hipY) = TimelineAndCameraMath.evaluatePoseOverrides(el.poseKeyframes, t)
+    val firstPoseKfs = if (el.poseKeyframes.isEmpty()) emptyList() else buildList {
+      addAll(el.poseKeyframes.filter { it.timeMs < t })
+      if (el.poseKeyframes.any { it.timeMs >= t }) {
+        add(PoseKeyframe(timeMs = t, boneAngles = poseAngles, hipOffsetX = hipX, hipOffsetY = hipY))
+      }
+    }
+    val secondPoseKfs = if (el.poseKeyframes.isEmpty()) emptyList() else buildList {
+      if (el.poseKeyframes.any { it.timeMs <= t }) {
+        add(PoseKeyframe(timeMs = t, boneAngles = poseAngles, hipOffsetX = hipX, hipOffsetY = hipY))
+      }
+      addAll(el.poseKeyframes.filter { it.timeMs > t }.map { it.copy(id = UUID.randomUUID().toString()) })
+    }
+
+    val activeLink = TimelineAndCameraMath.evaluateLinkAtTime(el.linkKeyframes, t)
+    val firstLinkKfs = el.linkKeyframes.filter { it.timeMs <= t }
+    val secondLinkKfs = if (el.linkKeyframes.isEmpty()) emptyList() else buildList {
+      if (activeLink != null) add(activeLink.copy(id = UUID.randomUUID().toString(), timeMs = t))
+      addAll(el.linkKeyframes.filter { it.timeMs > t }.map { it.copy(id = UUID.randomUUID().toString()) })
+    }
+
+    val first = el.copy(
+      endMs = t,
+      timelineLane = lane,
+      transformKeyframes = firstTransformKfs,
+      actionKeyframes = firstActionKfs,
+      upperActionKeyframes = firstUpperKfs,
+      lowerActionKeyframes = firstLowerKfs,
+      expressionKeyframes = firstExprKfs,
+      poseKeyframes = firstPoseKfs,
+      linkKeyframes = firstLinkKfs,
+    )
     val second = el.copy(
       id = UUID.randomUUID().toString(),
       name = "${el.name} (2)",
       timelineLane = lane,
       startMs = t,
       sourceStartMs = el.sourceStartMs + ((t - el.startMs) * el.speed).toLong(),
+      transformKeyframes = secondTransformKfs,
+      actionKeyframes = secondActionKfs,
+      upperActionKeyframes = secondUpperKfs,
+      lowerActionKeyframes = secondLowerKfs,
+      expressionKeyframes = secondExprKfs,
+      poseKeyframes = secondPoseKfs,
+      linkKeyframes = secondLinkKfs,
     )
     commitProject { proj ->
       proj.copy(elements = proj.elements.flatMap { if (it.id == el.id) listOf(first, second) else listOf(it) })
     }
     selectElement(second.id)
+    _uiState.update { it.copy(statusBannerMessage = "Split clip at ${"%.1f".format(t / 1000f)}s") }
   }
 
   fun splitAudioTrackAtPlayhead(trackId: String) {
     val t = _uiState.value.playheadMs
-    val track = _uiState.value.project.audioTracks.firstOrNull { it.id == trackId } ?: return
-    if (t <= track.startMs + 120L || t >= track.endMs - 120L) return
+    val track = _uiState.value.project.audioTracks.firstOrNull { it.id == trackId } ?: run {
+      _uiState.update { it.copy(statusBannerMessage = "Select an audio clip to split") }
+      return
+    }
+    if (t <= track.startMs + 120L || t >= track.endMs - 120L) {
+      _uiState.update {
+        it.copy(
+          statusBannerMessage = "Move playhead inside audio (${"%.1f".format(track.startMs / 1000f)}s–${"%.1f".format(track.endMs / 1000f)}s) to split",
+        )
+      }
+      return
+    }
+    if (track.trimEndMs - track.trimStartMs < 120L) {
+      _uiState.update { it.copy(statusBannerMessage = "Audio clip is too short to split") }
+      return
+    }
     val lane = TimelineLanePlanner.resolveAudioLanes(_uiState.value.project.audioTracks)[track.id] ?: 0
-    val splitSrcOffset = ((t - track.startMs) * track.speed).toLong()
+    val splitRelMs = (t - track.startMs).coerceAtLeast(0L)
+    val splitSrcOffset = (splitRelMs * track.speed).toLong()
     val splitSrcMs = (track.trimStartMs + splitSrcOffset).coerceIn(track.trimStartMs + 50L, track.trimEndMs - 50L)
-    val firstHalf = track.copy(trimEndMs = splitSrcMs, timelineLane = lane)
+
+    val sortedEnv = track.volumeEnvelope.sortedBy { it.timeMs }
+    val splitVol = sortedEnv.lastOrNull { it.timeMs <= splitRelMs }?.volume ?: track.volume
+    val firstEnv = if (sortedEnv.isEmpty()) emptyList() else buildList {
+      addAll(sortedEnv.filter { it.timeMs < splitRelMs })
+      add(VolumeKeyframe(timeMs = splitRelMs, volume = splitVol))
+    }
+    val secondEnv = if (sortedEnv.isEmpty()) emptyList() else buildList {
+      add(VolumeKeyframe(timeMs = 0L, volume = splitVol))
+      addAll(sortedEnv.filter { it.timeMs > splitRelMs }.map { it.copy(id = UUID.randomUUID().toString(), timeMs = it.timeMs - splitRelMs) })
+    }
+
+    val firstHalf = track.copy(
+      trimEndMs = splitSrcMs,
+      timelineLane = lane,
+      volumeEnvelope = firstEnv,
+    )
     val secondHalf = track.copy(
       id = UUID.randomUUID().toString(),
       name = "${track.name} (2)",
       timelineLane = lane,
       startMs = t,
       trimStartMs = splitSrcMs,
+      volumeEnvelope = secondEnv,
     )
     commitProject { proj ->
       proj.copy(audioTracks = proj.audioTracks.flatMap { if (it.id == trackId) listOf(firstHalf, secondHalf) else listOf(it) })
     }
     selectAudioTrack(secondHalf.id)
+    _uiState.update { it.copy(statusBannerMessage = "Split audio at ${"%.1f".format(t / 1000f)}s") }
   }
 
   fun extendSelectedElement(deltaMs: Long = 2000L) {
     val elId = _uiState.value.selectedElementId
     if (elId != null) {
       val el = _uiState.value.project.elements.firstOrNull { it.id == elId } ?: return
-      if (el.locked) return
+      if (el.locked) {
+        _uiState.update { it.copy(statusBannerMessage = "Layer is locked. Unlock to extend.") }
+        return
+      }
       val newEnd = (el.endMs + deltaMs).coerceIn(el.startMs + 200L, MAX_PROJECT_DURATION_MS)
       commitProject(recordUndo = true) { proj ->
         proj.copy(elements = proj.elements.map { if (it.id == elId) it.copy(endMs = newEnd) else it })
       }
+      _uiState.update { it.copy(statusBannerMessage = "Extended to ${"%.1f".format(newEnd / 1000f)}s") }
       return
     }
-    val audioId = _uiState.value.selectedAudioTrackId ?: return
+    val audioId = _uiState.value.selectedAudioTrackId ?: run {
+      _uiState.update { it.copy(statusBannerMessage = "Select a clip first") }
+      return
+    }
     val tr = _uiState.value.project.audioTracks.firstOrNull { it.id == audioId } ?: return
     val newTrimEnd = (tr.trimEndMs + (deltaMs * tr.speed).toLong()).coerceIn(tr.trimStartMs + 200L, tr.durationMs)
-    trimAudioTrack(audioId, tr.startMs, tr.trimStartMs, newTrimEnd)
+    if (newTrimEnd == tr.trimEndMs && deltaMs > 0L) {
+      _uiState.update { it.copy(statusBannerMessage = "Reached end of audio clip") }
+      return
+    }
+    trimAudioTrack(audioId, tr.startMs, tr.trimStartMs, newTrimEnd, recordUndo = true)
+    _uiState.update { it.copy(statusBannerMessage = "Extended audio") }
   }
 
   fun duplicateSelected() {
@@ -2817,6 +2990,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   fun deleteSelectedElement() {
     val id = _uiState.value.selectedElementId ?: return
+    val el = _uiState.value.project.elements.firstOrNull { it.id == id } ?: return
+    if (el.locked) {
+      _uiState.update { it.copy(statusBannerMessage = "Layer is locked. Unlock to delete.") }
+      return
+    }
     commitProject { proj ->
       val cleanedGroups = proj.timelineGroups.mapNotNull { g ->
         val nextE = g.elementIds.filterNot { it == id }
@@ -2828,6 +3006,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       )
     }
     selectElement(_uiState.value.project.elements.firstOrNull()?.id)
+    _uiState.update { it.copy(statusBannerMessage = "Deleted: ${el.name}") }
   }
 
   fun deleteTimelineVisualLane(laneIdx: Int) {
@@ -2956,7 +3135,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val elId = _uiState.value.selectedElementId
     if (elId != null) {
       val el = _uiState.value.project.elements.firstOrNull { it.id == elId } ?: return
-      if (el.locked) return
+      if (el.locked) {
+        _uiState.update { it.copy(statusBannerMessage = "Layer is locked.") }
+        return
+      }
       val span = (el.endMs - el.startMs).coerceAtLeast(200L)
       val nextEnd = if (safeStart < el.endMs - 200L) el.endMs else (safeStart + span).coerceAtMost(MAX_PROJECT_DURATION_MS)
       updateElementTiming(elId, safeStart, nextEnd, recordUndo = true)
@@ -2970,7 +3152,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val elId = _uiState.value.selectedElementId
     if (elId != null) {
       val el = _uiState.value.project.elements.firstOrNull { it.id == elId } ?: return
-      if (el.locked) return
+      if (el.locked) {
+        _uiState.update { it.copy(statusBannerMessage = "Layer is locked.") }
+        return
+      }
       val safeEnd = newEndMs.coerceIn(el.startMs + 200L, MAX_PROJECT_DURATION_MS)
       updateElementTiming(elId, el.startMs, safeEnd, recordUndo = true)
       return
@@ -2979,7 +3164,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val tr = _uiState.value.project.audioTracks.firstOrNull { it.id == audioId } ?: return
     val desiredDurationMs = (newEndMs - tr.startMs).coerceAtLeast(200L)
     val newTrimEnd = (tr.trimStartMs + (desiredDurationMs * tr.speed).toLong()).coerceIn(tr.trimStartMs + 200L, tr.durationMs)
-    trimAudioTrack(audioId, tr.startMs, tr.trimStartMs, newTrimEnd)
+    trimAudioTrack(audioId, tr.startMs, tr.trimStartMs, newTrimEnd, recordUndo = true)
   }
 
   private fun shiftElementKeyframes(el: StageElement, deltaMs: Long): StageElement {
@@ -3005,7 +3190,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val elId = _uiState.value.selectedElementId
     if (elId != null) {
       val el = _uiState.value.project.elements.firstOrNull { it.id == elId } ?: return
-      if (el.locked) return
+      if (el.locked) {
+        _uiState.update { it.copy(statusBannerMessage = "Layer is locked.") }
+        return
+      }
       val span = (el.endMs - el.startMs).coerceAtLeast(200L)
       val newStart = (el.startMs + deltaMs).coerceIn(0L, MAX_PROJECT_DURATION_MS - span)
       updateElementTiming(elId, newStart, newStart + span, recordUndo = true)
@@ -3021,7 +3209,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val elId = _uiState.value.selectedElementId
     if (elId != null) {
       val el = _uiState.value.project.elements.firstOrNull { it.id == elId } ?: return
-      if (el.locked) return
+      if (el.locked) {
+        _uiState.update { it.copy(statusBannerMessage = "Layer is locked.") }
+        return
+      }
       val newEnd = (el.endMs + deltaMs).coerceIn(el.startMs + 200L, MAX_PROJECT_DURATION_MS)
       updateElementTiming(elId, el.startMs, newEnd, recordUndo = true)
       return
@@ -3029,7 +3220,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val audioId = _uiState.value.selectedAudioTrackId ?: return
     val tr = _uiState.value.project.audioTracks.firstOrNull { it.id == audioId } ?: return
     val newTrimEnd = (tr.trimEndMs + (deltaMs * tr.speed).toLong()).coerceIn(tr.trimStartMs + 200L, tr.durationMs)
-    trimAudioTrack(audioId, tr.startMs, tr.trimStartMs, newTrimEnd)
+    trimAudioTrack(audioId, tr.startMs, tr.trimStartMs, newTrimEnd, recordUndo = true)
   }
 
   fun snapSelectedClipStartToPlayhead() {
@@ -3037,7 +3228,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val elId = _uiState.value.selectedElementId
     if (elId != null) {
       val el = _uiState.value.project.elements.firstOrNull { it.id == elId } ?: return
-      if (el.locked) return
+      if (el.locked) {
+        _uiState.update { it.copy(statusBannerMessage = "Layer is locked.") }
+        return
+      }
       val span = (el.endMs - el.startMs).coerceAtLeast(200L)
       updateElementTiming(elId, t, (t + span).coerceAtMost(MAX_PROJECT_DURATION_MS), recordUndo = true)
       return
@@ -3048,10 +3242,29 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
   fun snapSelectedClipEndToPlayhead() {
     val t = _uiState.value.playheadMs
-    val elId = _uiState.value.selectedElementId ?: return
-    val el = _uiState.value.project.elements.firstOrNull { it.id == elId } ?: return
-    if (el.locked || t < el.startMs + 200L) return
-    updateElementTiming(elId, el.startMs, t, recordUndo = true)
+    val elId = _uiState.value.selectedElementId
+    if (elId != null) {
+      val el = _uiState.value.project.elements.firstOrNull { it.id == elId } ?: return
+      if (el.locked) {
+        _uiState.update { it.copy(statusBannerMessage = "Layer is locked.") }
+        return
+      }
+      if (t < el.startMs + 200L) {
+        _uiState.update { it.copy(statusBannerMessage = "Playhead must be after clip start") }
+        return
+      }
+      updateElementTiming(elId, el.startMs, t, recordUndo = true)
+      return
+    }
+    val audioId = _uiState.value.selectedAudioTrackId ?: return
+    val tr = _uiState.value.project.audioTracks.firstOrNull { it.id == audioId } ?: return
+    if (t < tr.startMs + 200L) {
+      _uiState.update { it.copy(statusBannerMessage = "Playhead must be after audio start") }
+      return
+    }
+    val desiredDurationMs = t - tr.startMs
+    val newTrimEnd = (tr.trimStartMs + (desiredDurationMs * tr.speed).toLong()).coerceIn(tr.trimStartMs + 200L, tr.durationMs)
+    trimAudioTrack(audioId, tr.startMs, tr.trimStartMs, newTrimEnd, recordUndo = true)
   }
 
   fun trimAudioTrack(
@@ -3059,8 +3272,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     newStartMs: Long,
     newTrimStartMs: Long,
     newTrimEndMs: Long,
+    recordUndo: Boolean = false,
   ) {
-    commitProject(recordUndo = false) { proj ->
+    commitProject(recordUndo = recordUndo) { proj ->
       proj.copy(
         audioTracks = proj.audioTracks.map { tr ->
           if (tr.id != trackId) tr else {
@@ -3312,6 +3526,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
       )
     }
     selectAudioTrack(_uiState.value.project.audioTracks.firstOrNull()?.id)
+    _uiState.update { it.copy(statusBannerMessage = "Audio clip deleted") }
   }
 
   fun deleteTimelineAudioLane(audioLaneIdx: Int) {
@@ -3802,15 +4017,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun copySelectedElement() {
-    val selId = _uiState.value.selectedElementId ?: return
+    val selId = _uiState.value.selectedElementId ?: run {
+      _uiState.update { it.copy(statusBannerMessage = "Select a clip first") }
+      return
+    }
     val el = _uiState.value.project.elements.firstOrNull { it.id == selId } ?: return
     com.example.studio.data.StudioClipboard.copyStageElement(el)
     _uiState.update { it.copy(statusBannerMessage = "Copied: ${el.name}") }
   }
 
   fun cutSelectedElement() {
-    val selId = _uiState.value.selectedElementId ?: return
+    val selId = _uiState.value.selectedElementId ?: run {
+      _uiState.update { it.copy(statusBannerMessage = "Select a clip first") }
+      return
+    }
     val el = _uiState.value.project.elements.firstOrNull { it.id == selId } ?: return
+    if (el.locked) {
+      _uiState.update { it.copy(statusBannerMessage = "Layer is locked. Unlock to cut.") }
+      return
+    }
     com.example.studio.data.StudioClipboard.copyStageElement(el)
     deleteSelectedElement()
     _uiState.update { it.copy(statusBannerMessage = "Cut: ${el.name}") }
@@ -3827,7 +4052,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
     commitProject(recordUndo = true) { proj ->
       val maxZ = proj.elements.filter { it.type != StageElementType.BACKGROUND }.maxOfOrNull { it.zOrder } ?: 0
-      proj.copy(elements = proj.elements + pasted.copy(zOrder = maxZ + 1))
+      proj.copy(elements = proj.elements + pasted.copy(zOrder = maxZ + 1, timelineLane = -1))
     }
     _uiState.update { it.copy(selectedElementId = newId, statusBannerMessage = "Pasted: ${pasted.name}") }
   }

@@ -1356,7 +1356,7 @@ private fun ClipPillAction(
     shape = RoundedCornerShape(99.dp),
     color = StudioSurfaceElevated,
     modifier = m
-      .height(26.dp)
+      .height(28.dp)
       .alpha(if (enabled) 1f else 0.45f)
       .border(1.dp, tint.copy(alpha = 0.62f), RoundedCornerShape(99.dp))
       .clip(RoundedCornerShape(99.dp))
@@ -1458,12 +1458,13 @@ private fun MultiClipElementLane(
       },
   ) {
     elements.forEachIndexed { idx, element ->
+      androidx.compose.runtime.key(element.id) {
       val accent = elementTrackColor(element.type)
       val isSelected = element.id == selectedElementId
       val startDp = ((element.startMs / 1000f) * pxPerSec).dp
       val widthDp = (((element.endMs - element.startMs).coerceAtLeast(250L) / 1000f) * pxPerSec).coerceAtLeast(38f).dp
-      var isHoldingMove by remember { mutableStateOf(false) }
-      var accumDragY by remember { mutableFloatStateOf(0f) }
+      var isHoldingMove by remember(element.id) { mutableStateOf(false) }
+      var accumDragY by remember(element.id) { mutableFloatStateOf(0f) }
 
       val latestStartMs by rememberUpdatedState(element.startMs)
       val latestEndMs by rememberUpdatedState(element.endMs)
@@ -1662,6 +1663,7 @@ private fun MultiClipElementLane(
           onSelectKeyframe(element.id, kf.timeMs)
         }
       }
+      }
     }
   }
 
@@ -1697,11 +1699,12 @@ private fun MultiClipAudioLane(
       },
   ) {
     tracks.forEach { track ->
+      androidx.compose.runtime.key(track.id) {
       val isSelected = track.id == selectedAudioId
       val startDp = ((track.startMs / 1000f) * pxPerSec).dp
       val widthDp = ((track.effectiveDurationMs.coerceAtLeast(300L) / 1000f) * pxPerSec).coerceAtLeast(38f).dp
-      var isHoldingMove by remember { mutableStateOf(false) }
-      var accumDragY by remember { mutableFloatStateOf(0f) }
+      var isHoldingMove by remember(track.id) { mutableStateOf(false) }
+      var accumDragY by remember(track.id) { mutableFloatStateOf(0f) }
 
       val latestStartMs by rememberUpdatedState(track.startMs)
       val latestTrimStartMs by rememberUpdatedState(track.trimStartMs)
@@ -1840,6 +1843,7 @@ private fun MultiClipAudioLane(
               .background(StudioVoid.copy(alpha = 0.8f)),
           )
         }
+      }
       }
     }
   }
