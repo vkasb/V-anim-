@@ -420,6 +420,8 @@ data class CustomBoneAttachment(
   val visible: Boolean = true,
   val swayAmountDeg: Float = 0f,
   val swaySpeed: Float = 1.0f,
+  val parentCustomBoneId: String? = null,
+  val attachToParentEnd: Boolean = false,
 ) {
   fun hasCustomPng(): Boolean = !imagePath.isNullOrBlank()
 }
@@ -485,6 +487,8 @@ data class CharacterViewData(
   val boneYOffsets: Map<BoneId, Float> = emptyMap(),
   val boneScales: Map<BoneId, Float> = emptyMap(),
   val boneRotations: Map<BoneId, Float> = emptyMap(),
+  val extraBoneXOffsets: Map<String, Float> = emptyMap(),
+  val extraBoneYOffsets: Map<String, Float> = emptyMap(),
   val extraBoneScales: Map<String, Float> = emptyMap(),
   val extraBoneRotations: Map<String, Float> = emptyMap(),
   val useCreatorExactRig: Boolean = false,
@@ -510,6 +514,8 @@ data class CustomCharacterTemplate(
   val boneYOffsets: Map<BoneId, Float> = emptyMap(),
   val boneScales: Map<BoneId, Float> = emptyMap(),
   val boneRotations: Map<BoneId, Float> = emptyMap(),
+  val extraBoneXOffsets: Map<String, Float> = emptyMap(),
+  val extraBoneYOffsets: Map<String, Float> = emptyMap(),
   val extraBoneScales: Map<String, Float> = emptyMap(),
   val extraBoneRotations: Map<String, Float> = emptyMap(),
   val useCreatorExactRig: Boolean = false,
@@ -548,6 +554,8 @@ data class CustomCharacterTemplate(
       boneYOffsets = boneYOffsets,
       boneScales = boneScales,
       boneRotations = boneRotations,
+      extraBoneXOffsets = extraBoneXOffsets,
+      extraBoneYOffsets = extraBoneYOffsets,
       extraBoneScales = extraBoneScales,
       extraBoneRotations = extraBoneRotations,
       useCreatorExactRig = useCreatorExactRig,
@@ -568,6 +576,11 @@ data class CustomCharacterTemplate(
         boneYOffsets = data.boneYOffsets,
         boneScales = data.boneScales,
         boneRotations = data.boneRotations,
+        extraBoneXOffsets = data.extraBoneXOffsets,
+        extraBoneYOffsets = data.extraBoneYOffsets,
+        extraBoneScales = data.extraBoneScales,
+        extraBoneRotations = data.extraBoneRotations,
+        useCreatorExactRig = data.useCreatorExactRig,
         customBones = data.customBones,
         customRig = data.customRig,
         frontViewData = nextFront,
@@ -601,6 +614,7 @@ data class CustomCharacterTemplate(
       )
     }
     val exactRig = vd.useCreatorExactRig || useCreatorExactRig ||
+      vd.extraBoneXOffsets.isNotEmpty() || vd.extraBoneYOffsets.isNotEmpty() ||
       vd.extraBoneScales.isNotEmpty() || vd.extraBoneRotations.isNotEmpty() ||
       vd.parts.any { it.hasCustomPng() }
     return base.copy(
@@ -611,6 +625,8 @@ data class CustomCharacterTemplate(
       customBoneYOffsets = vd.boneYOffsets,
       customBoneScales = vd.boneScales,
       customBoneRotations = vd.boneRotations,
+      customExtraBoneXOffsets = vd.extraBoneXOffsets,
+      customExtraBoneYOffsets = vd.extraBoneYOffsets,
       customExtraBoneScales = vd.extraBoneScales,
       customExtraBoneRotations = vd.extraBoneRotations,
       useCreatorExactRig = exactRig,
@@ -1470,6 +1486,8 @@ data class CharacterRigStyle(
   val customBoneYOffsets: Map<BoneId, Float> = emptyMap(),
   val customBoneScales: Map<BoneId, Float> = emptyMap(),
   val customBoneRotations: Map<BoneId, Float> = emptyMap(),
+  val customExtraBoneXOffsets: Map<String, Float> = emptyMap(),
+  val customExtraBoneYOffsets: Map<String, Float> = emptyMap(),
   val customExtraBoneScales: Map<String, Float> = emptyMap(),
   val customExtraBoneRotations: Map<String, Float> = emptyMap(),
   val useCreatorExactRig: Boolean = false,
@@ -1480,6 +1498,7 @@ data class CharacterRigStyle(
   val isFrontView: Boolean = false,
   val artStyle: CharacterArtStyle = CharacterArtStyle.COMIC_CLASSIC,
   val faceStyle: FaceStyle = FaceStyle.DEFAULT_CARTOON,
+  val showOutline: Boolean = true,
 ) {
   fun hasCustomPartOverrides(): Boolean =
     customParts.any { it.hasCustomPng() || !it.visible } || customHideUnassignedBase || (customRig?.isActive() == true)
@@ -1631,6 +1650,7 @@ enum class BottomSubTool(val label: String, val category: BottomMenuCategory) {
   LEG_ACTIONS("Legs", BottomMenuCategory.ANIMATE),
   IK_POSE("IK Pose", BottomMenuCategory.ANIMATE),
   FACE_BLINK("Face", BottomMenuCategory.ANIMATE),
+  LOOK_WARDROBE("Look", BottomMenuCategory.ANIMATE),
   ATTACH_LINK("Link", BottomMenuCategory.ANIMATE),
 
   // Editor FX

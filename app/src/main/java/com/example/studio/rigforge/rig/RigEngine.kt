@@ -284,20 +284,11 @@ object RigEngine {
             else -> 0f
         }.coerceIn(0f, 1f)
         return when (anim) {
-            PreviewAnim.IDLE -> {
-                val breathe = sin(w * 0.45f)
-                val wingFlap = if (category == StudioCategory.BIRD) sin(w * 0.7f) * 8f else 0f
-                AnimPose(
-                    rootBobYNorm = breathe * 0.005f,
-                    boneDeltaDeg = mapOf(
-                        BoneId.TORSO to breathe * 1.4f,
-                        BoneId.HEAD to -breathe * 1.8f,
-                        BoneId.UPPER_ARM_L to breathe * 2.2f + wingFlap,
-                        BoneId.UPPER_ARM_R to -breathe * 2.2f - wingFlap,
-                    ),
-                    blinkAmount = blink,
-                )
-            }
+            PreviewAnim.IDLE -> AnimPose(
+                rootBobYNorm = 0f,
+                boneDeltaDeg = emptyMap(),
+                blinkAmount = blink,
+            )
 
             PreviewAnim.WALK -> {
                 val cyc = sin(w * 0.95f)

@@ -287,7 +287,7 @@ private fun CharacterDockContent(
 
             HorizontalDivider(color = StudioOutline.copy(alpha = 0.5f), thickness = 1.dp)
 
-            // Row 3: Single Clean Action Strip (NO duplicates!) — Draw, PNG, Flip, Show/Hide, Delete, Reset
+            // Row 3: Single Clean Action Strip (NO duplicates!) — PNG, Flip, Show/Hide, Delete, Reset
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -295,26 +295,6 @@ private fun CharacterDockContent(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Surface(
-                    onClick = { viewModel.openDrawStudio(selectedCb?.id) },
-                    shape = RoundedCornerShape(10.dp),
-                    color = StatusEmerald.copy(alpha = 0.18f),
-                    border = BorderStroke(1.dp, StatusEmerald),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("action_draw_layer_button"),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                    ) {
-                        Icon(Icons.Filled.Brush, contentDescription = "Draw on Layer", tint = StatusEmerald, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Draw", color = StatusEmerald, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
                 Surface(
                     onClick = {
                         if (selectedCb != null) {

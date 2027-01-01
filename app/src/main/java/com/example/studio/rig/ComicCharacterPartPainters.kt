@@ -58,6 +58,7 @@ object ComicCharacterPartPainters {
     artStyle: CharacterArtStyle,
     seed: Float = 1f,
   ) {
+    if (outlinePaint.alpha == 0 || outlinePaint.strokeWidth <= 0f) return
     when (artStyle) {
       CharacterArtStyle.HAND_DRAWN_SKETCH -> {
         val primary = Paint(outlinePaint).apply {
@@ -1184,6 +1185,7 @@ object ComicCharacterPartPainters {
     fillPaint: Paint,
     outlinePaint: Paint,
     highlightPaint: Paint,
+    featureInkPaint: Paint = outlinePaint,
   ) {
     val len = hypot(head.endX - head.startX, head.endY - head.startY).coerceAtLeast(10f)
     val ang = atan2(head.endY - head.startY, head.endX - head.startX) * (180f / PI.toFloat())
@@ -1546,16 +1548,16 @@ object ComicCharacterPartPainters {
     val dotR = headRx * if (isKid) 0.128f else 0.102f
 
     if (rig.isBlinking) {
-      val blinkP = Paint(outlinePaint).apply { strokeWidth = (outlinePaint.strokeWidth * 1.15f) }
+      val blinkP = Paint(featureInkPaint).apply { strokeWidth = (featureInkPaint.strokeWidth * 1.15f) }
       canvas.drawArc(RectF(leftEyeX - dotR * 1.25f, eyeY - dotR * 0.4f, leftEyeX + dotR * 1.25f, eyeY + dotR * 0.9f), 15f, 150f, false, blinkP)
       canvas.drawArc(RectF(rightEyeX - dotR * 1.35f, eyeY - dotR * 0.4f, rightEyeX + dotR * 1.35f, eyeY + dotR * 0.9f), 15f, 150f, false, blinkP)
     } else if (rig.expression == FacialExpression.SURPRISED) {
       // Wide shocked comic eyes for SHOCKED / SURPRISED
       fillPaint.color = Color.argb(alphaInt, 255, 255, 255)
       canvas.drawCircle(leftEyeX, eyeY, dotR * 1.38f, fillPaint)
-      canvas.drawCircle(leftEyeX, eyeY, dotR * 1.38f, outlinePaint)
+      canvas.drawCircle(leftEyeX, eyeY, dotR * 1.38f, featureInkPaint)
       canvas.drawCircle(rightEyeX, eyeY, dotR * 1.52f, fillPaint)
-      canvas.drawCircle(rightEyeX, eyeY, dotR * 1.52f, outlinePaint)
+      canvas.drawCircle(rightEyeX, eyeY, dotR * 1.52f, featureInkPaint)
       fillPaint.color = Color.argb(alphaInt, 16, 18, 24)
       canvas.drawCircle(leftEyeX + if (rig.isFrontView) 0f else dotR * 0.15f, eyeY, dotR * 0.65f, fillPaint)
       canvas.drawCircle(rightEyeX + if (rig.isFrontView) 0f else dotR * 0.15f, eyeY, dotR * 0.72f, fillPaint)
@@ -1586,7 +1588,7 @@ object ComicCharacterPartPainters {
           canvas.drawCircle(rightEyeX, eyeY, dotR * 0.78f, fillPaint)
         }
         FaceStyle.HAND_DRAWN -> {
-          val inkP = Paint(outlinePaint).apply { strokeWidth = (outlinePaint.strokeWidth * 0.9f).coerceAtLeast(1.2f) }
+          val inkP = Paint(featureInkPaint).apply { strokeWidth = (featureInkPaint.strokeWidth * 0.9f).coerceAtLeast(1.2f) }
           listOf(leftEyeX, rightEyeX).forEachIndexed { idx, ex ->
             val p = Path().apply {
               addOval(RectF(ex - dotR * 1.05f, eyeY - dotR * 1.2f, ex + dotR * 1.05f, eyeY + dotR * 1.2f), Path.Direction.CW)
@@ -1601,7 +1603,7 @@ object ComicCharacterPartPainters {
         FaceStyle.ANIME_EYES -> {
           val ew = dotR * 1.72f
           val eh = dotR * 1.88f
-          val lashP = Paint(outlinePaint).apply { strokeWidth = (outlinePaint.strokeWidth * 1.65f).coerceAtLeast(2.2f); strokeCap = Paint.Cap.ROUND }
+          val lashP = Paint(featureInkPaint).apply { strokeWidth = (featureInkPaint.strokeWidth * 1.65f).coerceAtLeast(2.2f); strokeCap = Paint.Cap.ROUND }
           listOf(leftEyeX, rightEyeX).forEach { ex ->
             val sclera = RectF(ex - ew * 0.85f, eyeY - eh * 0.78f, ex + ew * 0.85f, eyeY + eh * 0.82f)
             fillPaint.color = Color.argb(alphaInt, 255, 255, 255)
@@ -1647,7 +1649,7 @@ object ComicCharacterPartPainters {
         FaceStyle.BOLD_COMIC -> {
           val ew = dotR * 1.56f
           val eh = dotR * 1.44f
-          val boldP = Paint(outlinePaint).apply { strokeWidth = (outlinePaint.strokeWidth * 1.35f).coerceAtLeast(1.8f) }
+          val boldP = Paint(featureInkPaint).apply { strokeWidth = (featureInkPaint.strokeWidth * 1.35f).coerceAtLeast(1.8f) }
           listOf(leftEyeX, rightEyeX).forEach { ex ->
             val eRect = RectF(ex - ew * 0.86f, eyeY - eh * 0.72f, ex + ew * 0.86f, eyeY + eh * 0.76f)
             fillPaint.color = Color.argb(alphaInt, 255, 255, 255)
@@ -1697,8 +1699,8 @@ object ComicCharacterPartPainters {
       canvas.drawLine(glL.left + 5f, glL.top + 6f, glL.left + 12f, glL.top + 14f, highlightPaint)
       canvas.drawLine(glR.left + 5f, glR.top + 6f, glR.left + 12f, glR.top + 14f, highlightPaint)
     } else if (style.hasGlasses) {
-      val wire = Paint(outlinePaint).apply {
-        strokeWidth = (outlinePaint.strokeWidth * 0.85f)
+      val wire = Paint(featureInkPaint).apply {
+        strokeWidth = (featureInkPaint.strokeWidth * 0.85f)
         color = Color.argb(alphaInt, 36, 44, 62)
       }
       canvas.drawCircle(leftEyeX, eyeY, dotR * 2.0f, wire)
@@ -1727,7 +1729,7 @@ object ComicCharacterPartPainters {
         FaceStyle.STICKMAN_SIMPLE -> 0.92f
         else -> 1.24f
       }
-      val browPaint = Paint(outlinePaint).apply { strokeWidth = outlinePaint.strokeWidth * browWidthMult }
+      val browPaint = Paint(featureInkPaint).apply { strokeWidth = featureInkPaint.strokeWidth * browWidthMult }
       val browL = Path().apply {
         moveTo(leftEyeX - dotR * 1.45f, browY - browTilt * 0.6f)
         quadTo(leftEyeX, browY - browArch + browTilt * 0.1f, leftEyeX + dotR * 1.45f, browY + browTilt)
@@ -1749,7 +1751,7 @@ object ComicCharacterPartPainters {
         canvas.drawOval(RectF(nx - headRx * 0.07f, eyeY + headRy * 0.14f, nx + headRx * 0.07f, eyeY + headRy * 0.24f), fillPaint)
       } else if (faceStyle == FaceStyle.ANIME_EYES || faceStyle == FaceStyle.CHIBI_KAWAII) {
         val nx = if (rig.isFrontView) 0f else headRx * 0.27f
-        canvas.drawLine(nx, eyeY + headRy * 0.14f, nx + (if (rig.isFrontView) 0f else headRx * 0.06f), eyeY + headRy * 0.22f, outlinePaint)
+        canvas.drawLine(nx, eyeY + headRy * 0.14f, nx + (if (rig.isFrontView) 0f else headRx * 0.06f), eyeY + headRy * 0.22f, featureInkPaint)
       } else {
         val nosePath = if (rig.isFrontView) {
           Path().apply {
@@ -1762,7 +1764,7 @@ object ComicCharacterPartPainters {
             quadTo(headRx * 0.48f, eyeY + headRy * 0.22f, headRx * 0.25f, eyeY + headRy * 0.28f)
           }
         }
-        drawArtOutline(canvas, nosePath, outlinePaint, if (faceStyle == FaceStyle.HAND_DRAWN) CharacterArtStyle.HAND_DRAWN_SKETCH else style.artStyle, seed = 7.4f)
+        drawArtOutline(canvas, nosePath, featureInkPaint, if (faceStyle == FaceStyle.HAND_DRAWN) CharacterArtStyle.HAND_DRAWN_SKETCH else style.artStyle, seed = 7.4f)
       }
     }
 
@@ -1796,31 +1798,31 @@ object ComicCharacterPartPainters {
               quadTo(mouthX - mouthW * 0.42f, mouthY + headRy * 0.16f, mouthX, mouthY)
               quadTo(mouthX + mouthW * 0.42f, mouthY + headRy * 0.16f, mouthX + mouthW * 0.85f, mouthY - headRy * 0.02f)
             }
-            canvas.drawPath(catSmile, outlinePaint)
+            canvas.drawPath(catSmile, featureInkPaint)
           } else {
-            canvas.drawArc(RectF(mouthX - mouthW, mouthY - mouthW * 0.45f, mouthX + mouthW, mouthY + mouthW * 0.55f), 10f, 160f, false, outlinePaint)
+            canvas.drawArc(RectF(mouthX - mouthW, mouthY - mouthW * 0.45f, mouthX + mouthW, mouthY + mouthW * 0.55f), 10f, 160f, false, featureInkPaint)
           }
         }
-        FacialExpression.SAD, FacialExpression.ANGRY -> canvas.drawArc(RectF(mouthX - mouthW, mouthY, mouthX + mouthW, mouthY + mouthW * 0.72f), 200f, 140f, false, outlinePaint)
+        FacialExpression.SAD, FacialExpression.ANGRY -> canvas.drawArc(RectF(mouthX - mouthW, mouthY, mouthX + mouthW, mouthY + mouthW * 0.72f), 200f, 140f, false, featureInkPaint)
         else -> {
           if (faceStyle == FaceStyle.MINIMAL_FLAT) {
-            canvas.drawLine(mouthX - mouthW * 0.48f, mouthY, mouthX + mouthW * 0.48f, mouthY, outlinePaint)
+            canvas.drawLine(mouthX - mouthW * 0.48f, mouthY, mouthX + mouthW * 0.48f, mouthY, featureInkPaint)
           } else if (faceStyle == FaceStyle.CHIBI_KAWAII) {
             val wSmile = Path().apply {
               moveTo(mouthX - mouthW * 0.62f, mouthY)
               quadTo(mouthX - mouthW * 0.31f, mouthY + headRy * 0.10f, mouthX, mouthY)
               quadTo(mouthX + mouthW * 0.31f, mouthY + headRy * 0.10f, mouthX + mouthW * 0.62f, mouthY)
             }
-            canvas.drawPath(wSmile, outlinePaint)
+            canvas.drawPath(wSmile, featureInkPaint)
           } else if (faceStyle == FaceStyle.HAND_DRAWN) {
             val mp = Path().apply {
               addArc(RectF(mouthX - mouthW * 0.72f, mouthY - headRy * 0.045f, mouthX + mouthW * 0.72f, mouthY + headRy * 0.055f), 15f, 150f)
             }
-            drawArtOutline(canvas, mp, outlinePaint, CharacterArtStyle.HAND_DRAWN_SKETCH, seed = 8.9f)
+            drawArtOutline(canvas, mp, featureInkPaint, CharacterArtStyle.HAND_DRAWN_SKETCH, seed = 8.9f)
           } else if (isTribeStick) {
-            canvas.drawArc(RectF(mouthX - mouthW * 0.78f, mouthY - headRy * 0.14f, mouthX + mouthW * 0.78f, mouthY + headRy * 0.11f), 14f, 152f, false, outlinePaint)
+            canvas.drawArc(RectF(mouthX - mouthW * 0.78f, mouthY - headRy * 0.14f, mouthX + mouthW * 0.78f, mouthY + headRy * 0.11f), 14f, 152f, false, featureInkPaint)
           } else {
-            canvas.drawArc(RectF(mouthX - mouthW * 0.72f, mouthY - headRy * 0.045f, mouthX + mouthW * 0.72f, mouthY + headRy * 0.055f), 15f, 150f, false, outlinePaint)
+            canvas.drawArc(RectF(mouthX - mouthW * 0.72f, mouthY - headRy * 0.045f, mouthX + mouthW * 0.72f, mouthY + headRy * 0.055f), 15f, 150f, false, featureInkPaint)
           }
         }
       }
@@ -1828,7 +1830,7 @@ object ComicCharacterPartPainters {
         fillPaint.color = Color.argb(alphaInt, 125, 26, 38)
         val rect = RectF(mouthX - mouthW * 0.68f, mouthY - headRy * 0.06f, mouthX + mouthW * 0.68f, mouthY + headRy * 0.11f)
         canvas.drawOval(rect, fillPaint)
-        canvas.drawOval(rect, outlinePaint)
+        canvas.drawOval(rect, featureInkPaint)
       }
       MouthShape.WIDE_OPEN -> {
         fillPaint.color = Color.argb(alphaInt, 132, 22, 36)
@@ -1839,19 +1841,19 @@ object ComicCharacterPartPainters {
         canvas.drawArc(RectF(rect.left + rect.width() * 0.15f, rect.top, rect.right - rect.width() * 0.15f, rect.top + rect.height() * 0.45f), 0f, 180f, true, fillPaint)
         fillPaint.color = Color.argb(alphaInt, 235, 95, 110)
         canvas.drawArc(RectF(rect.left + rect.width() * 0.2f, rect.top + rect.height() * 0.45f, rect.right - rect.width() * 0.2f, rect.bottom), 180f, 180f, true, fillPaint)
-        canvas.drawOval(rect, outlinePaint)
+        canvas.drawOval(rect, featureInkPaint)
       }
       MouthShape.ROUND_O -> {
         fillPaint.color = Color.argb(alphaInt, 112, 20, 32)
         val r = headRy * 0.125f
         canvas.drawCircle(mouthX, mouthY + r * 0.15f, r, fillPaint)
-        canvas.drawCircle(mouthX, mouthY + r * 0.15f, r, outlinePaint)
+        canvas.drawCircle(mouthX, mouthY + r * 0.15f, r, featureInkPaint)
       }
       MouthShape.SMILE_E -> {
         fillPaint.color = Color.argb(alphaInt, 250, 250, 252)
         val rect = RectF(mouthX - mouthW * 0.9f, mouthY - headRy * 0.05f, mouthX + mouthW * 0.9f, mouthY + headRy * 0.13f)
         canvas.drawRoundRect(rect, 8f, 8f, fillPaint)
-        canvas.drawRoundRect(rect, 8f, 8f, outlinePaint)
+        canvas.drawRoundRect(rect, 8f, 8f, featureInkPaint)
       }
     }
 

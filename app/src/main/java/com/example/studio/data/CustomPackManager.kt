@@ -246,6 +246,8 @@ object CustomPackManager {
           put("id", cb.id)
           put("name", cb.name)
           put("parentBone", cb.parentBone.name)
+          if (!cb.parentCustomBoneId.isNullOrBlank()) put("parentCustomBoneId", cb.parentCustomBoneId)
+          put("attachToParentEnd", cb.attachToParentEnd)
           put("offsetXNorm", cb.offsetXNorm.toDouble())
           put("offsetYNorm", cb.offsetYNorm.toDouble())
           put("lengthNorm", cb.lengthNorm.toDouble())
@@ -263,8 +265,14 @@ object CustomPackManager {
       )
     }
 
-    val bxObj = JSONObject().apply { vd.boneXOffsets.forEach { (k, v) -> put(k.name, v.toDouble()) } }
-    val byObj = JSONObject().apply { vd.boneYOffsets.forEach { (k, v) -> put(k.name, v.toDouble()) } }
+    val bxObj = JSONObject().apply {
+      vd.boneXOffsets.forEach { (k, v) -> put(k.name, v.toDouble()) }
+      vd.extraBoneXOffsets.forEach { (k, v) -> put(k, v.toDouble()) }
+    }
+    val byObj = JSONObject().apply {
+      vd.boneYOffsets.forEach { (k, v) -> put(k.name, v.toDouble()) }
+      vd.extraBoneYOffsets.forEach { (k, v) -> put(k, v.toDouble()) }
+    }
     val bsObj = JSONObject().apply {
       vd.boneScales.forEach { (k, v) -> put(k.name, v.toDouble()) }
       vd.extraBoneScales.forEach { (k, v) -> put(k, v.toDouble()) }
@@ -415,6 +423,8 @@ object CustomPackManager {
         visible = b.optBoolean("visible", true),
         swayAmountDeg = b.optDouble("swayAmountDeg", 0.0).toFloat(),
         swaySpeed = b.optDouble("swaySpeed", 1.0).toFloat(),
+        parentCustomBoneId = b.optString("parentCustomBoneId").takeIf { it.isNotBlank() },
+        attachToParentEnd = b.optBoolean("attachToParentEnd", false),
       )
     }
     fun readBoneFloatMap(key: String): Map<BoneId, Float> {
@@ -499,6 +509,8 @@ object CustomPackManager {
         bones = rigBones,
       )
     }
+    val extraX = readExtraBoneFloatMap("boneXOffsets")
+    val extraY = readExtraBoneFloatMap("boneYOffsets")
     val extraScales = readExtraBoneFloatMap("boneScales")
     val extraRots = readExtraBoneFloatMap("boneRotations")
     return CharacterViewData(
@@ -508,9 +520,11 @@ object CustomPackManager {
       boneYOffsets = readBoneFloatMap("boneYOffsets"),
       boneScales = readBoneFloatMap("boneScales"),
       boneRotations = readBoneFloatMap("boneRotations"),
+      extraBoneXOffsets = extraX,
+      extraBoneYOffsets = extraY,
       extraBoneScales = extraScales,
       extraBoneRotations = extraRots,
-      useCreatorExactRig = extraScales.isNotEmpty() || extraRots.isNotEmpty() || o.optInt("version", 0) >= 4,
+      useCreatorExactRig = extraX.isNotEmpty() || extraY.isNotEmpty() || extraScales.isNotEmpty() || extraRots.isNotEmpty() || o.optInt("version", 0) >= 4,
       customBones = customBones,
       customRig = importedCustomRig,
     )
@@ -652,6 +666,8 @@ object CustomPackManager {
             boneYOffsets = primaryView.boneYOffsets,
             boneScales = primaryView.boneScales,
             boneRotations = primaryView.boneRotations,
+            extraBoneXOffsets = primaryView.extraBoneXOffsets,
+            extraBoneYOffsets = primaryView.extraBoneYOffsets,
             extraBoneScales = primaryView.extraBoneScales,
             extraBoneRotations = primaryView.extraBoneRotations,
             useCreatorExactRig = isExactCreator,

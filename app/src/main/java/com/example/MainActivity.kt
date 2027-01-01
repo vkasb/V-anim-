@@ -97,12 +97,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.ViewTimeline
-import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
@@ -515,7 +512,6 @@ fun VectorAnimStudioApp(
                 StageViewport(
                   uiState = uiState,
                   vm = vm,
-                  onMicClick = ::handleMicClick,
                   modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -562,7 +558,6 @@ fun VectorAnimStudioApp(
                 StageViewport(
                   uiState = uiState,
                   vm = vm,
-                  onMicClick = ::handleMicClick,
                   modifier = Modifier
                     .fillMaxWidth()
                     .height(stageContainerH),
@@ -571,7 +566,6 @@ fun VectorAnimStudioApp(
                 StageViewport(
                   uiState = uiState,
                   vm = vm,
-                  onMicClick = ::handleMicClick,
                   modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
@@ -612,16 +606,6 @@ fun VectorAnimStudioApp(
               }
             }
           }
-      }
-
-      // 1.5 Clean Scene-by-Scene Strip (Prev | [Scene 1][Scene 2][+] | Next | Advance Timeline)
-      if (!uiState.isFullscreenPreview) {
-        SceneBySceneStrip(
-          uiState = uiState,
-          onSelectSceneMs = { vm.seekTo(it) },
-          onAddScene = { vm.addNewSceneSegment() },
-          onOpenAdvanceTimeline = { vm.selectMenuCategory(BottomMenuCategory.TIMELINE) },
-        )
       }
 
       // 2. Classic 5-Tab Bottom Bar
@@ -708,7 +692,6 @@ fun VectorAnimStudioApp(
 private fun StageViewport(
   uiState: StudioUiState,
   vm: StudioViewModel,
-  onMicClick: (VoiceEffect) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -1012,73 +995,6 @@ private fun StageViewport(
           lastEvaluatedCamera = cam
         }
       }
-
-        // Floating Mic / Mute bubbles right above each character's head (NO TTS)
-        if (!uiState.isPlaying && !uiState.isFullscreenPreview) {
-          val charStates = lastEvaluatedStates.filter { it.element.type == StageElementType.CHARACTER }
-          charStates.forEach { cs ->
-            val charTracks = uiState.project.audioTracks.filter { it.boundCharacterId == cs.element.id }
-            val hasAudio = charTracks.isNotEmpty()
-            val isMuted = hasAudio && charTracks.all { it.muted }
-            val headNormY = (cs.worldY - 0.34f * cs.worldScale).coerceIn(0.06f, 0.78f)
-            val headNormX = cs.worldX.coerceIn(0.12f, 0.88f)
-            val stageW = stageSizePx.first
-            val stageH = stageSizePx.second
-            val offsetX = ((headNormX * stageW) - 42f).roundToInt()
-            val offsetY = ((headNormY * stageH) - 22f).roundToInt()
-
-            Surface(
-              shape = RoundedCornerShape(99.dp),
-              color = if (uiState.selectedElementId == cs.element.id) {
-                StudioSurfaceElevated.copy(alpha = 0.94f)
-              } else {
-                StudioVoid.copy(alpha = 0.78f)
-              },
-              shadowElevation = 4.dp,
-              modifier = Modifier
-                .align(Alignment.TopStart)
-                .offset { IntOffset(offsetX, offsetY) }
-                .border(
-                  width = 1.dp,
-                  color = if (uiState.isRecordingMic && uiState.selectedElementId == cs.element.id) RoseAlert else CyanElectric.copy(alpha = 0.65f),
-                  shape = RoundedCornerShape(99.dp),
-                )
-                .testTag("floating_mic_bubble_${cs.element.id}"),
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp),
-              ) {
-                IconButton(
-                  onClick = {
-                    vm.selectElement(cs.element.id)
-                    onMicClick(VoiceEffect.NORMAL)
-                  },
-                  modifier = Modifier.size(34.dp).minimumInteractiveComponentSize(),
-                ) {
-                  Icon(
-                    imageVector = if (uiState.isRecordingMic && uiState.selectedElementId == cs.element.id) Icons.Default.MicOff else Icons.Default.Mic,
-                    contentDescription = "Record voice for ${cs.element.name}",
-                    tint = if (uiState.isRecordingMic && uiState.selectedElementId == cs.element.id) RoseAlert else EmeraldAudio,
-                    modifier = Modifier.size(16.dp),
-                  )
-                }
-                IconButton(
-                  onClick = { vm.toggleCharacterVoiceMute(cs.element.id) },
-                  modifier = Modifier.size(34.dp).minimumInteractiveComponentSize(),
-                ) {
-                  Icon(
-                    imageVector = if (isMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                    contentDescription = "Mute or unmute ${cs.element.name}",
-                    tint = if (isMuted) RoseAlert else if (hasAudio) AmberKeyframe else TextSecondary,
-                    modifier = Modifier.size(15.dp),
-                  )
-                }
-              }
-            }
-          }
-        }
-
         if (previewZoom != 1f || previewPan != Offset.Zero) {
           Surface(
             color = StudioSurfaceHighest.copy(alpha = 0.92f),
@@ -1598,140 +1514,6 @@ private fun StudioStageQuickDock(
   }
 }
 
-@Composable
-private fun SceneBySceneStrip(
-  uiState: StudioUiState,
-  onSelectSceneMs: (Long) -> Unit,
-  onAddScene: () -> Unit,
-  onOpenAdvanceTimeline: () -> Unit,
-) {
-  val scenes = remember(uiState.project.elements) {
-    uiState.project.elements
-      .filter { it.type == StageElementType.BACKGROUND }
-      .sortedBy { it.startMs }
-  }
-  val activeSceneIdx = remember(scenes, uiState.playheadMs) {
-    scenes.indexOfFirst { uiState.playheadMs in it.startMs..it.endMs }.takeIf { it >= 0 } ?: 0
-  }
-
-  Surface(
-    color = StudioSurfaceElevated,
-    modifier = Modifier
-      .fillMaxWidth()
-      .border(0.5.dp, StudioBorder),
-  ) {
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(4.dp),
-      modifier = Modifier
-        .fillMaxWidth()
-        .height(42.dp)
-        .padding(horizontal = 4.dp),
-    ) {
-      IconButton(
-        onClick = {
-          val prevIdx = (activeSceneIdx - 1).coerceAtLeast(0)
-          scenes.getOrNull(prevIdx)?.let { onSelectSceneMs(it.startMs) }
-        },
-        enabled = scenes.size > 1 && activeSceneIdx > 0,
-        modifier = Modifier.size(40.dp).minimumInteractiveComponentSize().testTag("btn_prev_scene"),
-      ) {
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous Scene", tint = CyanElectric)
-      }
-
-      LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.weight(1f),
-      ) {
-        if (scenes.isEmpty()) {
-          item {
-            Surface(
-              shape = RoundedCornerShape(8.dp),
-              color = CyanElectric.copy(alpha = 0.2f),
-              modifier = Modifier
-                .border(1.dp, CyanElectric, RoundedCornerShape(8.dp))
-                .clickable { onSelectSceneMs(0L) },
-            ) {
-              Text("Scene 1", color = CyanElectric, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
-            }
-          }
-        } else {
-          items(scenes.indices.toList()) { idx ->
-            val sc = scenes[idx]
-            val selected = idx == activeSceneIdx
-            Surface(
-              shape = RoundedCornerShape(8.dp),
-              color = if (selected) AmberKeyframe.copy(alpha = 0.24f) else StudioSurfaceHighest,
-              modifier = Modifier
-                .border(1.dp, if (selected) AmberKeyframe else StudioBorder, RoundedCornerShape(8.dp))
-                .clip(RoundedCornerShape(8.dp))
-                .clickable { onSelectSceneMs(sc.startMs) }
-                .testTag("scene_chip_$idx"),
-            ) {
-              Text(
-                text = "S${idx + 1}",
-                color = if (selected) AmberKeyframe else TextPrimary,
-                fontSize = 10.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-              )
-            }
-          }
-        }
-        item {
-          Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = EmeraldAudio.copy(alpha = 0.18f),
-            modifier = Modifier
-              .border(1.dp, EmeraldAudio, RoundedCornerShape(8.dp))
-              .clip(RoundedCornerShape(8.dp))
-              .clickable(onClick = onAddScene)
-              .testTag("btn_add_scene"),
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-            ) {
-              Icon(Icons.Default.Add, contentDescription = "Add Scene", tint = EmeraldAudio, modifier = Modifier.size(14.dp))
-              Text("Scene", color = EmeraldAudio, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            }
-          }
-        }
-      }
-
-      IconButton(
-        onClick = {
-          val nextIdx = (activeSceneIdx + 1).coerceAtMost((scenes.size - 1).coerceAtLeast(0))
-          scenes.getOrNull(nextIdx)?.let { onSelectSceneMs(it.startMs) }
-        },
-        enabled = scenes.size > 1 && activeSceneIdx < scenes.lastIndex,
-        modifier = Modifier.size(40.dp).minimumInteractiveComponentSize().testTag("btn_next_scene"),
-      ) {
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next Scene", tint = CyanElectric)
-      }
-
-      Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = StudioSurfaceHighest,
-        modifier = Modifier
-          .border(1.dp, VioletRig.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-          .clip(RoundedCornerShape(8.dp))
-          .clickable(onClick = onOpenAdvanceTimeline)
-          .testTag("btn_advance_timeline"),
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-        ) {
-          Icon(Icons.Default.ViewTimeline, contentDescription = "Advance Timeline", tint = VioletRig, modifier = Modifier.size(14.dp))
-          Spacer(Modifier.width(3.dp))
-          Text("Timeline", color = VioletRig, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
-        }
-      }
-    }
-  }
-}
 
 @Composable
 private fun FloatingPillAction(

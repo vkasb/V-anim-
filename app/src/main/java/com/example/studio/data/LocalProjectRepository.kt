@@ -679,6 +679,7 @@ object LocalProjectRepository {
       "isFrontView" to e.rigStyle.isFrontView,
       "artStyle" to e.rigStyle.artStyle.name,
       "faceStyle" to e.rigStyle.faceStyle.name,
+      "showOutline" to e.rigStyle.showOutline,
       "customSpriteCrops" to e.rigStyle.customSpriteCrops.map { c ->
         mapOf(
           "slot" to c.slot.name,
@@ -712,6 +713,8 @@ object LocalProjectRepository {
       "customBoneYOffsets" to e.rigStyle.customBoneYOffsets.entries.associate { it.key.name to it.value },
       "customBoneScales" to e.rigStyle.customBoneScales.entries.associate { it.key.name to it.value },
       "customBoneRotations" to e.rigStyle.customBoneRotations.entries.associate { it.key.name to it.value },
+      "customExtraBoneXOffsets" to e.rigStyle.customExtraBoneXOffsets,
+      "customExtraBoneYOffsets" to e.rigStyle.customExtraBoneYOffsets,
       "customExtraBoneScales" to e.rigStyle.customExtraBoneScales,
       "customExtraBoneRotations" to e.rigStyle.customExtraBoneRotations,
       "useCreatorExactRig" to e.rigStyle.useCreatorExactRig,
@@ -720,6 +723,8 @@ object LocalProjectRepository {
           "id" to b.id,
           "name" to b.name,
           "parentBone" to b.parentBone.name,
+          "parentCustomBoneId" to (b.parentCustomBoneId ?: ""),
+          "attachToParentEnd" to b.attachToParentEnd,
           "offsetXNorm" to b.offsetXNorm,
           "offsetYNorm" to b.offsetYNorm,
           "lengthNorm" to b.lengthNorm,
@@ -928,6 +933,10 @@ object LocalProjectRepository {
             val bone = runCatching { BoneId.valueOf(k.toString()) }.getOrNull() ?: return@mapNotNull null
             bone to ((v as? Number)?.toFloat() ?: 0f)
           }.toMap(),
+        customExtraBoneXOffsets = ((rs["customExtraBoneXOffsets"] as? Map<*, *>) ?: emptyMap<Any?, Any?>())
+          .entries.mapNotNull { (k, v) -> k.toString() to ((v as? Number)?.toFloat() ?: 0f) }.toMap(),
+        customExtraBoneYOffsets = ((rs["customExtraBoneYOffsets"] as? Map<*, *>) ?: emptyMap<Any?, Any?>())
+          .entries.mapNotNull { (k, v) -> k.toString() to ((v as? Number)?.toFloat() ?: 0f) }.toMap(),
         customExtraBoneScales = ((rs["customExtraBoneScales"] as? Map<*, *>) ?: emptyMap<Any?, Any?>())
           .entries.mapNotNull { (k, v) -> k.toString() to ((v as? Number)?.toFloat() ?: 1f) }.toMap(),
         customExtraBoneRotations = ((rs["customExtraBoneRotations"] as? Map<*, *>) ?: emptyMap<Any?, Any?>())
@@ -939,6 +948,8 @@ object LocalProjectRepository {
             id = b.str("id").ifBlank { java.util.UUID.randomUUID().toString() },
             name = b.str("name", "Custom Bone"),
             parentBone = parent,
+            parentCustomBoneId = b.str("parentCustomBoneId").takeIf { it.isNotBlank() },
+            attachToParentEnd = b.bool("attachToParentEnd", false),
             offsetXNorm = b.flt("offsetXNorm", 0f),
             offsetYNorm = b.flt("offsetYNorm", 0f),
             lengthNorm = b.flt("lengthNorm", 0.14f),
@@ -1003,6 +1014,7 @@ object LocalProjectRepository {
         isFrontView = rs.bool("isFrontView", false),
         artStyle = enumOrDefault(rs.str("artStyle"), CharacterArtStyle.COMIC_CLASSIC),
         faceStyle = enumOrDefault(rs.str("faceStyle"), FaceStyle.DEFAULT_CARTOON),
+        showOutline = rs.bool("showOutline", true),
       )
     } else CharacterRigStyle()
 

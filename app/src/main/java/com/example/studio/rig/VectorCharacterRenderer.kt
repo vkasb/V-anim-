@@ -134,35 +134,52 @@ object VectorCharacterRenderer {
       asSingleBody = false,
     )
 
-    if (style.customBones.isNotEmpty()) {
-      drawCustomBones(canvas, rig, style.customBones.filter { it.layerOffset < 0 }, charHeightPx, alphaInt, timeMs, speedMultiplier)
-    }
-
     if (customRig != null && customRig.bones.isNotEmpty()) {
-      drawCustomSpriteCharacter(canvas, rig, customRig, charHeightPx, alphaInt)
-    } else if (style.hasCustomPartOverrides()) {
-      val partMap = style.customParts.associateBy { it.slot }
-      if (!style.customHideUnassignedBase) {
-        if (style.bodyForm != RigBodyForm.HUMAN) {
-          CreatureVectorRenderer.drawCreature(canvas, rig, style, charHeightPx, opacity, alphaInt)
-          drawCustomPartsSorted(canvas, rig, style.customParts, charHeightPx, alphaInt, style.useCreatorExactRig)
-        } else {
-          drawVectorCartoonCharacter(
-            canvas, rig, style, charHeightPx, opacity, alphaInt, boneZOffsets,
-            customPartMap = partMap,
-          )
-        }
-      } else {
-        drawCustomPartsSorted(canvas, rig, style.customParts, charHeightPx, alphaInt, style.useCreatorExactRig)
+      if (style.customBones.isNotEmpty()) {
+        drawCustomBones(canvas, rig, style.customBones.filter { it.layerOffset < 0 }, charHeightPx, alphaInt, timeMs, speedMultiplier, style.useCreatorExactRig, style.customBones)
       }
-    } else if (style.bodyForm != RigBodyForm.HUMAN) {
-      CreatureVectorRenderer.drawCreature(canvas, rig, style, charHeightPx, opacity, alphaInt)
+      drawCustomSpriteCharacter(canvas, rig, customRig, charHeightPx, alphaInt)
+      if (style.customBones.isNotEmpty()) {
+        drawCustomBones(canvas, rig, style.customBones.filter { it.layerOffset >= 0 }, charHeightPx, alphaInt, timeMs, speedMultiplier, style.useCreatorExactRig, style.customBones)
+      }
+    } else if (style.hasCustomPartOverrides() && style.customHideUnassignedBase && style.useCreatorExactRig) {
+      drawCreatorPartsAndCustomBonesSorted(
+        canvas = canvas,
+        rig = rig,
+        parts = style.customParts,
+        customBones = style.customBones,
+        charHeightPx = charHeightPx,
+        alphaInt = alphaInt,
+        timeMs = timeMs,
+        speedMultiplier = speedMultiplier,
+      )
     } else {
-      drawVectorCartoonCharacter(canvas, rig, style, charHeightPx, opacity, alphaInt, boneZOffsets)
-    }
-
-    if (style.customBones.isNotEmpty()) {
-      drawCustomBones(canvas, rig, style.customBones.filter { it.layerOffset >= 0 }, charHeightPx, alphaInt, timeMs, speedMultiplier)
+      if (style.customBones.isNotEmpty()) {
+        drawCustomBones(canvas, rig, style.customBones.filter { it.layerOffset < 0 }, charHeightPx, alphaInt, timeMs, speedMultiplier, style.useCreatorExactRig, style.customBones)
+      }
+      if (style.hasCustomPartOverrides()) {
+        val partMap = style.customParts.associateBy { it.slot }
+        if (!style.customHideUnassignedBase) {
+          if (style.bodyForm != RigBodyForm.HUMAN) {
+            CreatureVectorRenderer.drawCreature(canvas, rig, style, charHeightPx, opacity, alphaInt)
+            drawCustomPartsSorted(canvas, rig, style.customParts, charHeightPx, alphaInt, style.useCreatorExactRig)
+          } else {
+            drawVectorCartoonCharacter(
+              canvas, rig, style, charHeightPx, opacity, alphaInt, boneZOffsets,
+              customPartMap = partMap,
+            )
+          }
+        } else {
+          drawCustomPartsSorted(canvas, rig, style.customParts, charHeightPx, alphaInt, style.useCreatorExactRig)
+        }
+      } else if (style.bodyForm != RigBodyForm.HUMAN) {
+        CreatureVectorRenderer.drawCreature(canvas, rig, style, charHeightPx, opacity, alphaInt)
+      } else {
+        drawVectorCartoonCharacter(canvas, rig, style, charHeightPx, opacity, alphaInt, boneZOffsets)
+      }
+      if (style.customBones.isNotEmpty()) {
+        drawCustomBones(canvas, rig, style.customBones.filter { it.layerOffset >= 0 }, charHeightPx, alphaInt, timeMs, speedMultiplier, style.useCreatorExactRig, style.customBones)
+      }
     }
 
     if (showIkHandles) {
@@ -391,6 +408,144 @@ object VectorCharacterRenderer {
     canvas.restore()
   }
 
+  private data class SolvedCustomBone(
+    val bone: com.example.studio.model.CustomBoneAttachment,
+    val originX: Float,
+    val originY: Float,
+    val endX: Float,
+    val endY: Float,
+    val worldFrameAngleDeg: Float,
+    val swayDeg: Float,
+    val lengthPx: Float,
+  )
+
+  private fun resolveCustomBonesWorld(
+    rig: EvaluatedRigWorld,
+    allBones: List<com.example.studio.model.CustomBoneAttachment>,
+    charHeightPx: Float,
+    timeMs: Long,
+    speedMultiplier: Float,
+    useCreatorExactRig: Boolean,
+  ): Map<String, SolvedCustomBone> {
+    if (allBones.isEmpty()) return emptyMap()
+    val byId = allBones.associateBy { it.id }
+    val resolved = LinkedHashMap<String, SolvedCustomBone>(allBones.size)
+    val resolving = mutableSetOf<String>()
+    val offsetScale = if (useCreatorExactRig) 1.0f else 0.45f
+    val sx = if (rig.flipX) -1f else 1f
+
+    fun rotVec(x: Float, y: Float, deg: Float): Pair<Float, Float> {
+      val rad = deg * (PI.toFloat() / 180f)
+      val c = kotlin.math.cos(rad)
+      val s = kotlin.math.sin(rad)
+      return (x * c - y * s) to (x * s + y * c)
+    }
+
+    fun resolve(cb: com.example.studio.model.CustomBoneAttachment, index: Int): SolvedCustomBone? {
+      resolved[cb.id]?.let { return it }
+      if (!resolving.add(cb.id)) return null
+      val parentCustom = cb.parentCustomBoneId?.let { byId[it] }?.takeIf { it.id != cb.id }
+      val (anchorX, anchorY, parentFrameDeg) = if (parentCustom != null) {
+        val pIdx = allBones.indexOfFirst { it.id == parentCustom.id }.coerceAtLeast(0)
+        val pSolved = resolve(parentCustom, pIdx) ?: return null
+        val ax = if (cb.attachToParentEnd) pSolved.endX else pSolved.originX
+        val ay = if (cb.attachToParentEnd) pSolved.endY else pSolved.originY
+        Triple(ax, ay, pSolved.worldFrameAngleDeg)
+      } else {
+        val pStd = rig.bones[cb.parentBone] ?: return null
+        val ax = if (cb.attachToParentEnd) pStd.endX else pStd.startX
+        val ay = if (cb.attachToParentEnd) pStd.endY else pStd.startY
+        val rawAng = atan2(pStd.endY - pStd.startY, pStd.endX - pStd.startX) * (180f / PI.toFloat())
+        val upward = cb.parentBone == BoneId.TORSO || cb.parentBone == BoneId.NECK || cb.parentBone == BoneId.HEAD
+        val frameDeg = if (upward) rawAng + 90f else rawAng - 90f
+        Triple(ax, ay, frameDeg)
+      }
+      val (offX, offY) = rotVec(cb.offsetXNorm * charHeightPx * offsetScale * sx, cb.offsetYNorm * charHeightPx * offsetScale, parentFrameDeg)
+      val originX = anchorX + offX
+      val originY = anchorY + offY
+      val swayDeg = if (cb.swayAmountDeg > 0.05f && cb.swaySpeed > 0.01f) {
+        val effSpeed = cb.swaySpeed.coerceIn(0f, 3.5f) * speedMultiplier.coerceIn(0.25f, 4f)
+        kotlin.math.sin((timeMs * 0.001f * effSpeed * 2f * PI.toFloat()) + index * 0.7f) * cb.swayAmountDeg
+      } else 0f
+      val worldDeg = parentFrameDeg + (cb.angleDeg + swayDeg) * sx
+      val lenPx = cb.lengthNorm * charHeightPx * cb.scale.coerceIn(0.15f, 12.0f)
+      val (dirX, dirY) = rotVec(0f, lenPx, worldDeg)
+      val result = SolvedCustomBone(
+        bone = cb,
+        originX = originX,
+        originY = originY,
+        endX = originX + dirX,
+        endY = originY + dirY,
+        worldFrameAngleDeg = worldDeg,
+        swayDeg = swayDeg,
+        lengthPx = lenPx,
+      )
+      resolving.remove(cb.id)
+      resolved[cb.id] = result
+      return result
+    }
+
+    allBones.forEachIndexed { idx, cb -> resolve(cb, idx) }
+    return resolved
+  }
+
+  private fun drawCreatorPartsAndCustomBonesSorted(
+    canvas: Canvas,
+    rig: EvaluatedRigWorld,
+    parts: List<CustomPartAttachment>,
+    customBones: List<com.example.studio.model.CustomBoneAttachment>,
+    charHeightPx: Float,
+    alphaInt: Int,
+    timeMs: Long,
+    speedMultiplier: Float,
+  ) {
+    val partMap = parts.associateBy { it.slot }
+    val solvedCustom = resolveCustomBonesWorld(rig, customBones, charHeightPx, timeMs, speedMultiplier, useCreatorExactRig = true)
+    val layers = mutableListOf<Pair<Int, () -> Unit>>()
+    parts.filter { shouldRenderCustomPart(it, rig, partMap) }.forEach { part ->
+      val z = creatorSlotBaseZ(part.slot) + part.layerOffset
+      layers += z to { drawCustomPartAttachment(canvas, rig, part, charHeightPx, alphaInt) }
+    }
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = alphaInt }
+    customBones.forEach { cb ->
+      if (cb.visible && cb.hasCustomPng()) {
+        val solved = solvedCustom[cb.id] ?: return@forEach
+        layers += cb.layerOffset to { drawSolvedCustomBone(canvas, rig, solved, charHeightPx, paint, useCreatorExactRig = true) }
+      }
+    }
+    layers.sortedBy { it.first }.forEach { it.second.invoke() }
+  }
+
+  private fun drawSolvedCustomBone(
+    canvas: Canvas,
+    rig: EvaluatedRigWorld,
+    solved: SolvedCustomBone,
+    charHeightPx: Float,
+    paint: Paint,
+    useCreatorExactRig: Boolean,
+  ) {
+    val cb = solved.bone
+    val bmp = CustomSpriteSheetCache.loadPartBitmap(cb.imagePath) ?: return
+    val bmpAspect = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.15f, 6.0f)
+    val drawH = if (useCreatorExactRig) {
+      solved.lengthPx.coerceAtLeast(20f)
+    } else {
+      (charHeightPx * 0.22f).coerceAtLeast(16f) * cb.scale.coerceIn(0.15f, 12.0f)
+    }
+    val drawW = drawH * bmpAspect
+    canvas.save()
+    canvas.translate(solved.originX, solved.originY)
+    canvas.rotate(solved.worldFrameAngleDeg)
+    if (rig.flipX) canvas.scale(-1f, 1f)
+    if (cb.flipH) canvas.scale(-1f, 1f)
+    val left = -drawW * cb.pivotX
+    val right = drawW * (1f - cb.pivotX)
+    val top = -drawH * cb.pivotY
+    val bottom = drawH * (1f - cb.pivotY)
+    canvas.drawBitmap(bmp, null, RectF(left, top, right, bottom), paint)
+    canvas.restore()
+  }
+
   private fun drawCustomBones(
     canvas: Canvas,
     rig: EvaluatedRigWorld,
@@ -399,44 +554,18 @@ object VectorCharacterRenderer {
     alphaInt: Int,
     timeMs: Long = 0L,
     speedMultiplier: Float = 1.0f,
+    useCreatorExactRig: Boolean = false,
+    allBonesForResolve: List<com.example.studio.model.CustomBoneAttachment> = bones,
   ) {
     if (bones.isEmpty()) return
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = alphaInt }
+    val solvedMap = resolveCustomBonesWorld(rig, allBonesForResolve, charHeightPx, timeMs, speedMultiplier, useCreatorExactRig)
     bones
       .filter { it.visible && it.hasCustomPng() }
       .sortedBy { it.layerOffset }
       .forEach { cb ->
-        val bmp = CustomSpriteSheetCache.loadPartBitmap(cb.imagePath) ?: return@forEach
-        val parent = rig.bones[cb.parentBone] ?: return@forEach
-        val parentAngle = atan2(parent.endY - parent.startY, parent.endX - parent.startX) * (180f / PI.toFloat())
-        val upward = cb.parentBone == BoneId.TORSO || cb.parentBone == BoneId.NECK || cb.parentBone == BoneId.HEAD
-        val shiftX = cb.offsetXNorm * charHeightPx * 0.45f
-        val shiftY = cb.offsetYNorm * charHeightPx * 0.45f
-        // Decouple attached PNG size from live bone lengthNorm so resizing the bone never stretches artwork.
-        val refSizePx = (charHeightPx * 0.22f).coerceAtLeast(16f)
-        val bmpAspect = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()).coerceIn(0.15f, 6.0f)
-        val drawH = refSizePx * cb.scale.coerceIn(0.15f, 12.0f)
-        val drawW = drawH * bmpAspect
-        val swayDeg = if (cb.swayAmountDeg > 0.05f && cb.swaySpeed > 0.01f) {
-          val seed = (cb.id.hashCode() and 0xFF) * 0.05f
-          val effSpeed = cb.swaySpeed.coerceIn(0f, 3.5f) * speedMultiplier.coerceIn(0.25f, 4f)
-          (kotlin.math.sin(timeMs * 0.0042f * effSpeed + seed) +
-            kotlin.math.sin(timeMs * 0.0019f * effSpeed + seed * 1.6f) * 0.3f) * cb.swayAmountDeg
-        } else 0f
-
-        canvas.save()
-        canvas.translate(parent.startX, parent.startY)
-        canvas.rotate(if (upward) parentAngle + 90f else parentAngle - 90f)
-        if (rig.flipX) canvas.scale(-1f, 1f)
-        canvas.translate(shiftX, shiftY)
-        canvas.rotate(cb.angleDeg + swayDeg)
-        if (cb.flipH) canvas.scale(-1f, 1f)
-        val left = -drawW * cb.pivotX
-        val right = drawW * (1f - cb.pivotX)
-        val top = -drawH * cb.pivotY
-        val bottom = drawH * (1f - cb.pivotY)
-        canvas.drawBitmap(bmp, null, RectF(left, top, right, bottom), paint)
-        canvas.restore()
+        val solved = solvedMap[cb.id] ?: return@forEach
+        drawSolvedCustomBone(canvas, rig, solved, charHeightPx, paint, useCreatorExactRig)
       }
   }
 
@@ -514,30 +643,19 @@ object VectorCharacterRenderer {
       canvas.drawCircle(b.startX, b.startY, (charHeightPx * 0.014f).coerceIn(3.5f, 7.5f), jointDot)
     }
 
+    val solvedCustomGuides = resolveCustomBonesWorld(rig, customBones, charHeightPx, 0L, 1.0f, useCreatorExactRig = true)
     customBones.forEach { cb ->
-      val parent = rig.bones[cb.parentBone] ?: return@forEach
-      val parentAngle = atan2(parent.endY - parent.startY, parent.endX - parent.startX) * (180f / PI.toFloat())
-      val upward = cb.parentBone == BoneId.TORSO || cb.parentBone == BoneId.NECK || cb.parentBone == BoneId.HEAD
-      val shiftX = cb.offsetXNorm * charHeightPx * 0.45f
-      val shiftY = cb.offsetYNorm * charHeightPx * 0.45f
-      val lenPx = (cb.lengthNorm * charHeightPx).coerceAtLeast(12f)
+      val solved = solvedCustomGuides[cb.id] ?: return@forEach
       val isSel = cb.id == selectedCustomBoneId
       val r = (charHeightPx * 0.032f).coerceIn(9f, 20f)
-      canvas.save()
-      canvas.translate(parent.startX, parent.startY)
-      canvas.rotate(if (upward) parentAngle + 90f else parentAngle - 90f)
-      if (rig.flipX) canvas.scale(-1f, 1f)
-      canvas.translate(shiftX, shiftY)
-      canvas.rotate(cb.angleDeg)
-      canvas.drawLine(0f, 0f, 0f, -lenPx, if (isSel) customActiveLine else customBoneLine)
-      canvas.drawCircle(0f, 0f, (charHeightPx * 0.015f).coerceIn(4f, 8f), customJointDot)
-      canvas.drawCircle(0f, -lenPx, (charHeightPx * 0.011f).coerceIn(3f, 6f), jointDot)
+      canvas.drawLine(solved.originX, solved.originY, solved.endX, solved.endY, if (isSel) customActiveLine else customBoneLine)
+      canvas.drawCircle(solved.originX, solved.originY, (charHeightPx * 0.015f).coerceIn(4f, 8f), customJointDot)
+      canvas.drawCircle(solved.endX, solved.endY, (charHeightPx * 0.011f).coerceIn(3f, 6f), jointDot)
       if (isSel) {
-        canvas.drawCircle(0f, 0f, r, activeDot)
-        canvas.drawLine(-r * 1.4f, 0f, r * 1.4f, 0f, activeDot)
-        canvas.drawLine(0f, -r * 1.4f, 0f, r * 1.4f, activeDot)
+        canvas.drawCircle(solved.originX, solved.originY, r, activeDot)
+        canvas.drawLine(solved.originX - r * 1.4f, solved.originY, solved.originX + r * 1.4f, solved.originY, activeDot)
+        canvas.drawLine(solved.originX, solved.originY - r * 1.4f, solved.originX, solved.originY + r * 1.4f, activeDot)
       }
-      canvas.restore()
     }
 
     if (activeBone != null) {
@@ -793,12 +911,25 @@ object VectorCharacterRenderer {
       else -> 1f
     }
     val outlineAlphaMult = if (artStyle == CharacterArtStyle.FLAT_VECTOR) 0.28f else 1f
-    outlinePaint.strokeWidth = (h * 0.0112f * outlineMult).coerceIn(1.2f, 6.8f)
-    outlinePaint.alpha = (245 * opacity * outlineAlphaMult).toInt().coerceIn(24, 255)
-    if (isTribeStick) {
-      outlinePaint.color = Color.argb((252 * opacity).toInt().coerceIn(24, 255), 21, 21, 24)
+    val baseStrokeW = (h * 0.0112f * outlineMult).coerceIn(1.2f, 6.8f)
+    val baseOutlineColor = if (isTribeStick) {
+      Color.argb((252 * opacity).toInt().coerceIn(24, 255), 21, 21, 24)
+    } else {
+      Color.argb((245 * opacity * outlineAlphaMult).toInt().coerceIn(24, 255), 18, 20, 28)
     }
-    highlightPaint.strokeWidth = outlinePaint.strokeWidth * 0.85f
+    val faceFeaturePaint = Paint(outlinePaint).apply {
+      strokeWidth = baseStrokeW
+      color = baseOutlineColor
+    }
+    if (style.showOutline) {
+      outlinePaint.strokeWidth = baseStrokeW
+      outlinePaint.color = baseOutlineColor
+    } else {
+      outlinePaint.strokeWidth = 0f
+      outlinePaint.color = Color.TRANSPARENT
+      outlinePaint.alpha = 0
+    }
+    highlightPaint.strokeWidth = baseStrokeW * 0.85f
     highlightPaint.color = Color.argb((82 * opacity).toInt(), 255, 255, 255)
 
     // Subtle squash-and-stretch anchored at character feet
@@ -1092,6 +1223,7 @@ object VectorCharacterRenderer {
           skin = skin, skinShade = skinShade, skinLight = skinLight,
           hair = hair, accent = accent,
           fillPaint = fillPaint, outlinePaint = outlinePaint, highlightPaint = highlightPaint,
+          featureInkPaint = faceFeaturePaint,
         )
       }
     }

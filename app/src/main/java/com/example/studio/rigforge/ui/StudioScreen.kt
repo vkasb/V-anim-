@@ -80,7 +80,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.studio.rigforge.data.AssetStore
-import com.example.studio.rigforge.draw.DrawStudioSheet
 import com.example.studio.rigforge.model.BoneId
 import com.example.studio.rigforge.model.EditMode
 import com.example.studio.rigforge.model.PartSlot
@@ -270,23 +269,6 @@ fun StudioScreen(
                 }
             }
         }
-    }
-
-    // Full-screen 50/50 Layer Drawing Studio
-    if (state.showDrawStudio && state.activeCategory.isCharacter) {
-        val targetCustomId = state.drawStudioTargetCustomBoneId
-        val targetCustom = targetCustomId?.let { id -> state.activeViewRig.customBones.firstOrNull { it.id == id } }
-        val layerName = targetCustom?.name ?: state.selectedPartSlot.displayName
-        val existingAssetId = targetCustom?.localAssetId ?: state.selectedPart.localAssetId
-        val initialBitmap = remember(existingAssetId, state.showDrawStudio) {
-            existingAssetId?.let { assetStore.loadAndroidBitmap(it) }
-        }
-        DrawStudioSheet(
-            layerName = layerName,
-            initialBitmap = initialBitmap,
-            onSave = viewModel::saveDrawnBitmapToActiveLayer,
-            onDismiss = viewModel::dismissDrawStudio,
-        )
     }
 
     if (showWardrobePopover && state.activeCategory.isCharacter) {
@@ -697,13 +679,6 @@ private fun CreatorModeStrip(
             ) {
                 Icon(Icons.Filled.Add, contentDescription = "New Character", tint = StatusEmerald)
             }
-            StudioTogglePill(
-                label = "Draw",
-                checked = state.showDrawStudio,
-                accent = StatusEmerald,
-                onToggle = { viewModel.openDrawStudio() },
-                modifier = Modifier.testTag("open_draw_studio_button"),
-            )
             StudioTogglePill(
                 label = "Wardrobe",
                 checked = false,

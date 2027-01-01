@@ -30,6 +30,11 @@ object CreatureVectorRenderer {
     strokeCap = Paint.Cap.ROUND
     strokeJoin = Paint.Join.ROUND
   }
+  private val featureStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    strokeJoin = Paint.Join.ROUND
+  }
   private val accentStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
     style = Paint.Style.STROKE
     strokeCap = Paint.Cap.ROUND
@@ -77,8 +82,18 @@ object CreatureVectorRenderer {
     fillPaint.shader = null
     fillPaint.colorFilter = null
     fillPaint.alpha = alphaInt
-    strokePaint.strokeWidth = (h * 0.0110f).coerceIn(1.6f, 4.4f)
-    strokePaint.color = Color.argb((244 * opacity).toInt().coerceIn(0, 255), 18, 20, 28)
+    val baseStrokeW = (h * 0.0110f).coerceIn(1.6f, 4.4f)
+    val baseStrokeCol = Color.argb((244 * opacity).toInt().coerceIn(0, 255), 18, 20, 28)
+    featureStrokePaint.strokeWidth = baseStrokeW
+    featureStrokePaint.color = baseStrokeCol
+    if (style.showOutline) {
+      strokePaint.strokeWidth = baseStrokeW
+      strokePaint.color = baseStrokeCol
+    } else {
+      strokePaint.strokeWidth = 0f
+      strokePaint.color = Color.TRANSPARENT
+      strokePaint.alpha = 0
+    }
 
     when (style.bodyForm) {
       RigBodyForm.QUADRUPED -> drawQuadruped(canvas, rig, style, h, opacity, alphaInt)
@@ -126,9 +141,11 @@ object CreatureVectorRenderer {
     color: Int,
   ) {
     if (bone == null) return
-    val inkPad = strokePaint.strokeWidth.coerceAtLeast(1.2f)
-    fillPaint.color = strokePaint.color
-    addTaperedSegmentPath(bone, topRadius, botRadius, inkPad, canvas, fillPaint)
+    if (strokePaint.alpha > 0 && strokePaint.strokeWidth > 0f) {
+      val inkPad = strokePaint.strokeWidth.coerceAtLeast(1.2f)
+      fillPaint.color = strokePaint.color
+      addTaperedSegmentPath(bone, topRadius, botRadius, inkPad, canvas, fillPaint)
+    }
     fillPaint.color = color
     addTaperedSegmentPath(bone, topRadius, botRadius, 0f, canvas, fillPaint)
   }
@@ -146,16 +163,18 @@ object CreatureVectorRenderer {
     footRx: Float,
     footRy: Float,
   ) {
-    val inkPad = strokePaint.strokeWidth.coerceAtLeast(1.2f)
-    // Pass 1: Continuous outer silhouette outline ONLY (zero internal joint lines!)
-    fillPaint.color = strokePaint.color
-    addTaperedSegmentPath(upper, rTop, rMid, inkPad, canvas, fillPaint)
-    addTaperedSegmentPath(lower, rMid, rBot, inkPad, canvas, fillPaint)
-    if (foot != null && footRx > 0f && footRy > 0f) {
-      canvas.drawOval(
-        RectF(foot.endX - footRx - inkPad, foot.endY - footRy - inkPad, foot.endX + footRx + inkPad, foot.endY + footRy + inkPad),
-        fillPaint,
-      )
+    if (strokePaint.alpha > 0 && strokePaint.strokeWidth > 0f) {
+      val inkPad = strokePaint.strokeWidth.coerceAtLeast(1.2f)
+      // Pass 1: Continuous outer silhouette outline ONLY (zero internal joint lines!)
+      fillPaint.color = strokePaint.color
+      addTaperedSegmentPath(upper, rTop, rMid, inkPad, canvas, fillPaint)
+      addTaperedSegmentPath(lower, rMid, rBot, inkPad, canvas, fillPaint)
+      if (foot != null && footRx > 0f && footRy > 0f) {
+        canvas.drawOval(
+          RectF(foot.endX - footRx - inkPad, foot.endY - footRy - inkPad, foot.endX + footRx + inkPad, foot.endY + footRy + inkPad),
+          fillPaint,
+        )
+      }
     }
     // Pass 2: Seamless interior fill on top
     fillPaint.color = limbColor
@@ -178,13 +197,13 @@ object CreatureVectorRenderer {
     irisColor: Int = Color.argb(alphaInt, 45, 32, 22),
   ) {
     if (rig.isBlinking) {
-      canvas.drawLine(cx - rx, cy, cx + rx, cy, strokePaint)
+      canvas.drawLine(cx - rx, cy, cx + rx, cy, featureStrokePaint)
       return
     }
     fillPaint.color = Color.argb(alphaInt, 255, 255, 255)
     val r = RectF(cx - rx, cy - ry, cx + rx, cy + ry)
     canvas.drawOval(r, fillPaint)
-    canvas.drawOval(r, strokePaint)
+    canvas.drawOval(r, featureStrokePaint)
     fillPaint.color = irisColor
     canvas.drawCircle(cx + rx * 0.16f, cy, rx * 0.58f, fillPaint)
     fillPaint.color = Color.argb(alphaInt, 12, 14, 20)
@@ -215,15 +234,15 @@ object CreatureVectorRenderer {
     }
     when (effectiveMouth) {
       MouthShape.CLOSED -> when (rig.expression) {
-        FacialExpression.HAPPY -> canvas.drawArc(RectF(mx - mw, my - mh * 0.5f, mx + mw, my + mh * 0.7f), 10f, 160f, false, strokePaint)
-        FacialExpression.SAD, FacialExpression.ANGRY -> canvas.drawArc(RectF(mx - mw, my, mx + mw, my + mh), 200f, 140f, false, strokePaint)
-        else -> canvas.drawArc(RectF(mx - mw * 0.65f, my - mh * 0.14f, mx + mw * 0.65f, my + mh * 0.20f), 15f, 150f, false, strokePaint)
+        FacialExpression.HAPPY -> canvas.drawArc(RectF(mx - mw, my - mh * 0.5f, mx + mw, my + mh * 0.7f), 10f, 160f, false, featureStrokePaint)
+        FacialExpression.SAD, FacialExpression.ANGRY -> canvas.drawArc(RectF(mx - mw, my, mx + mw, my + mh), 200f, 140f, false, featureStrokePaint)
+        else -> canvas.drawArc(RectF(mx - mw * 0.65f, my - mh * 0.14f, mx + mw * 0.65f, my + mh * 0.20f), 15f, 150f, false, featureStrokePaint)
       }
       MouthShape.SMALL_OPEN -> {
         fillPaint.color = Color.argb(alphaInt, 115, 22, 34)
         val rect = RectF(mx - mw * 0.68f, my - mh * 0.38f, mx + mw * 0.68f, my + mh * 0.55f)
         canvas.drawOval(rect, fillPaint)
-        canvas.drawOval(rect, strokePaint)
+        canvas.drawOval(rect, featureStrokePaint)
       }
       MouthShape.WIDE_OPEN -> {
         fillPaint.color = Color.argb(alphaInt, 125, 20, 32)
@@ -248,18 +267,18 @@ object CreatureVectorRenderer {
           canvas.drawPath(fL, fillPaint)
           canvas.drawPath(fR, fillPaint)
         }
-        canvas.drawOval(rect, strokePaint)
+        canvas.drawOval(rect, featureStrokePaint)
       }
       MouthShape.ROUND_O -> {
         fillPaint.color = Color.argb(alphaInt, 115, 20, 30)
         canvas.drawCircle(mx, my + mh * 0.25f, mw * 0.55f, fillPaint)
-        canvas.drawCircle(mx, my + mh * 0.25f, mw * 0.55f, strokePaint)
+        canvas.drawCircle(mx, my + mh * 0.25f, mw * 0.55f, featureStrokePaint)
       }
       MouthShape.SMILE_E -> {
         fillPaint.color = Color.argb(alphaInt, 248, 250, 252)
         val rect = RectF(mx - mw * 0.85f, my - mh * 0.28f, mx + mw * 0.85f, my + mh * 0.55f)
         canvas.drawRoundRect(rect, 8f, 8f, fillPaint)
-        canvas.drawRoundRect(rect, 8f, 8f, strokePaint)
+        canvas.drawRoundRect(rect, 8f, 8f, featureStrokePaint)
       }
     }
   }

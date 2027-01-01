@@ -3850,36 +3850,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     _uiState.update { it.copy(statusBannerMessage = if (nextMuted) "Character muted" else "Character unmuted") }
   }
 
-  fun addNewSceneSegment(durationMs: Long = 5000L) {
-    val existingBgs = _uiState.value.project.elements
-      .filter { it.type == StageElementType.BACKGROUND }
-      .sortedBy { it.startMs }
-    val nextStartMs = existingBgs.maxOfOrNull { it.endMs } ?: 0L
-    val lastPreset = existingBgs.lastOrNull()?.backgroundPreset ?: BackgroundPreset.GAON_CHAUPAL
-    val nextIndex = existingBgs.size + 1
-    val newBgId = "scene_${UUID.randomUUID().toString().take(8)}"
-    val newBg = StageElement(
-      id = newBgId,
-      name = "Scene $nextIndex",
-      type = StageElementType.BACKGROUND,
-      startMs = nextStartMs,
-      endMs = nextStartMs + durationMs.coerceAtLeast(1500L),
-      zOrder = -10,
-      backgroundPreset = lastPreset,
-      transformKeyframes = listOf(TransformKeyframe(timeMs = nextStartMs, x = 0.5f, y = 0.5f, scale = 1f)),
-    )
-    commitProject(recordUndo = true) { proj ->
-      proj.copy(elements = proj.elements + newBg)
-    }
-    _uiState.update {
-      it.copy(
-        playheadMs = nextStartMs,
-        selectedElementId = newBgId,
-        statusBannerMessage = "Added Scene $nextIndex",
-      )
-    }
-  }
-
   override fun onCleared() {
     super.onCleared()
     pausePlayback()

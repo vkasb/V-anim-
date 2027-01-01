@@ -135,10 +135,8 @@ data class StudioUiState(
     val showPackSheet: Boolean = false,
     val showPartsSheet: Boolean = false,
     val showAddBoneDialog: Boolean = false,
-    val showDrawStudio: Boolean = false,
     val ikModeEnabled: Boolean = false,
     val editingStudioTemplateId: String? = null,
-    val drawStudioTargetCustomBoneId: String? = null,
     /** Shown on first launch so the user chooses Human, Animal, Bird, or Vehicle first. */
     val showCategoryPicker: Boolean = true,
 ) {
@@ -249,19 +247,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun openDrawStudio(customBoneId: String? = null) {
-        _uiState.update {
-            it.copy(
-                showDrawStudio = true,
-                drawStudioTargetCustomBoneId = customBoneId ?: if (it.selectedCustomBoneId != null) it.selectedCustomBoneId else null,
-            )
-        }
-    }
-
-    fun dismissDrawStudio() {
-        _uiState.update { it.copy(showDrawStudio = false, drawStudioTargetCustomBoneId = null) }
-    }
-
     fun clearEditingStudioTemplate() {
         _uiState.update { it.copy(editingStudioTemplateId = null) }
     }
@@ -327,50 +312,6 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }.onFailure { err ->
                 _events.tryEmit(StudioEvent.Toast(err.message ?: "Save failed", isError = true))
             }
-        }
-    }
-
-    fun saveDrawnBitmapToActiveLayer(bitmap: android.graphics.Bitmap) {
-        val state = _uiState.value
-        val targetCustomId = state.drawStudioTargetCustomBoneId
-        viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true) }
-            val assetId = withContext(Dispatchers.IO) {
-                assetStore.saveBitmapAsAsset(bitmap)
-            }
-            _uiState.update { it.copy(isBusy = false) }
-            if (assetId == null) {
-                _events.tryEmit(StudioEvent.Toast("Failed to save drawing layer", isError = true))
-                return@launch
-            }
-            if (targetCustomId != null) {
-                mutateActiveCharacter(pushUndo = true) { project ->
-                    project.updateView(state.activeView) { rig ->
-                        rig.copy(
-                            customBones = rig.customBones.map { cb ->
-                                if (cb.id == targetCustomId) cb.copy(localAssetId = assetId, visible = true) else cb
-                            },
-                        )
-                    }
-                }
-                _events.tryEmit(StudioEvent.Toast("Drawing saved to custom bone!"))
-            } else {
-                val slot = state.selectedPartSlot
-                mutateActiveCharacter(pushUndo = true) { project ->
-                    project.updateView(state.activeView) { rig ->
-                        rig.updatePart(slot) {
-                            it.copy(
-                                localAssetId = assetId,
-                                useVectorFallback = false,
-                                visible = true,
-                            )
-                        }
-                    }
-                }
-                _events.tryEmit(StudioEvent.Toast("Drawing saved to ${slot.displayName}!"))
-            }
-            _uiState.update { it.copy(showDrawStudio = false, drawStudioTargetCustomBoneId = null) }
-            refreshEstimatedSize()
         }
     }
 

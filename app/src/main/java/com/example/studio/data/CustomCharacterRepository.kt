@@ -253,6 +253,11 @@ object CustomCharacterRepository {
     put("boneYOffsets", serializeBoneOffsets(vd.boneYOffsets))
     put("boneScales", serializeBoneOffsets(vd.boneScales))
     put("boneRotations", serializeBoneOffsets(vd.boneRotations))
+    put("extraBoneXOffsets", serializeStringFloatMap(vd.extraBoneXOffsets))
+    put("extraBoneYOffsets", serializeStringFloatMap(vd.extraBoneYOffsets))
+    put("extraBoneScales", serializeStringFloatMap(vd.extraBoneScales))
+    put("extraBoneRotations", serializeStringFloatMap(vd.extraBoneRotations))
+    put("useCreatorExactRig", vd.useCreatorExactRig)
     put("customBones", serializeCustomBonesJsonArray(vd.customBones))
     vd.customRig?.let { put("customRig", serializeCustomRigJson(it)) }
   }
@@ -266,6 +271,11 @@ object CustomCharacterRepository {
       boneYOffsets = deserializeBoneOffsets(o.optJSONObject("boneYOffsets")),
       boneScales = deserializeBoneOffsets(o.optJSONObject("boneScales")),
       boneRotations = deserializeBoneOffsets(o.optJSONObject("boneRotations")),
+      extraBoneXOffsets = deserializeStringFloatMap(o.optJSONObject("extraBoneXOffsets")),
+      extraBoneYOffsets = deserializeStringFloatMap(o.optJSONObject("extraBoneYOffsets")),
+      extraBoneScales = deserializeStringFloatMap(o.optJSONObject("extraBoneScales")),
+      extraBoneRotations = deserializeStringFloatMap(o.optJSONObject("extraBoneRotations")),
+      useCreatorExactRig = o.optBoolean("useCreatorExactRig", false),
       customBones = deserializeCustomBonesJsonArray(o.optJSONArray("customBones")),
       customRig = deserializeCustomRigJson(o.optJSONObject("customRig")),
     )
@@ -291,6 +301,11 @@ object CustomCharacterRepository {
         put("boneYOffsets", serializeBoneOffsets(t.boneYOffsets))
         put("boneScales", serializeBoneOffsets(t.boneScales))
         put("boneRotations", serializeBoneOffsets(t.boneRotations))
+        put("extraBoneXOffsets", serializeStringFloatMap(t.extraBoneXOffsets))
+        put("extraBoneYOffsets", serializeStringFloatMap(t.extraBoneYOffsets))
+        put("extraBoneScales", serializeStringFloatMap(t.extraBoneScales))
+        put("extraBoneRotations", serializeStringFloatMap(t.extraBoneRotations))
+        put("useCreatorExactRig", t.useCreatorExactRig)
         put("customBones", serializeCustomBonesJsonArray(t.customBones))
         t.customRig?.let { put("customRig", serializeCustomRigJson(it)) }
         t.frontViewData?.let { put("frontViewData", serializeViewData(it)) }
@@ -325,6 +340,11 @@ object CustomCharacterRepository {
         boneYOffsets = deserializeBoneOffsets(o.optJSONObject("boneYOffsets")),
         boneScales = deserializeBoneOffsets(o.optJSONObject("boneScales")),
         boneRotations = deserializeBoneOffsets(o.optJSONObject("boneRotations")),
+        extraBoneXOffsets = deserializeStringFloatMap(o.optJSONObject("extraBoneXOffsets")),
+        extraBoneYOffsets = deserializeStringFloatMap(o.optJSONObject("extraBoneYOffsets")),
+        extraBoneScales = deserializeStringFloatMap(o.optJSONObject("extraBoneScales")),
+        extraBoneRotations = deserializeStringFloatMap(o.optJSONObject("extraBoneRotations")),
+        useCreatorExactRig = o.optBoolean("useCreatorExactRig", false),
         customBones = deserializeCustomBonesJsonArray(o.optJSONArray("customBones")),
         customRig = deserializeCustomRigJson(o.optJSONObject("customRig")),
         frontViewData = deserializeViewData(o.optJSONObject("frontViewData")),
@@ -352,6 +372,23 @@ object CustomCharacterRepository {
     return out
   }
 
+  private fun serializeStringFloatMap(map: Map<String, Float>): JSONObject {
+    val obj = JSONObject()
+    map.forEach { (key, value) -> obj.put(key, value.toDouble()) }
+    return obj
+  }
+
+  private fun deserializeStringFloatMap(obj: JSONObject?): Map<String, Float> {
+    if (obj == null) return emptyMap()
+    val out = mutableMapOf<String, Float>()
+    val keys = obj.keys()
+    while (keys.hasNext()) {
+      val k = keys.next()
+      out[k] = obj.optDouble(k, 0.0).toFloat()
+    }
+    return out
+  }
+
   private fun serializeCustomBonesJsonArray(bones: List<CustomBoneAttachment>): JSONArray {
     val arr = JSONArray()
     bones.forEach { b ->
@@ -373,6 +410,8 @@ object CustomCharacterRepository {
           put("visible", b.visible)
           put("swayAmountDeg", b.swayAmountDeg.toDouble())
           put("swaySpeed", b.swaySpeed.toDouble())
+          if (!b.parentCustomBoneId.isNullOrBlank()) put("parentCustomBoneId", b.parentCustomBoneId)
+          put("attachToParentEnd", b.attachToParentEnd)
         },
       )
     }
@@ -402,6 +441,8 @@ object CustomCharacterRepository {
         visible = o.optBoolean("visible", true),
         swayAmountDeg = o.optDouble("swayAmountDeg", 0.0).toFloat(),
         swaySpeed = o.optDouble("swaySpeed", 1.0).toFloat(),
+        parentCustomBoneId = o.optString("parentCustomBoneId").takeIf { it.isNotBlank() },
+        attachToParentEnd = o.optBoolean("attachToParentEnd", false),
       )
     }
     return list

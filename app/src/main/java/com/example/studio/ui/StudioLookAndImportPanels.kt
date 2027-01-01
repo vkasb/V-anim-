@@ -301,6 +301,22 @@ fun LookWardrobeToolPanel(uiState: StudioUiState, vm: StudioViewModel) {
           )
         }
       }
+      FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        FilterChip(
+          selected = style.showOutline,
+          onClick = { vm.updateCharacterStyle(selected.id, style.copy(showOutline = true)) },
+          label = { Text("Outline ON", fontSize = 10.sp) },
+          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = EmeraldAudio, selectedLabelColor = StudioVoid),
+          modifier = Modifier.testTag("toggle_outline_on"),
+        )
+        FilterChip(
+          selected = !style.showOutline,
+          onClick = { vm.updateCharacterStyle(selected.id, style.copy(showOutline = false)) },
+          label = { Text("Outline OFF", fontSize = 10.sp) },
+          colors = FilterChipDefaults.filterChipColors(selectedContainerColor = CoralAccent, selectedLabelColor = StudioVoid),
+          modifier = Modifier.testTag("toggle_outline_off"),
+        )
+      }
     }
 
     SectionCard("Face Style (Chehra Style)") {

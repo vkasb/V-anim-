@@ -695,8 +695,29 @@ object TimelineAndCameraMath {
         }
         val isSeatedPalthi = activeLower == LowerBodyAction.SIT_PALTHI ||
           (activeLower == LowerBodyAction.INHERIT_FULL && activeFull == CharacterAction.SIT && el.rigStyle.isFrontView)
+        val effPose = if (el.rigStyle.useCreatorExactRig && isCompletelyIdle && el.poseKeyframes.isEmpty()) {
+          SkeletonPose(
+            hipOffsetX = pose.hipOffsetX,
+            hipOffsetY = pose.hipOffsetY,
+            torsoAngleDeg = 0f,
+            neckAngleDeg = 0f,
+            headAngleDeg = 0f,
+            upperArmLDeg = 0f,
+            lowerArmLDeg = 0f,
+            handLDeg = 0f,
+            upperArmRDeg = 0f,
+            lowerArmRDeg = 0f,
+            handRDeg = 0f,
+            upperLegLDeg = 0f,
+            lowerLegLDeg = 0f,
+            footLDeg = 0f,
+            upperLegRDeg = 0f,
+            lowerLegRDeg = 0f,
+            footRDeg = 0f,
+          )
+        } else pose
         ChromaToonsRigEngine.computeWorldSkeleton(
-          pose = pose,
+          pose = effPose,
           anchorX = worldX,
           anchorY = worldY,
           charHeightPx = charBaseHeight * worldScale,
@@ -720,6 +741,8 @@ object TimelineAndCameraMath {
           boneScales = el.rigStyle.customBoneScales,
           boneRotations = el.rigStyle.customBoneRotations,
           useCreatorExactRig = el.rigStyle.useCreatorExactRig,
+          extraBoneXOffsets = el.rigStyle.customExtraBoneXOffsets,
+          extraBoneYOffsets = el.rigStyle.customExtraBoneYOffsets,
           extraBoneScales = el.rigStyle.customExtraBoneScales,
           extraBoneRotations = el.rigStyle.customExtraBoneRotations,
         )

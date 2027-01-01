@@ -1190,4 +1190,158 @@ class RigForgeUnitTest {
         assertEquals(8000L, pastedElem.poseKeyframes.first().timeMs)
         assertEquals(15f, pastedElem.poseKeyframes.first().boneAngles[com.example.studio.model.BoneId.TORSO]!!, 0.01f)
     }
+
+    @Test
+    fun creatorToAnimator_exactBoneAlignment_andExtraOffsetsRoundTripLosslessly() {
+        val base = RigTemplates.createProject(StudioCategory.HUMAN)
+        val tweakedSide = base.sideView.copy(
+            boneXOffsets = mapOf(
+                BoneId.ROOT to 0.04f,
+                BoneId.CLAVICLE_L to 0.02f,
+                BoneId.HIP_L to -0.015f,
+                BoneId.LOWER_ARM_L to 0.01f,
+            ),
+            boneYOffsets = mapOf(
+                BoneId.ROOT to -0.03f,
+                BoneId.CLAVICLE_L to -0.01f,
+                BoneId.HIP_L to 0.02f,
+            ),
+            boneScales = mapOf(
+                BoneId.CLAVICLE_L to 1.2f,
+                BoneId.TORSO to 1.15f,
+                BoneId.UPPER_LEG_L to 1.1f,
+            ),
+            boneRotations = mapOf(
+                BoneId.ROOT to 6f,
+                BoneId.TORSO to -8f,
+                BoneId.CLAVICLE_L to 10f,
+                BoneId.UPPER_ARM_L to -14f,
+                BoneId.LOWER_ARM_L to 22f,
+            ),
+            customBones = listOf(
+                CustomBoneConfig(
+                    id = "cb_parent",
+                    name = "Cape",
+                    parentBone = BoneId.TORSO,
+                    attachToParentEnd = true,
+                    offsetXNorm = 0.05f,
+                    offsetYNorm = 0.02f,
+                    lengthNorm = 0.18f,
+                    angleDeg = 12f,
+                    layerOffset = -2,
+                ),
+                CustomBoneConfig(
+                    id = "cb_child",
+                    name = "Cape Tip",
+                    parentBone = BoneId.TORSO,
+                    parentCustomBoneId = "cb_parent",
+                    attachToParentEnd = true,
+                    offsetXNorm = 0.01f,
+                    offsetYNorm = -0.01f,
+                    lengthNorm = 0.12f,
+                    angleDeg = -18f,
+                    layerOffset = -1,
+                ),
+            ),
+        )
+        val creatorProj = base.copy(sideView = tweakedSide, frontView = tweakedSide)
+        val manifest = ManifestSerializer.buildCharacterManifestV4(creatorProj).manifestJson
+
+        val zipBytes = java.io.ByteArrayOutputStream().also { baos ->
+            java.util.zip.ZipOutputStream(baos).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("manifest.json"))
+                zos.write(manifest.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+        }.toByteArray()
+
+        val tempDir = java.io.File(System.getProperty("java.io.tmpdir"), "rig_sync_test_${System.nanoTime()}").apply { mkdirs() }
+        val imported = com.example.studio.data.CustomPackManager.importPackStream(
+            input = java.io.ByteArrayInputStream(zipBytes),
+            characterPartsDir = tempDir,
+            sceneImagesDir = tempDir,
+        )
+        assertTrue(imported is com.example.studio.data.ImportedCustomPackResult.CharacterImported)
+        val tpl = (imported as com.example.studio.data.ImportedCustomPackResult.CharacterImported).template
+
+        // Round-trip through CustomCharacterRepository JSON serialization (must not drop extraBone* or parentCustomBoneId)
+        val json = com.example.studio.data.CustomCharacterRepository.serializeTemplatesJson(listOf(tpl))
+        val reloaded = com.example.studio.data.CustomCharacterRepository.deserializeTemplatesJson(json).single()
+        val style = reloaded.toRigStyle()
+        assertTrue(style.useCreatorExactRig)
+        assertEquals(0.04f, style.customExtraBoneXOffsets["ROOT"] ?: 0f, 0.001f)
+        assertEquals(-0.03f, style.customExtraBoneYOffsets["ROOT"] ?: 0f, 0.001f)
+        assertEquals(1.2f, style.customExtraBoneScales["CLAVICLE_L"] ?: 0f, 0.001f)
+        assertEquals(6f, style.customExtraBoneRotations["ROOT"] ?: 0f, 0.001f)
+        val cbChild = style.customBones.first { it.id == "cb_child" }
+        assertEquals("cb_parent", cbChild.parentCustomBoneId)
+        assertTrue(cbChild.attachToParentEnd)
+
+        // Compare RigEngine.solveRig (Creator) vs ChromaToonsRigEngine.computeWorldSkeleton (Animator) at rest
+        val h = 400f
+        val anchorX = 200f
+        val anchorY = 300f
+        val hipBaseY = -0.355f
+        val creatorSolved = RigEngine.solveRig(
+            viewRig = tweakedSide,
+            category = StudioCategory.HUMAN,
+            viewSide = ViewSide.SIDE,
+            anchorOrigin = Offset(anchorX, anchorY + hipBaseY * h),
+            rigHeightPx = h,
+            anim = PreviewAnim.IDLE,
+            timeSec = 0f,
+            applyAnimation = false,
+        )
+        val animatorSolved = com.example.studio.rig.ChromaToonsRigEngine.computeWorldSkeleton(
+            pose = com.example.studio.rig.SkeletonPose(
+                hipOffsetX = 0f, hipOffsetY = 0f, torsoAngleDeg = 0f, neckAngleDeg = 0f, headAngleDeg = 0f,
+                upperArmLDeg = 0f, lowerArmLDeg = 0f, handLDeg = 0f,
+                upperArmRDeg = 0f, lowerArmRDeg = 0f, handRDeg = 0f,
+                upperLegLDeg = 0f, lowerLegLDeg = 0f, footLDeg = 0f,
+                upperLegRDeg = 0f, lowerLegRDeg = 0f, footRDeg = 0f,
+            ),
+            anchorX = anchorX,
+            anchorY = anchorY,
+            charHeightPx = h,
+            rootRotationDeg = 0f,
+            flipX = false,
+            flipY = false,
+            expression = com.example.studio.model.FacialExpression.IDLE,
+            mouthShape = com.example.studio.model.MouthShape.CLOSED,
+            isBlinking = false,
+            boneXOffsets = style.customBoneXOffsets,
+            boneYOffsets = style.customBoneYOffsets,
+            boneScales = style.customBoneScales,
+            boneRotations = style.customBoneRotations,
+            useCreatorExactRig = style.useCreatorExactRig,
+            extraBoneXOffsets = style.customExtraBoneXOffsets,
+            extraBoneYOffsets = style.customExtraBoneYOffsets,
+            extraBoneScales = style.customExtraBoneScales,
+            extraBoneRotations = style.customExtraBoneRotations,
+        )
+
+        val pairs = listOf(
+            BoneId.TORSO to com.example.studio.model.BoneId.TORSO,
+            BoneId.NECK to com.example.studio.model.BoneId.NECK,
+            BoneId.HEAD to com.example.studio.model.BoneId.HEAD,
+            BoneId.UPPER_ARM_L to com.example.studio.model.BoneId.UPPER_ARM_L,
+            BoneId.LOWER_ARM_L to com.example.studio.model.BoneId.LOWER_ARM_L,
+            BoneId.HAND_L to com.example.studio.model.BoneId.HAND_L,
+            BoneId.UPPER_ARM_R to com.example.studio.model.BoneId.UPPER_ARM_R,
+            BoneId.UPPER_LEG_L to com.example.studio.model.BoneId.UPPER_LEG_L,
+            BoneId.LOWER_LEG_L to com.example.studio.model.BoneId.LOWER_LEG_L,
+            BoneId.FOOT_L to com.example.studio.model.BoneId.FOOT_L,
+        )
+        for ((cId, aId) in pairs) {
+            val cb = creatorSolved.bones.getValue(cId)
+            val ab = animatorSolved.bones.getValue(aId)
+            assertEquals("$cId startX mismatch", cb.origin.x, ab.startX, 0.5f)
+            assertEquals("$cId startY mismatch", cb.origin.y, ab.startY, 0.5f)
+            assertEquals("$cId endX mismatch", cb.end.x, ab.endX, 0.5f)
+            assertEquals("$cId endY mismatch", cb.end.y, ab.endY, 0.5f)
+        }
+        // Verify Look / Wardrobe sub-tool is restored in Animator
+        assertTrue(com.example.studio.model.BottomSubTool.LOOK_WARDROBE in com.example.studio.model.BottomSubTool.entries)
+        tempDir.deleteRecursively()
+    }
 }

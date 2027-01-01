@@ -184,6 +184,7 @@ fun StudioExpandableDrawer(
           BottomSubTool.LEG_ACTIONS -> LegActionsToolPanel(uiState, vm)
           BottomSubTool.IK_POSE -> IkAndTransformToolPanel(uiState, vm)
           BottomSubTool.FACE_BLINK -> FaceBlinkToolPanel(uiState, vm)
+          BottomSubTool.LOOK_WARDROBE -> LookWardrobeToolPanel(uiState, vm)
           BottomSubTool.ATTACH_LINK -> AttachLinkToolPanel(uiState, vm)
           BottomSubTool.PARTICLES -> ParticlesToolPanel(
             vm = vm,

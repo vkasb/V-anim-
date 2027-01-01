@@ -96,7 +96,6 @@ fun RigForgeHost(
 
     BackHandler {
         when {
-            state.showDrawStudio -> vm.dismissDrawStudio()
             manifestPreview != null -> manifestPreview = null
             state.showBgColorDialog -> vm.dismissBgColorDialog()
             state.showExportDialog -> vm.dismissExportDialog()
