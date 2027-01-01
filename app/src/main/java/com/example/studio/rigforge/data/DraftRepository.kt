@@ -7,8 +7,18 @@ import com.example.studio.rigforge.model.VehicleProject
 import org.json.JSONObject
 import java.io.File
 
+import java.util.UUID
+
+data class CharacterDraftSummary(
+    val id: String,
+    val name: String,
+    val category: StudioCategory,
+    val updatedAtMs: Long,
+)
+
 class DraftRepository(private val context: Context) {
     private val draftsDir = File(context.filesDir, "drafts").apply { mkdirs() }
+    private val namedCharDraftsDir = File(draftsDir, "named_chars").apply { mkdirs() }
 
     fun saveCharacterDraft(project: CharacterProject) {
         try {
@@ -30,6 +40,80 @@ class DraftRepository(private val context: Context) {
             }
         } catch (_: Exception) {
             null
+        }
+    }
+
+    fun saveNamedCharacterDraft(
+        project: CharacterProject,
+        customName: String = project.name,
+        existingId: String? = null,
+    ): CharacterDraftSummary? {
+        return try {
+            val id = existingId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString()
+            val cleanName = customName.trim().ifEmpty { project.name.ifBlank { "Character Draft" } }
+            val namedProject = project.copy(name = cleanName)
+            val now = System.currentTimeMillis()
+            val root = JSONObject(serializeLocalCharacter(namedProject)).apply {
+                put("_draftId", id)
+                put("_draftName", cleanName)
+                put("_draftCategory", namedProject.category.name)
+                put("_draftUpdatedAtMs", now)
+            }
+            val safeFile = File(namedCharDraftsDir, "$id.json")
+            safeFile.writeText(root.toString())
+            CharacterDraftSummary(
+                id = id,
+                name = cleanName,
+                category = namedProject.category,
+                updatedAtMs = now,
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun listNamedCharacterDrafts(): List<CharacterDraftSummary> {
+        return try {
+            namedCharDraftsDir.listFiles { f -> f.isFile && f.extension == "json" }
+                .orEmpty()
+                .mapNotNull { file ->
+                    try {
+                        val obj = JSONObject(file.readText())
+                        val id = obj.optString("_draftId", file.nameWithoutExtension)
+                        val name = obj.optString("_draftName", obj.optString("name", "Draft"))
+                        val catName = obj.optString("_draftCategory", obj.optString("category", "HUMAN"))
+                        val cat = runCatching { StudioCategory.valueOf(catName) }.getOrDefault(StudioCategory.HUMAN)
+                        val updated = obj.optLong("_draftUpdatedAtMs", file.lastModified())
+                        CharacterDraftSummary(id = id, name = name, category = cat, updatedAtMs = updated)
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                .sortedByDescending { it.updatedAtMs }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun loadNamedCharacterDraft(id: String): CharacterProject? {
+        return try {
+            val file = File(namedCharDraftsDir, "$id.json")
+            if (!file.exists()) return null
+            val raw = file.readText()
+            ManifestSerializer.parseCharacterManifest(raw) { entry ->
+                entry.takeIf { it.isNotBlank() }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun deleteNamedCharacterDraft(id: String): Boolean {
+        return try {
+            val file = File(namedCharDraftsDir, "$id.json")
+            file.exists() && file.delete()
+        } catch (_: Exception) {
+            false
         }
     }
 

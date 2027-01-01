@@ -50,6 +50,7 @@ fun CategoryPickerDialog(
     currentCategory: StudioCategory,
     onSelectCategory: (StudioCategory) -> Unit,
     onDismiss: () -> Unit,
+    onOpenDrafts: (() -> Unit)? = null,
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -141,8 +142,22 @@ fun CategoryPickerDialog(
                 }
 
                 Spacer(Modifier.height(10.dp))
-                TextButton(onClick = onDismiss) {
-                    Text("Continue current", color = StudioTextSecondary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = if (onOpenDrafts != null) Arrangement.SpaceBetween else Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onOpenDrafts != null) {
+                        TextButton(
+                            onClick = onOpenDrafts,
+                            modifier = Modifier.testTag("picker_open_drafts_button"),
+                        ) {
+                            Text("Saved Drafts", color = BoneCyan, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text("Continue current", color = StudioTextSecondary)
+                    }
                 }
             }
         }

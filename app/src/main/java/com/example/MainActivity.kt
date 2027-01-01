@@ -491,6 +491,18 @@ fun VectorAnimStudioApp(
           .fillMaxSize()
           .padding(innerPadding),
       ) {
+        // 0. Studio Top Bar (Undo, Redo, Ratio, Export)
+        if (!uiState.isFullscreenPreview) {
+          StudioTopBar(
+            uiState = uiState,
+            onOpenHome = vm::openHomeScreen,
+            onUndo = vm::undo,
+            onRedo = vm::redo,
+            onSelectAspectRatio = vm::updateAspectRatio,
+            onOpenExport = vm::openExportSheet,
+          )
+        }
+
         // 1. Zero-Gap Stage + Full-Reclaimed-Height Expandable Drawer / Timeline
         BoxWithConstraints(
           modifier = Modifier
@@ -546,8 +558,16 @@ fun VectorAnimStudioApp(
           } else {
             Column(modifier = Modifier.fillMaxSize()) {
               val isTimelineOpen = drawerOpen && uiState.activeCategory == BottomMenuCategory.TIMELINE
-              if (drawerOpen) {
-                val maxStageH = if (isTimelineOpen) boxH * 0.25f else boxH * 0.36f
+              if (drawerOpen && isTimelineOpen) {
+                StageViewport(
+                  uiState = uiState,
+                  vm = vm,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                )
+              } else if (drawerOpen) {
+                val maxStageH = boxH * 0.36f
                 val pad = 4.dp
                 val availW = (boxW - pad).coerceAtLeast(120.dp)
                 val availH = (maxStageH - pad).coerceAtLeast(80.dp)
@@ -583,7 +603,11 @@ fun VectorAnimStudioApp(
                 visible = drawerOpen,
                 enter = expandVertically(),
                 exit = shrinkVertically(),
-                modifier = if (drawerOpen) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth(),
+                modifier = when {
+                  drawerOpen && isTimelineOpen -> Modifier.fillMaxWidth().height(boxH * 0.60f)
+                  drawerOpen -> Modifier.fillMaxWidth().weight(1f)
+                  else -> Modifier.fillMaxWidth()
+                },
               ) {
                 val cat = uiState.activeCategory
                 val sub = uiState.activeSubTool
@@ -608,14 +632,12 @@ fun VectorAnimStudioApp(
           }
       }
 
-      // 2. Classic 5-Tab Bottom Bar
+      // 2. Classic 5-Tab Bottom Bar (Ratio & Export moved to Top Bar)
       if (!uiState.isFullscreenPreview) {
         StudioBottomNavBar(
           uiState = uiState,
           onCategoryClick = vm::selectMenuCategory,
-          onSelectAspectRatio = vm::updateAspectRatio,
           onTogglePlay = vm::togglePlayPause,
-          onOpenExport = vm::openExportSheet,
         )
       }
       }
@@ -1618,11 +1640,12 @@ private fun StudioMenuBlockTile(
 }
 
 @Composable
-private fun StudioBottomNavBar(
+private fun StudioTopBar(
   uiState: StudioUiState,
-  onCategoryClick: (BottomMenuCategory) -> Unit,
+  onOpenHome: () -> Unit,
+  onUndo: () -> Unit,
+  onRedo: () -> Unit,
   onSelectAspectRatio: (AspectRatioPreset) -> Unit,
-  onTogglePlay: () -> Unit,
   onOpenExport: () -> Unit,
 ) {
   var showRatioMenu by remember { mutableStateOf(false) }
@@ -1636,31 +1659,78 @@ private fun StudioBottomNavBar(
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .height(50.dp)
-        .padding(horizontal = 3.dp),
+        .height(48.dp)
+        .padding(horizontal = 4.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
+      IconButton(
+        onClick = onOpenHome,
+        modifier = Modifier.testTag("top_home_button"),
+      ) {
+        Icon(
+          Icons.Default.Home,
+          contentDescription = "Home",
+          tint = TextSecondary,
+          modifier = Modifier.size(20.dp),
+        )
+      }
 
-      // Compact Screen Ratio Picker
+      Text(
+        text = uiState.project.title,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = TextPrimary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f).padding(horizontal = 2.dp),
+      )
+
+      IconButton(
+        onClick = onUndo,
+        enabled = uiState.canUndo,
+        modifier = Modifier.testTag("top_undo_button"),
+      ) {
+        Icon(
+          imageVector = Icons.AutoMirrored.Filled.Undo,
+          contentDescription = "Undo",
+          tint = if (uiState.canUndo) CyanElectric else TextSecondary.copy(alpha = 0.35f),
+          modifier = Modifier.size(20.dp),
+        )
+      }
+
+      IconButton(
+        onClick = onRedo,
+        enabled = uiState.canRedo,
+        modifier = Modifier.testTag("top_redo_button"),
+      ) {
+        Icon(
+          imageVector = Icons.AutoMirrored.Filled.Redo,
+          contentDescription = "Redo",
+          tint = if (uiState.canRedo) AmberKeyframe else TextSecondary.copy(alpha = 0.35f),
+          modifier = Modifier.size(20.dp),
+        )
+      }
+
       Box {
         Surface(
-          shape = RoundedCornerShape(6.dp),
+          shape = RoundedCornerShape(7.dp),
           color = StudioSurfaceHighest,
           modifier = Modifier
-            .height(36.dp)
-            .border(0.8.dp, CyanElectric.copy(alpha = 0.5f), RoundedCornerShape(6.dp))
-            .clip(RoundedCornerShape(6.dp))
-            .testTag("bottom_ratio_picker")
+            .minimumInteractiveComponentSize()
+            .height(34.dp)
+            .border(0.8.dp, CyanElectric.copy(alpha = 0.55f), RoundedCornerShape(7.dp))
+            .clip(RoundedCornerShape(7.dp))
+            .testTag("top_ratio_picker")
             .clickable { showRatioMenu = true },
         ) {
           Box(
-            modifier = Modifier.padding(horizontal = 5.dp),
+            modifier = Modifier.padding(horizontal = 8.dp),
             contentAlignment = Alignment.Center,
           ) {
             Text(
               text = "${uiState.project.aspectRatio.widthUnit}:${uiState.project.aspectRatio.heightUnit}",
-              fontSize = 9.sp,
+              fontSize = 10.sp,
               fontWeight = FontWeight.Bold,
               color = CyanElectric,
               maxLines = 1,
@@ -1693,6 +1763,58 @@ private fun StudioBottomNavBar(
         }
       }
 
+      Spacer(Modifier.width(4.dp))
+
+      Surface(
+        shape = RoundedCornerShape(7.dp),
+        color = CoralAccent,
+        modifier = Modifier
+          .minimumInteractiveComponentSize()
+          .height(34.dp)
+          .clip(RoundedCornerShape(7.dp))
+          .testTag("top_export_button")
+          .clickable { onOpenExport() },
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 9.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(Icons.Default.Movie, contentDescription = "Export MP4", tint = StudioVoid, modifier = Modifier.size(14.dp))
+          Spacer(Modifier.width(3.dp))
+          Text(
+            text = "Exp",
+            fontSize = 10.sp,
+            color = StudioVoid,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun StudioBottomNavBar(
+  uiState: StudioUiState,
+  onCategoryClick: (BottomMenuCategory) -> Unit,
+  onTogglePlay: () -> Unit,
+) {
+  Surface(
+    color = StudioSurface,
+    modifier = Modifier
+      .fillMaxWidth()
+      .border(0.5.dp, StudioBorder),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(50.dp)
+        .padding(horizontal = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
       // Classic 5 Workspace Tabs
       BottomMenuCategory.entries.forEach { category ->
         val selected = uiState.activeCategory == category
@@ -1728,11 +1850,11 @@ private fun StudioBottomNavBar(
             imageVector = icon,
             contentDescription = category.label,
             tint = if (selected) CyanElectric else TextSecondary,
-            modifier = Modifier.size(17.dp),
+            modifier = Modifier.size(18.dp),
           )
           Text(
             text = shortLabel,
-            fontSize = 9.sp,
+            fontSize = 9.5.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = if (selected) CyanElectric else TextSecondary,
             maxLines = 1,
@@ -1751,35 +1873,8 @@ private fun StudioBottomNavBar(
           if (uiState.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
           contentDescription = stringResource(if (uiState.isPlaying) R.string.action_pause else R.string.action_play),
           tint = EmeraldAudio,
-          modifier = Modifier.size(21.dp),
+          modifier = Modifier.size(22.dp),
         )
-      }
-
-      // Export MP4
-      Surface(
-        shape = RoundedCornerShape(7.dp),
-        color = CoralAccent,
-        modifier = Modifier
-          .height(36.dp)
-          .clip(RoundedCornerShape(7.dp))
-          .testTag("bottom_export_button")
-          .clickable { onOpenExport() },
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Icon(Icons.Default.Movie, contentDescription = "Export MP4", tint = StudioVoid, modifier = Modifier.size(13.dp))
-          Spacer(Modifier.width(2.dp))
-          Text(
-            text = "Exp",
-            fontSize = 9.sp,
-            color = StudioVoid,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            softWrap = false,
-          )
-        }
       }
     }
   }

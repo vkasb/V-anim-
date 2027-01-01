@@ -7,6 +7,7 @@ import com.example.studio.data.CustomCharacterRepository
 import com.example.studio.data.CustomSceneRepository
 import com.example.studio.model.CustomCharacterTemplate
 import com.example.studio.rigforge.data.AssetStore
+import com.example.studio.rigforge.data.CharacterDraftSummary
 import com.example.studio.rigforge.data.DraftRepository
 import com.example.studio.rigforge.data.ImportedPack
 import com.example.studio.rigforge.data.ManifestSerializer
@@ -135,6 +136,8 @@ data class StudioUiState(
     val showPackSheet: Boolean = false,
     val showPartsSheet: Boolean = false,
     val showAddBoneDialog: Boolean = false,
+    val showDraftsDialog: Boolean = false,
+    val savedDrafts: List<CharacterDraftSummary> = emptyList(),
     val ikModeEnabled: Boolean = false,
     val editingStudioTemplateId: String? = null,
     /** Shown on first launch so the user chooses Human, Animal, Bird, or Vehicle first. */
@@ -185,6 +188,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         refreshEstimatedSize()
+        refreshSavedDrafts()
     }
 
     private fun loadInitialState(): StudioUiState {
@@ -207,8 +211,115 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun chooseInitialCategory(category: StudioCategory) {
-        selectCategory(category)
-        _uiState.update { it.copy(showCategoryPicker = false, cameraResetToken = it.cameraResetToken + 1) }
+        cancelEditBatch()
+        if (category.isCharacter) {
+            val fresh = RigTemplates.createProject(category)
+            undoStacks[category]?.clear()
+            redoStacks[category]?.clear()
+            _uiState.update { state ->
+                state.copy(
+                    activeCategory = category,
+                    activeView = ViewSide.SIDE,
+                    characterProjects = state.characterProjects + (category to fresh),
+                    editingStudioTemplateId = null,
+                    selectedCustomBoneId = null,
+                    showCategoryPicker = false,
+                    canUndo = false,
+                    canRedo = false,
+                    cameraResetToken = state.cameraResetToken + 1,
+                )
+            }
+        } else {
+            val freshVehicle = VehicleProject()
+            vehicleUndoStack.clear()
+            vehicleRedoStack.clear()
+            _uiState.update { state ->
+                state.copy(
+                    activeCategory = category,
+                    activeView = ViewSide.SIDE,
+                    vehicleProject = freshVehicle,
+                    selectedWheelId = freshVehicle.wheels.firstOrNull()?.id,
+                    selectedCustomBoneId = null,
+                    showCategoryPicker = false,
+                    canUndo = false,
+                    canRedo = false,
+                    cameraResetToken = state.cameraResetToken + 1,
+                )
+            }
+        }
+        refreshEstimatedSize()
+    }
+
+    fun refreshSavedDrafts() {
+        val list = draftRepo.listNamedCharacterDrafts()
+        _uiState.update { it.copy(savedDrafts = list) }
+    }
+
+    fun openDraftsDialog() {
+        refreshSavedDrafts()
+        _uiState.update { it.copy(showDraftsDialog = true) }
+    }
+
+    fun dismissDraftsDialog() {
+        _uiState.update { it.copy(showDraftsDialog = false) }
+    }
+
+    fun saveCurrentAsNamedDraft(name: String) {
+        val state = _uiState.value
+        if (!state.activeCategory.isCharacter) {
+            _events.tryEmit(StudioEvent.Toast("Drafts are supported for characters only.", isError = true))
+            return
+        }
+        val cleanName = name.trim().ifEmpty { state.activeCharacter.name }
+        val namedProject = state.activeCharacter.copy(name = cleanName)
+        val summary = draftRepo.saveNamedCharacterDraft(namedProject, customName = cleanName)
+        if (summary != null) {
+            refreshSavedDrafts()
+            _uiState.update { s ->
+                s.copy(
+                    characterProjects = s.characterProjects + (namedProject.category to namedProject),
+                )
+            }
+            _events.tryEmit(StudioEvent.Toast("Draft saved: ${summary.name}"))
+        } else {
+            _events.tryEmit(StudioEvent.Toast("Could not save draft.", isError = true))
+        }
+    }
+
+    fun loadNamedDraft(id: String) {
+        val loaded = draftRepo.loadNamedCharacterDraft(id)
+        if (loaded == null) {
+            _events.tryEmit(StudioEvent.Toast("Could not load draft.", isError = true))
+            return
+        }
+        val cat = if (loaded.category.isCharacter) loaded.category else StudioCategory.HUMAN
+        val unified = loaded.copy(frontView = loaded.sideView)
+        cancelEditBatch()
+        undoStacks[cat]?.clear()
+        redoStacks[cat]?.clear()
+        _uiState.update { state ->
+            state.copy(
+                activeCategory = cat,
+                activeView = ViewSide.SIDE,
+                characterProjects = state.characterProjects + (cat to unified),
+                editingStudioTemplateId = null,
+                selectedCustomBoneId = null,
+                showDraftsDialog = false,
+                showCategoryPicker = false,
+                canUndo = false,
+                canRedo = false,
+                cameraResetToken = state.cameraResetToken + 1,
+            )
+        }
+        refreshEstimatedSize()
+        _events.tryEmit(StudioEvent.Toast("Loaded draft: ${unified.name}"))
+    }
+
+    fun deleteNamedDraft(id: String) {
+        if (draftRepo.deleteNamedCharacterDraft(id)) {
+            refreshSavedDrafts()
+            _events.tryEmit(StudioEvent.Toast("Draft deleted."))
+        }
     }
 
     fun openCategoryPicker() {

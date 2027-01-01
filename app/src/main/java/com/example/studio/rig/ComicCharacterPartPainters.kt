@@ -1085,13 +1085,15 @@ object ComicCharacterPartPainters {
     canvas.translate(b.startX, b.startY)
     canvas.rotate(ang)
     canvas.scale(1f, sy)
+    val heelBack = sh * 1.06f
+    val soleBottom = sh * 1.08f
     when (footwear) {
       FootwearStyle.BAREFOOT -> {
         val footPath = Path().apply {
-          moveTo(-sh * 0.45f, -sh * 0.70f)
-          lineTo(len * 0.45f, -sh * 0.62f)
-          quadTo(len * 1.26f, -sh * 0.32f, len * 1.20f, sh * 0.70f)
-          lineTo(-sh * 0.48f, sh * 0.70f)
+          moveTo(-heelBack * 0.96f, -sh * 0.62f)
+          lineTo(len * 0.36f, -sh * 0.54f)
+          quadTo(len * 1.04f, -sh * 0.28f, len * 0.98f, soleBottom * 0.96f)
+          lineTo(-heelBack * 0.96f, soleBottom * 0.96f)
           close()
         }
         fillPaint.color = skin
@@ -1100,23 +1102,28 @@ object ComicCharacterPartPainters {
       }
       FootwearStyle.CHAPPAL -> {
         val footPath = Path().apply {
-          moveTo(-sh * 0.42f, -sh * 0.72f)
-          lineTo(len * 0.50f, -sh * 0.62f)
-          quadTo(len * 1.26f, -sh * 0.30f, len * 1.20f, sh * 0.66f)
-          lineTo(-sh * 0.45f, sh * 0.66f)
+          moveTo(-heelBack * 0.95f, -sh * 0.62f)
+          lineTo(len * 0.38f, -sh * 0.54f)
+          quadTo(len * 1.04f, -sh * 0.26f, len * 0.98f, sh * 0.80f)
+          lineTo(-heelBack * 0.95f, sh * 0.80f)
           close()
         }
         fillPaint.color = skin
         canvas.drawPath(footPath, fillPaint)
         canvas.drawPath(footPath, outlinePaint)
         fillPaint.color = shade
-        canvas.drawRoundRect(RectF(-sh * 0.48f, sh * 0.40f, len * 1.32f, sh * 0.86f), sh * 0.25f, sh * 0.25f, fillPaint)
+        canvas.drawRoundRect(
+          RectF(-heelBack * 1.02f, sh * 0.58f, len * 1.08f, soleBottom),
+          sh * 0.25f,
+          sh * 0.25f,
+          fillPaint,
+        )
         fillPaint.color = color
         val strap = Path().apply {
-          moveTo(len * 0.12f, -sh * 0.68f)
-          lineTo(len * 0.48f, -sh * 0.58f)
-          lineTo(len * 0.88f, sh * 0.46f)
-          lineTo(len * 0.42f, sh * 0.46f)
+          moveTo(len * 0.02f, -sh * 0.60f)
+          lineTo(len * 0.36f, -sh * 0.50f)
+          lineTo(len * 0.68f, sh * 0.62f)
+          lineTo(len * 0.26f, sh * 0.62f)
           close()
         }
         canvas.drawPath(strap, fillPaint)
@@ -1124,31 +1131,31 @@ object ComicCharacterPartPainters {
       }
       FootwearStyle.BOOTS -> {
         val bootPath = Path().apply {
-          moveTo(-sh * 0.65f, -sh * 1.48f)
-          lineTo(sh * 0.60f, -sh * 1.48f)
-          lineTo(len * 0.42f, -sh * 0.55f)
-          quadTo(len * 1.44f, -sh * 0.46f, len * 1.40f, sh * 0.86f)
-          lineTo(-sh * 0.60f, sh * 0.86f)
+          moveTo(-heelBack, -sh * 1.48f)
+          lineTo(sh * 0.66f, -sh * 1.48f)
+          lineTo(len * 0.30f, -sh * 0.52f)
+          quadTo(len * 1.12f, -sh * 0.42f, len * 1.08f, soleBottom)
+          lineTo(-heelBack, soleBottom)
           close()
         }
         fillPaint.color = color
         canvas.drawPath(bootPath, fillPaint)
         fillPaint.color = shade
-        canvas.drawRect(-sh * 0.62f, sh * 0.52f, len * 1.40f, sh * 0.88f, fillPaint)
+        canvas.drawRect(-heelBack, sh * 0.68f, len * 1.08f, soleBottom, fillPaint)
         canvas.drawPath(bootPath, outlinePaint)
       }
       FootwearStyle.SHOES -> {
         val shoePath = Path().apply {
-          moveTo(-sh * 0.5f, -sh * 0.80f)
-          lineTo(len * 0.54f, -sh * 0.78f)
-          quadTo(len * 1.48f, -sh * 0.56f, len * 1.40f, sh * 0.82f)
-          lineTo(-sh * 0.56f, sh * 0.82f)
+          moveTo(-heelBack, -sh * 0.80f)
+          lineTo(len * 0.38f, -sh * 0.72f)
+          quadTo(len * 1.14f, -sh * 0.48f, len * 1.08f, soleBottom)
+          lineTo(-heelBack, soleBottom)
           close()
         }
         fillPaint.color = color
         canvas.drawPath(shoePath, fillPaint)
         fillPaint.color = Color.argb(alphaInt, 241, 245, 249)
-        canvas.drawRect(-sh * 0.52f, sh * 0.48f, len * 1.38f, sh * 0.82f, fillPaint)
+        canvas.drawRect(-heelBack, sh * 0.66f, len * 1.06f, soleBottom, fillPaint)
         val stripeP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
           this.style = Paint.Style.STROKE
           this.strokeWidth = (sh * 0.22f).coerceAtLeast(1.3f)
@@ -1156,8 +1163,8 @@ object ComicCharacterPartPainters {
           this.strokeCap = Paint.Cap.ROUND
         }
         for (i in 0..2) {
-          val sx = len * (0.04f + i * 0.20f)
-          canvas.drawLine(sx, -sh * 0.24f, sx + len * 0.14f, sh * 0.40f, stripeP)
+          val sx = -sh * 0.22f + len * (i * 0.20f)
+          canvas.drawLine(sx, -sh * 0.22f, sx + len * 0.14f, sh * 0.48f, stripeP)
         }
         canvas.drawPath(shoePath, outlinePaint)
       }

@@ -90,12 +90,14 @@ import androidx.compose.material.icons.filled.Checkroom
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Layers
 import com.example.studio.rigforge.ui.components.BackgroundColorDialog
 import com.example.studio.rigforge.ui.components.CanvasOverlayXSlider
 import com.example.studio.rigforge.ui.components.CanvasOverlayYSlider
 import com.example.studio.rigforge.ui.components.CategoryPickerDialog
 import com.example.studio.rigforge.ui.components.CharacterCanvas
+import com.example.studio.rigforge.ui.components.CreatorDraftsDialog
 import com.example.studio.rigforge.ui.components.ExtraBonesPanel
 import com.example.studio.rigforge.ui.components.LayerManagerPopoverDialog
 import com.example.studio.rigforge.ui.components.NewCharacterNameDialog
@@ -531,6 +533,19 @@ fun StudioScreen(
             currentCategory = state.activeCategory,
             onSelectCategory = viewModel::chooseInitialCategory,
             onDismiss = viewModel::dismissCategoryPicker,
+            onOpenDrafts = viewModel::openDraftsDialog,
+        )
+    }
+
+    if (state.showDraftsDialog) {
+        CreatorDraftsDialog(
+            currentName = if (state.activeCategory.isCharacter) state.activeCharacter.name else state.vehicleProject.name,
+            drafts = state.savedDrafts,
+            canSaveCurrent = state.activeCategory.isCharacter && !state.showCategoryPicker,
+            onSaveDraft = viewModel::saveCurrentAsNamedDraft,
+            onLoadDraft = viewModel::loadNamedDraft,
+            onDeleteDraft = viewModel::deleteNamedDraft,
+            onDismiss = viewModel::dismissDraftsDialog,
         )
     }
 }
@@ -678,6 +693,12 @@ private fun CreatorModeStrip(
                 modifier = Modifier.testTag("btn_new_character"),
             ) {
                 Icon(Icons.Filled.Add, contentDescription = "New Character", tint = StatusEmerald)
+            }
+            IconButton(
+                onClick = viewModel::openDraftsDialog,
+                modifier = Modifier.testTag("btn_creator_drafts"),
+            ) {
+                Icon(Icons.Filled.FolderOpen, contentDescription = "Character Drafts", tint = BoneCyan)
             }
             StudioTogglePill(
                 label = "Wardrobe",
