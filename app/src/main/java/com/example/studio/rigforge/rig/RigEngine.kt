@@ -162,9 +162,9 @@ object RigEngine {
     const val MAX_BMP_ASPECT = 4.0f
 
     // Exact Human bone lengths as fractions of total character height `h`
-    const val TORSO_LEN_NORM = 0.255f
-    const val NECK_LEN_NORM = 0.038f
-    const val HEAD_LEN_NORM = 0.245f
+    const val TORSO_LEN_NORM = 0.270f
+    const val NECK_LEN_NORM = 0.056f
+    const val HEAD_LEN_NORM = 0.205f
     const val UPPER_ARM_LEN_NORM = 0.132f
     const val LOWER_ARM_LEN_NORM = 0.122f
     const val HAND_LEN_NORM = 0.055f
@@ -178,21 +178,21 @@ object RigEngine {
         BoneId.TORSO to BoneRestSpec(0f, 0f, TORSO_LEN_NORM, 0f, pointsUp = true),
         BoneId.NECK to BoneRestSpec(0f, -TORSO_LEN_NORM, NECK_LEN_NORM, 0f, pointsUp = true, attachToParentEnd = true),
         BoneId.HEAD to BoneRestSpec(0f, -NECK_LEN_NORM, HEAD_LEN_NORM, 0f, pointsUp = true, attachToParentEnd = true),
-        BoneId.CLAVICLE_L to BoneRestSpec(0f, -TORSO_LEN_NORM, 0.068f, 80f, pointsUp = false, attachToParentEnd = true),
-        BoneId.UPPER_ARM_L to BoneRestSpec(0f, 0f, UPPER_ARM_LEN_NORM, 12f, attachToParentEnd = true, inheritParentRotation = false),
+        BoneId.CLAVICLE_L to BoneRestSpec(0f, -TORSO_LEN_NORM, 0.080f, 78f, pointsUp = false, attachToParentEnd = true),
+        BoneId.UPPER_ARM_L to BoneRestSpec(0f, 0f, UPPER_ARM_LEN_NORM, 10f, attachToParentEnd = true, inheritParentRotation = false),
         BoneId.LOWER_ARM_L to BoneRestSpec(0f, UPPER_ARM_LEN_NORM, LOWER_ARM_LEN_NORM, -8f, attachToParentEnd = true),
         BoneId.HAND_L to BoneRestSpec(0f, LOWER_ARM_LEN_NORM, HAND_LEN_NORM, -2f, attachToParentEnd = true),
-        BoneId.CLAVICLE_R to BoneRestSpec(0f, -TORSO_LEN_NORM, 0.068f, -80f, pointsUp = false, attachToParentEnd = true),
+        BoneId.CLAVICLE_R to BoneRestSpec(0f, -TORSO_LEN_NORM, 0.086f, -76f, pointsUp = false, attachToParentEnd = true),
         BoneId.UPPER_ARM_R to BoneRestSpec(0f, 0f, UPPER_ARM_LEN_NORM, -10f, attachToParentEnd = true, inheritParentRotation = false),
         BoneId.LOWER_ARM_R to BoneRestSpec(0f, UPPER_ARM_LEN_NORM, LOWER_ARM_LEN_NORM, 6f, attachToParentEnd = true),
         BoneId.HAND_R to BoneRestSpec(0f, LOWER_ARM_LEN_NORM, HAND_LEN_NORM, 2f, attachToParentEnd = true),
-        BoneId.HIP_L to BoneRestSpec(0f, LEG_HIP_Y_OFFSET_NORM, 0.052f, 88f, pointsUp = false),
-        BoneId.UPPER_LEG_L to BoneRestSpec(0f, 0f, UPPER_LEG_LEN_NORM, 2f, attachToParentEnd = true, inheritParentRotation = false),
-        BoneId.LOWER_LEG_L to BoneRestSpec(0f, UPPER_LEG_LEN_NORM, LOWER_LEG_LEN_NORM, -1f, attachToParentEnd = true),
+        BoneId.HIP_L to BoneRestSpec(0f, LEG_HIP_Y_OFFSET_NORM, 0.056f, 85f, pointsUp = false),
+        BoneId.UPPER_LEG_L to BoneRestSpec(0f, 0f, UPPER_LEG_LEN_NORM, 4f, attachToParentEnd = true, inheritParentRotation = false),
+        BoneId.LOWER_LEG_L to BoneRestSpec(0f, UPPER_LEG_LEN_NORM, LOWER_LEG_LEN_NORM, -3f, attachToParentEnd = true),
         BoneId.FOOT_L to BoneRestSpec(0f, LOWER_LEG_LEN_NORM, FOOT_LEN_NORM, -90f, attachToParentEnd = true),
-        BoneId.HIP_R to BoneRestSpec(0f, LEG_HIP_Y_OFFSET_NORM, 0.052f, -88f, pointsUp = false),
-        BoneId.UPPER_LEG_R to BoneRestSpec(0f, 0f, UPPER_LEG_LEN_NORM, -2f, attachToParentEnd = true, inheritParentRotation = false),
-        BoneId.LOWER_LEG_R to BoneRestSpec(0f, UPPER_LEG_LEN_NORM, LOWER_LEG_LEN_NORM, 1f, attachToParentEnd = true),
+        BoneId.HIP_R to BoneRestSpec(0f, LEG_HIP_Y_OFFSET_NORM, 0.060f, -84f, pointsUp = false),
+        BoneId.UPPER_LEG_R to BoneRestSpec(0f, 0f, UPPER_LEG_LEN_NORM, -4f, attachToParentEnd = true, inheritParentRotation = false),
+        BoneId.LOWER_LEG_R to BoneRestSpec(0f, UPPER_LEG_LEN_NORM, LOWER_LEG_LEN_NORM, 3f, attachToParentEnd = true),
         BoneId.FOOT_R to BoneRestSpec(0f, LOWER_LEG_LEN_NORM, FOOT_LEN_NORM, -90f, attachToParentEnd = true),
     )
 

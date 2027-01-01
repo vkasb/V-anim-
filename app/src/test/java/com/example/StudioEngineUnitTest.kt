@@ -1099,13 +1099,12 @@ class StudioEngineUnitTest {
         isBlinking = false,
         bodyBuild = build,
       )
+      val torso = rig.bones[BoneId.TORSO]!!
       val upperArmL = rig.bones[BoneId.UPPER_ARM_L]!!
       val upperArmR = rig.bones[BoneId.UPPER_ARM_R]!!
-      assertEquals(
-        "${build.name} left shoulder X must align with right shoulder X",
-        upperArmR.startX,
-        upperArmL.startX,
-        0.5f,
+      assertTrue(
+        "${build.name} 3/4 view shoulders must bracket torso (${upperArmL.startX}, ${torso.endX}, ${upperArmR.startX})",
+        upperArmL.startX < torso.endX && upperArmR.startX > torso.endX && (upperArmR.startX - upperArmL.startX) > h * 0.08f,
       )
       val rigShifted = ChromaToonsRigEngine.computeWorldSkeleton(
         pose = idle,

@@ -476,4 +476,72 @@ class ExampleRobolectricTest {
     )
     assertNull("Oversized GIF canvas must be rejected to prevent OOM", com.example.studio.render.AnimatedGifCache.parseGifFrames(hugeCanvasGif))
   }
+
+  @Test
+  fun `manual mode never auto-creates keyframes on pose action expression flip or camera`() {
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    val vm = com.example.studio.ui.StudioViewModel(app)
+    val charEl = vm.uiState.value.project.elements.first {
+      it.type == com.example.studio.model.StageElementType.CHARACTER
+    }
+    vm.selectElement(charEl.id)
+    assertEquals(false, vm.uiState.value.autoKeyframe)
+
+    val beforeTf = vm.uiState.value.project.elements.first { it.id == charEl.id }.transformKeyframes.size
+    val beforePose = vm.uiState.value.project.elements.first { it.id == charEl.id }.poseKeyframes.size
+    val beforeAct = vm.uiState.value.project.elements.first { it.id == charEl.id }.actionKeyframes.size
+    val beforeUpper = vm.uiState.value.project.elements.first { it.id == charEl.id }.upperActionKeyframes.size
+    val beforeLower = vm.uiState.value.project.elements.first { it.id == charEl.id }.lowerActionKeyframes.size
+    val beforeExp = vm.uiState.value.project.elements.first { it.id == charEl.id }.expressionKeyframes.size
+    val beforeCam = vm.uiState.value.project.cameraKeyframes.size
+
+    vm.seekTo(2200L)
+    vm.selectBone(com.example.studio.model.BoneId.UPPER_ARM_R)
+    vm.setSelectedBoneRotationDeg(-35f)
+    vm.applyCharacterAction(com.example.studio.model.CharacterAction.WALK)
+    vm.setUpperBodyAction(com.example.studio.model.UpperBodyAction.WAVE_HELLO)
+    vm.setLowerBodyAction(com.example.studio.model.LowerBodyAction.STAND_STEADY)
+    vm.applyCharacterExpression(com.example.studio.model.FacialExpression.HAPPY)
+    vm.toggleFlipX()
+    vm.updateCameraKeyframeAtPlayhead(panX = 0.2f, zoom = 1.25f)
+
+    val after = vm.uiState.value.project.elements.first { it.id == charEl.id }
+    assertEquals("Manual flip must not create new transform keyframe", beforeTf, after.transformKeyframes.size)
+    assertTrue("Manual pose must not create new keyframe at 2200ms", after.poseKeyframes.none { kotlin.math.abs(it.timeMs - 2200L) < 100L })
+    assertEquals("Manual action must not add keyframe", beforeAct.coerceAtLeast(1), after.actionKeyframes.size)
+    assertEquals("Manual upper action must not add keyframe", beforeUpper.coerceAtLeast(1), after.upperActionKeyframes.size)
+    assertEquals("Manual lower action must not add keyframe", beforeLower.coerceAtLeast(1), after.lowerActionKeyframes.size)
+    assertTrue("Manual upper action must not create keyframe at 2200ms", after.upperActionKeyframes.none { kotlin.math.abs(it.timeMs - 2200L) < 100L })
+    assertTrue("Manual lower action must not create keyframe at 2200ms", after.lowerActionKeyframes.none { kotlin.math.abs(it.timeMs - 2200L) < 100L })
+    assertTrue("Manual expression must not add keyframe at 2200ms", after.expressionKeyframes.none { kotlin.math.abs(it.timeMs - 2200L) < 100L })
+    assertTrue("Manual camera update must not create keyframe at 2200ms", vm.uiState.value.project.cameraKeyframes.none { kotlin.math.abs(it.timeMs - 2200L) < 100L })
+    assertTrue("Manual mode should not accumulate extra pose keyframes", after.poseKeyframes.size <= beforePose.coerceAtLeast(1))
+    assertTrue("Manual mode should not accumulate extra exp keyframes", after.expressionKeyframes.size <= beforeExp.coerceAtLeast(1))
+    assertTrue("Manual mode should not accumulate extra cam keyframes", vm.uiState.value.project.cameraKeyframes.size <= beforeCam.coerceAtLeast(1))
+
+    // Pressing +Key MUST explicitly add a keyframe at playhead 2200ms
+    vm.addTransformKeyframeAtPlayhead()
+    val afterKey = vm.uiState.value.project.elements.first { it.id == charEl.id }
+    assertTrue("+Key must create a transform keyframe at playhead", afterKey.transformKeyframes.any { kotlin.math.abs(it.timeMs - 2200L) < 35L })
+
+    // Built-in human character in 3/4 view (!isFrontView) must have clearly separated arms and legs
+    val world = com.example.studio.rig.ChromaToonsRigEngine.computeWorldSkeleton(
+      pose = com.example.studio.rig.SkeletonPose(),
+      anchorX = 500f,
+      anchorY = 800f,
+      charHeightPx = 1000f,
+      rootRotationDeg = 0f,
+      flipX = false,
+      flipY = false,
+      expression = com.example.studio.model.FacialExpression.IDLE,
+      mouthShape = com.example.studio.model.MouthShape.CLOSED,
+      isBlinking = false,
+      isFrontView = false,
+    )
+    val armGap = kotlin.math.abs(world.bones[com.example.studio.model.BoneId.UPPER_ARM_R]!!.startX - world.bones[com.example.studio.model.BoneId.UPPER_ARM_L]!!.startX)
+    val legGap = kotlin.math.abs(world.bones[com.example.studio.model.BoneId.UPPER_LEG_R]!!.startX - world.bones[com.example.studio.model.BoneId.UPPER_LEG_L]!!.startX)
+    assertTrue("Built-in 3/4 view shoulders must be separated (got $armGap)", armGap > 80f)
+    assertTrue("Built-in 3/4 view hips must be separated (got $legGap)", legGap > 50f)
+  }
 }
+

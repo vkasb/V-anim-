@@ -1218,8 +1218,8 @@ object ComicCharacterPartPainters {
       isStick -> 1.02f
       else -> 1f
     }
-    val headRx = len * (if (isKid) 0.64f else 0.58f) * headScaleX
-    val headRy = len * (if (isKid) 0.64f else 0.60f) * headScaleY
+    val headRx = len * (if (isKid) 0.62f else 0.56f) * headScaleX
+    val headRy = len * (if (isKid) 0.62f else 0.58f) * headScaleY
     val sway = sin(rig.secondaryPhaseRad) * headRx * 0.04f
 
     canvas.save()

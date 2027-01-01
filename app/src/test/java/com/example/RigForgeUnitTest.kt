@@ -448,9 +448,9 @@ class RigForgeUnitTest {
         )
 
         // 1. Exact human bone lengths & zero waist gap
-        assertEquals(0.255f * h, solved.bones[BoneId.TORSO]!!.lengthPx, 0.05f)
-        assertEquals(0.038f * h, solved.bones[BoneId.NECK]!!.lengthPx, 0.05f)
-        assertEquals(0.245f * h, solved.bones[BoneId.HEAD]!!.lengthPx, 0.05f)
+        assertEquals(0.270f * h, solved.bones[BoneId.TORSO]!!.lengthPx, 0.05f)
+        assertEquals(0.056f * h, solved.bones[BoneId.NECK]!!.lengthPx, 0.05f)
+        assertEquals(0.205f * h, solved.bones[BoneId.HEAD]!!.lengthPx, 0.05f)
         assertEquals(0.132f * h, solved.bones[BoneId.UPPER_ARM_L]!!.lengthPx, 0.05f)
         assertEquals(0.122f * h, solved.bones[BoneId.LOWER_ARM_L]!!.lengthPx, 0.05f)
         assertEquals(0.055f * h, solved.bones[BoneId.HAND_L]!!.lengthPx, 0.05f)
@@ -1102,15 +1102,6 @@ class RigForgeUnitTest {
         for (cat in com.example.studio.rigforge.draw.StampCategory.entries) {
             val count = stamps.count { it.category == cat }
             assertTrue("Category ${cat.name} must not be empty", count > 0)
-        }
-    }
-
-    @Test
-    fun wardrobePresetCatalog_containsTraditionalIndianWearAndTamad() {
-        val ids = com.example.studio.rigforge.wardrobe.WardrobePresetCatalog.allPresets.map { it.id }.toSet()
-        val required = listOf("top_kurta", "bot_dhoti", "head_gandhi_cap", "foot_tamad", "foot_payal", "foot_chappal")
-        for (id in required) {
-            assertTrue("Missing wardrobe preset: $id", id in ids)
         }
     }
 

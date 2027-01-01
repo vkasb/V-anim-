@@ -1,15 +1,8 @@
 package com.example.studio.rigforge.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,14 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -47,33 +34,21 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import com.example.studio.rigforge.draw.ColorHexUtil
-import com.example.studio.rigforge.draw.ColorTargetMode
-import com.example.studio.rigforge.draw.FillTexture
-import com.example.studio.rigforge.draw.HexColorPickerPanel
 import com.example.studio.rigforge.model.StudioCategory
 import com.example.studio.rigforge.ui.StudioUiState
 import com.example.studio.rigforge.ui.StudioViewModel
@@ -88,186 +63,7 @@ import com.example.studio.rigforge.ui.theme.StudioSurface
 import com.example.studio.rigforge.ui.theme.StudioSurfaceElevated
 import com.example.studio.rigforge.ui.theme.StudioTextPrimary
 import com.example.studio.rigforge.ui.theme.StudioTextSecondary
-import com.example.studio.rigforge.wardrobe.WardrobeCategory
-import com.example.studio.rigforge.wardrobe.WardrobePreset
-import com.example.studio.rigforge.wardrobe.WardrobePresetCatalog
 
-/**
- * 1-Click Fixed Auto-Layered Wardrobe Popover Dialog.
- * Includes Torso clothes, Indian traditional wear (Dhoti-Kurta, Suit-Salwar, Saree),
- * Caps/Pagdi/Hair, Shoes/Chappal/Tamad/Payal, and Jewelry — all editable with
- * Fill Color, Outline Color, Outline Width, Size, and Solid/Spray/Scratched textures.
- */
-@Composable
-fun WardrobePopoverDialog(
-    onApplyPreset: (WardrobePreset, Int, Int, Float, FillTexture, Float) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var activeCategory by remember { mutableStateOf(WardrobeCategory.TORSO) }
-    var fillArgb by remember { mutableIntStateOf(0xFFF59E0B.toInt()) }
-    var outlineArgb by remember { mutableIntStateOf(0xFF111827.toInt()) }
-    var outlineWidthPx by remember { mutableFloatStateOf(8f) }
-    var fillTexture by remember { mutableStateOf(FillTexture.SOLID) }
-    var sizeScale by remember { mutableFloatStateOf(1.0f) }
-    var showColorWheel by remember { mutableStateOf(false) }
-    var colorTarget by remember { mutableStateOf(ColorTargetMode.FILL) }
-    val recentColors = remember { mutableStateListOf(0xFFF59E0B.toInt(), 0xFF3B82F6.toInt(), 0xFFDC2626.toInt(), 0xFFFFFFFF.toInt(), 0xFF111827.toInt()) }
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            color = StudioSurface,
-            shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, StudioOutline),
-            modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp),
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("1-Click Wardrobe & Accessories", color = StudioTextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close wardrobe", tint = StudioTextSecondary)
-                    }
-                }
-
-                // Category tabs
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                ) {
-                    WardrobeCategory.entries.forEach { cat ->
-                        FilterChip(
-                            selected = activeCategory == cat,
-                            onClick = { activeCategory = cat },
-                            label = { Text(cat.label, fontSize = 10.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PartAmber,
-                                selectedLabelColor = StudioObsidian,
-                            ),
-                            modifier = Modifier.testTag("wardrobe_cat_${cat.name.lowercase()}"),
-                        )
-                    }
-                }
-
-                // Color / Fill / Outline / Texture quick strip
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(ColorHexUtil.argbToComposeColor(fillArgb))
-                            .border(3.dp, ColorHexUtil.argbToComposeColor(outlineArgb), CircleShape)
-                            .clickable { showColorWheel = !showColorWheel }
-                            .testTag("wardrobe_color_button"),
-                    )
-                    FillTexture.entries.forEach { tex ->
-                        FilterChip(
-                            selected = fillTexture == tex,
-                            onClick = { fillTexture = tex },
-                            label = { Text(tex.label, fontSize = 10.sp) },
-                        )
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("Size", color = StudioTextSecondary, fontSize = 10.sp, modifier = Modifier.width(34.dp))
-                    Slider(
-                        value = sizeScale,
-                        onValueChange = { sizeScale = it },
-                        valueRange = 0.6f..1.5f,
-                        modifier = Modifier.weight(1f).height(30.dp),
-                    )
-                    Text("${String.format("%.1f", sizeScale)}x", color = StudioTextPrimary, fontSize = 10.sp, modifier = Modifier.width(34.dp))
-                }
-
-                if (showColorWheel) {
-                    Column(modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
-                        HexColorPickerPanel(
-                            selectedArgb = if (colorTarget == ColorTargetMode.FILL) fillArgb else outlineArgb,
-                            recentColors = recentColors,
-                            onColorSelected = { argb ->
-                                if (colorTarget == ColorTargetMode.FILL) fillArgb = argb else outlineArgb = argb
-                                if (recentColors.firstOrNull() != argb) {
-                                    recentColors.remove(argb)
-                                    recentColors.add(0, argb)
-                                }
-                            },
-                            showFillOutlineTabs = true,
-                            activeTargetMode = colorTarget,
-                            onTargetModeChange = { colorTarget = it },
-                            fillArgb = fillArgb,
-                            outlineArgb = outlineArgb,
-                            outlineWidthPx = outlineWidthPx,
-                            onOutlineWidthChange = { outlineWidthPx = it },
-                            onApplyDismiss = { showColorWheel = false },
-                        )
-                    }
-                }
-
-                val presets = remember(activeCategory) { WardrobePresetCatalog.byCategory(activeCategory) }
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    contentPadding = PaddingValues(2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxWidth().height(250.dp),
-                ) {
-                    items(presets, key = { it.id }) { preset ->
-                        val preview = remember(preset.id, fillArgb, outlineArgb, fillTexture, outlineWidthPx) {
-                            WardrobePresetCatalog.renderPresetBitmap(
-                                preset = preset,
-                                fillArgb = fillArgb,
-                                outlineArgb = outlineArgb,
-                                outlineWidthPx = outlineWidthPx,
-                                fillTexture = fillTexture,
-                                sizePx = 128,
-                            ).asImageBitmap()
-                        }
-                        Surface(
-                            onClick = {
-                                onApplyPreset(
-                                    preset,
-                                    fillArgb,
-                                    outlineArgb,
-                                    outlineWidthPx,
-                                    fillTexture,
-                                    preset.defaultScale * sizeScale,
-                                )
-                            },
-                            shape = RoundedCornerShape(10.dp),
-                            color = StudioSurfaceElevated,
-                            border = BorderStroke(1.dp, StudioOutline),
-                            modifier = Modifier.testTag("wardrobe_item_${preset.id}"),
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.padding(6.dp),
-                            ) {
-                                Image(bitmap = preview, contentDescription = preset.label, modifier = Modifier.size(52.dp))
-                                Text(
-                                    text = preset.label,
-                                    color = StudioTextPrimary,
-                                    fontSize = 9.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 /**
  * Layer Management Popover with Hide/Unhide, Duplicate, Delete, Up/Down reorder,
@@ -339,7 +135,7 @@ fun LayerManagerPopoverDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth().height(340.dp),
                 ) {
-                    // Custom / Wardrobe / Accessory Layers
+                    // Custom / Accessory Layers
                     items(state.activeViewRig.customBones.reversed(), key = { it.id }) { cb ->
                         val selected = state.selectedCustomBoneId == cb.id
                         Surface(

@@ -105,7 +105,6 @@ import com.example.studio.rigforge.ui.components.PartsPanel
 import com.example.studio.rigforge.ui.components.StudioBottomDock
 import com.example.studio.rigforge.ui.components.StudioTogglePill
 import com.example.studio.rigforge.ui.components.VehicleCanvas
-import com.example.studio.rigforge.ui.components.WardrobePopoverDialog
 import com.example.studio.rigforge.ui.theme.BoneCyan
 import com.example.studio.rigforge.ui.theme.PartAmber
 import com.example.studio.rigforge.ui.theme.StatusCoral
@@ -135,7 +134,6 @@ fun StudioScreen(
     onExitToStudio: (() -> Unit)? = null,
     onSaveToScene: (() -> Unit)? = null,
 ) {
-    var showWardrobePopover by remember { mutableStateOf(false) }
     var showLayerManagerPopover by remember { mutableStateOf(false) }
     var showNewCharDialog by remember { mutableStateOf(false) }
 
@@ -191,7 +189,6 @@ fun StudioScreen(
                             CreatorModeStrip(
                                 state = state,
                                 viewModel = viewModel,
-                                onOpenWardrobe = { showWardrobePopover = true },
                                 onOpenLayers = { showLayerManagerPopover = true },
                                 onOpenNewCharacter = { showNewCharDialog = true },
                             )
@@ -253,7 +250,6 @@ fun StudioScreen(
                             CreatorModeStrip(
                                 state = state,
                                 viewModel = viewModel,
-                                onOpenWardrobe = { showWardrobePopover = true },
                                 onOpenLayers = { showLayerManagerPopover = true },
                                 onOpenNewCharacter = { showNewCharDialog = true },
                             )
@@ -271,15 +267,6 @@ fun StudioScreen(
                 }
             }
         }
-    }
-
-    if (showWardrobePopover && state.activeCategory.isCharacter) {
-        WardrobePopoverDialog(
-            onApplyPreset = { preset, fill, outline, outlineW, texture, scale ->
-                viewModel.applyWardrobePreset(preset, fill, outline, outlineW, texture, scale)
-            },
-            onDismiss = { showWardrobePopover = false },
-        )
     }
 
     if (showLayerManagerPopover && state.activeCategory.isCharacter) {
@@ -671,7 +658,6 @@ private fun CreatorTopBar(
 private fun CreatorModeStrip(
     state: StudioUiState,
     viewModel: StudioViewModel,
-    onOpenWardrobe: () -> Unit,
     onOpenLayers: () -> Unit,
     onOpenNewCharacter: () -> Unit,
 ) {
@@ -700,13 +686,6 @@ private fun CreatorModeStrip(
             ) {
                 Icon(Icons.Filled.FolderOpen, contentDescription = "Character Drafts", tint = BoneCyan)
             }
-            StudioTogglePill(
-                label = "Wardrobe",
-                checked = false,
-                accent = PartAmber,
-                onToggle = onOpenWardrobe,
-                modifier = Modifier.testTag("open_wardrobe_button"),
-            )
             StudioTogglePill(
                 label = "Layers",
                 checked = false,

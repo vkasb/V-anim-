@@ -911,7 +911,7 @@ object VectorCharacterRenderer {
       else -> 1f
     }
     val outlineAlphaMult = if (artStyle == CharacterArtStyle.FLAT_VECTOR) 0.28f else 1f
-    val baseStrokeW = (h * 0.0112f * outlineMult).coerceIn(1.2f, 6.8f)
+    val baseStrokeW = (h * 0.0056f * outlineMult).coerceIn(0.9f, 3.6f)
     val baseOutlineColor = if (isTribeStick) {
       Color.argb((252 * opacity).toInt().coerceIn(24, 255), 21, 21, 24)
     } else {
@@ -1158,17 +1158,17 @@ object VectorCharacterRenderer {
           val nDy = neck.endY - neck.startY
           val nLen = hypot(nDx, nDy).coerceAtLeast(4f)
           val nAng = atan2(nDy, nDx) * (180f / PI.toFloat())
-          val nr = h * if (isKid) 0.031f else 0.028f
+          val nr = h * if (isKid) 0.035f else 0.032f
           canvas.save()
           canvas.translate(neck.startX, neck.startY)
           canvas.rotate(nAng)
           fillPaint.colorFilter = null
           fillPaint.alpha = alphaInt
           fillPaint.shader = LinearGradient(0f, -nr, 0f, nr, skinShade, darken(skinShade, 0.90f), Shader.TileMode.CLAMP)
-          canvas.drawRect(-nLen * 0.05f, -nr, nLen * 1.35f, nr, fillPaint)
+          canvas.drawRect(-nLen * 0.18f, -nr, nLen * 1.40f, nr, fillPaint)
           fillPaint.shader = null
-          canvas.drawLine(0f, -nr, nLen * 1.15f, -nr, outlinePaint)
-          canvas.drawLine(0f, nr, nLen * 1.15f, nr, outlinePaint)
+          canvas.drawLine(-nLen * 0.10f, -nr, nLen * 1.25f, -nr, outlinePaint)
+          canvas.drawLine(-nLen * 0.10f, nr, nLen * 1.25f, nr, outlinePaint)
           canvas.restore()
         }
       }
@@ -1337,11 +1337,11 @@ object VectorCharacterRenderer {
 
     // Symmetrical front geometry when rig.isFrontView == true, otherwise strict 3/4 alignment
     val isFront = rig.isFrontView
-    val backNeckX = if (isFront) -h * 0.050f * ts else -h * 0.032f * ts
-    val backHipX = if (isFront) -h * (if (isSlim) 0.072f else 0.092f) * ts else -h * (if (isSlim) 0.056f else 0.068f) * ts
-    val frontChestX = if (isFront) h * (if (isSlim) 0.088f else if (isKid) 0.090f else 0.102f) * ts else h * (if (isSlim) 0.050f else if (isKid) 0.056f else 0.064f) * ts
-    val frontBellyX = if (isFront) -backHipX else h * (if (isSlim) 0.076f else if (isKid) 0.100f else 0.112f) * ts
-    val frontWaistX = if (isFront) frontBellyX * 0.90f else h * (if (isSlim) 0.062f else 0.096f) * ts
+    val backNeckX = if (isFront) -h * 0.050f * ts else -h * 0.036f * ts
+    val backHipX = if (isFront) -h * (if (isSlim) 0.072f else 0.092f) * ts else -h * (if (isSlim) 0.068f else 0.082f) * ts
+    val frontChestX = if (isFront) h * (if (isSlim) 0.088f else if (isKid) 0.090f else 0.102f) * ts else h * (if (isSlim) 0.068f else if (isKid) 0.074f else 0.084f) * ts
+    val frontBellyX = if (isFront) -backHipX else h * (if (isSlim) 0.082f else if (isKid) 0.098f else 0.106f) * ts
+    val frontWaistX = if (isFront) frontBellyX * 0.90f else h * (if (isSlim) 0.072f else 0.092f) * ts
     val cx34 = if (isFront) 0f else frontChestX * 0.28f
 
     canvas.save()
@@ -1886,8 +1886,8 @@ object VectorCharacterRenderer {
     val len = hypot(torso.endX - torso.startX, torso.endY - torso.startY).coerceAtLeast(10f)
     val ang = atan2(torso.endY - torso.startY, torso.endX - torso.startX) * (180f / PI.toFloat())
     val isSlim = style.bodyBuild == BodyBuild.SLIM
-    val backHipX = if (rig.isFrontView) -h * (if (isSlim) 0.072f else 0.092f) * ts else -h * (if (isSlim) 0.056f else 0.068f) * ts
-    val frontBellyX = if (rig.isFrontView) -backHipX else h * (if (isSlim) 0.076f else 0.112f) * ts
+    val backHipX = if (rig.isFrontView) -h * (if (isSlim) 0.072f else 0.092f) * ts else -h * (if (isSlim) 0.068f else 0.082f) * ts
+    val frontBellyX = if (rig.isFrontView) -backHipX else h * (if (isSlim) 0.082f else 0.106f) * ts
 
     canvas.save()
     canvas.translate(torso.startX, torso.startY)

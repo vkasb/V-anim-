@@ -337,11 +337,11 @@ fun CharactersToolPanel(
             vm.selectSubTool(BottomSubTool.LOOK_WARDROBE)
           },
           colors = ButtonDefaults.buttonColors(containerColor = CyanElectric, contentColor = StudioVoid),
-          modifier = Modifier.fillMaxWidth().testTag("btn_open_wardrobe"),
+          modifier = Modifier.fillMaxWidth().testTag("btn_open_look"),
         ) {
           Icon(Icons.Default.Palette, contentDescription = null, modifier = Modifier.size(15.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Customize Look & Wardrobe", fontSize = 11.sp)
+          Text("Customize Look", fontSize = 11.sp)
         }
         if (!selected.rigStyle.customSpriteSheetPath.isNullOrBlank()) {
           Button(

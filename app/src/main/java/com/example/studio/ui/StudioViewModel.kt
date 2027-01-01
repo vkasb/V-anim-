@@ -1839,7 +1839,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
       }
       val cam = TimelineAndCameraMath.evaluateCamera(_uiState.value.project.cameraKeyframes, t)
-      updateCameraKeyframeAtPlayhead(panX = cam.panX, panY = cam.panY, zoom = cam.zoom, shake = 0f)
+      updateCameraKeyframeAtPlayhead(panX = cam.panX, panY = cam.panY, zoom = cam.zoom, shake = 0f, forceCreate = true)
+      _uiState.update { it.copy(statusBannerMessage = "Camera keyframe added") }
       return
     }
     commitProject { proj ->
@@ -1865,6 +1866,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         },
       )
     }
+    _uiState.update { it.copy(statusBannerMessage = "Keyframe added") }
   }
 
   fun copyTransformKeyframeAtPlayhead() {
@@ -2086,15 +2088,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     )
     // Only record the dragged limb chain so untouched actions on other limbs continue animating!
     val affectedBones = ChromaToonsRigEngine.bonesForDraggedBone(boneId)
+    val autoKey = _uiState.value.autoKeyframe
     val existingNear = el.poseKeyframes.firstOrNull { abs(it.timeMs - t) < 40L }
-    val mergedAngles = (existingNear?.boneAngles ?: emptyMap()).toMutableMap()
+    val targetKf = if (autoKey || existingNear != null || el.poseKeyframes.isEmpty()) {
+      existingNear
+    } else {
+      el.poseKeyframes.minByOrNull { abs(it.timeMs - t) }
+    }
+    val targetTime = targetKf?.timeMs ?: if (autoKey) t else el.startMs
+    val mergedAngles = (targetKf?.boneAngles ?: emptyMap()).toMutableMap()
     affectedBones.forEach { b -> mergedAngles[b] = newPose.angleFor(b) }
     val poseKf = PoseKeyframe(
-      timeMs = existingNear?.timeMs ?: t,
+      timeMs = targetTime,
       boneAngles = mergedAngles,
-      hipOffsetX = if (boneId == BoneId.TORSO) newPose.hipOffsetX else (existingNear?.hipOffsetX ?: 0f),
-      hipOffsetY = if (boneId == BoneId.TORSO) newPose.hipOffsetY else (existingNear?.hipOffsetY ?: 0f),
-      curve = _uiState.value.selectedCurve,
+      hipOffsetX = if (boneId == BoneId.TORSO) newPose.hipOffsetX else (targetKf?.hipOffsetX ?: 0f),
+      hipOffsetY = if (boneId == BoneId.TORSO) newPose.hipOffsetY else (targetKf?.hipOffsetY ?: 0f),
+      curve = targetKf?.curve ?: _uiState.value.selectedCurve,
     )
     commitProject(recordUndo = false) { proj ->
       proj.copy(
@@ -2112,20 +2121,27 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     val id = _uiState.value.selectedElementId ?: return
     val bone = _uiState.value.selectedBone ?: return
     val t = _uiState.value.playheadMs
+    val autoKey = _uiState.value.autoKeyframe
     val clamped = angleDeg.coerceIn(-180f, 180f)
     commitProject(recordUndo = false) { proj ->
       proj.copy(
         elements = proj.elements.map { el ->
           if (el.id != id || el.type != StageElementType.CHARACTER) el else {
             val existingNear = el.poseKeyframes.firstOrNull { abs(it.timeMs - t) < 40L }
-            val mergedAngles = (existingNear?.boneAngles ?: emptyMap()).toMutableMap()
+            val targetKf = if (autoKey || existingNear != null || el.poseKeyframes.isEmpty()) {
+              existingNear
+            } else {
+              el.poseKeyframes.minByOrNull { abs(it.timeMs - t) }
+            }
+            val targetTime = targetKf?.timeMs ?: if (autoKey) t else el.startMs
+            val mergedAngles = (targetKf?.boneAngles ?: emptyMap()).toMutableMap()
             mergedAngles[bone] = clamped
             val poseKf = PoseKeyframe(
-              timeMs = existingNear?.timeMs ?: t,
+              timeMs = targetTime,
               boneAngles = mergedAngles,
-              hipOffsetX = existingNear?.hipOffsetX ?: 0f,
-              hipOffsetY = existingNear?.hipOffsetY ?: 0f,
-              curve = _uiState.value.selectedCurve,
+              hipOffsetX = targetKf?.hipOffsetX ?: 0f,
+              hipOffsetY = targetKf?.hipOffsetY ?: 0f,
+              curve = targetKf?.curve ?: _uiState.value.selectedCurve,
             )
             val filtered = el.poseKeyframes.filterNot { abs(it.timeMs - poseKf.timeMs) < 40L }
             el.copy(poseKeyframes = (filtered + poseKf).sortedBy { it.timeMs })
@@ -2222,6 +2238,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun applyCharacterAction(action: CharacterAction) {
     val id = _uiState.value.selectedElementId ?: return
     val t = _uiState.value.playheadMs
+    val autoKey = _uiState.value.autoKeyframe
     val phaseOffset = if (_uiState.value.isPlaying) 0L else (action.cycleMs / 4L)
     commitProject { proj ->
       proj.copy(
@@ -2233,14 +2250,30 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
               el.actionKeyframes.first().phaseOffsetMs == 0L
             val nearAction = if (isSingleDefaultIdle) null
               else el.actionKeyframes.filter { abs(it.timeMs - t) <= 180L }.minByOrNull { abs(it.timeMs - t) }
-            val targetTime = if (isSingleDefaultIdle) el.startMs else (nearAction?.timeMs ?: t)
-            val filteredFull = if (isSingleDefaultIdle) emptyList()
-              else el.actionKeyframes.filterNot { abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L }
-            val filteredUpper = el.upperActionKeyframes.filterNot {
-              abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L
+            val targetTime = when {
+              isSingleDefaultIdle -> el.startMs
+              nearAction != null -> nearAction.timeMs
+              autoKey -> t
+              el.actionKeyframes.isNotEmpty() -> el.actionKeyframes.minByOrNull { abs(it.timeMs - t) }!!.timeMs
+              else -> el.startMs
             }
-            val filteredLower = el.lowerActionKeyframes.filterNot {
-              abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L
+            val filteredFull = if (isSingleDefaultIdle) emptyList()
+              else el.actionKeyframes.filterNot { abs(it.timeMs - targetTime) <= 180L }
+            val nextUpper = if (autoKey) {
+              val filteredUpper = el.upperActionKeyframes.filterNot { abs(it.timeMs - targetTime) <= 180L }
+              (filteredUpper + UpperActionKeyframe(timeMs = targetTime, action = UpperBodyAction.INHERIT_FULL)).sortedBy { it.timeMs }
+            } else {
+              el.upperActionKeyframes.map {
+                if (abs(it.timeMs - targetTime) <= 180L) it.copy(action = UpperBodyAction.INHERIT_FULL) else it
+              }
+            }
+            val nextLower = if (autoKey) {
+              val filteredLower = el.lowerActionKeyframes.filterNot { abs(it.timeMs - targetTime) <= 180L }
+              (filteredLower + LowerActionKeyframe(timeMs = targetTime, action = LowerBodyAction.INHERIT_FULL)).sortedBy { it.timeMs }
+            } else {
+              el.lowerActionKeyframes.map {
+                if (abs(it.timeMs - targetTime) <= 180L) it.copy(action = LowerBodyAction.INHERIT_FULL) else it
+              }
             }
             val cleanedPoses = el.poseKeyframes.mapNotNull { pk ->
               if (abs(pk.timeMs - targetTime) <= 180L) null
@@ -2254,8 +2287,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             el.copy(
               actionKeyframes = (filteredFull + ActionKeyframe(timeMs = targetTime, action = action, phaseOffsetMs = phaseOffset)).sortedBy { it.timeMs },
-              upperActionKeyframes = (filteredUpper + UpperActionKeyframe(timeMs = targetTime, action = UpperBodyAction.INHERIT_FULL)).sortedBy { it.timeMs },
-              lowerActionKeyframes = (filteredLower + LowerActionKeyframe(timeMs = targetTime, action = LowerBodyAction.INHERIT_FULL)).sortedBy { it.timeMs },
+              upperActionKeyframes = nextUpper,
+              lowerActionKeyframes = nextLower,
               poseKeyframes = cleanedPoses,
             )
           }
@@ -2270,14 +2303,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun setUpperBodyAction(action: UpperBodyAction) {
     val id = _uiState.value.selectedElementId ?: return
     val t = _uiState.value.playheadMs
+    val autoKey = _uiState.value.autoKeyframe
     val phaseOffset = if (_uiState.value.isPlaying) 0L else (action.cycleMs / 4L)
     commitProject { proj ->
       proj.copy(
         elements = proj.elements.map { el ->
           if (el.id != id || el.type != StageElementType.CHARACTER) el else {
             val nearUpper = el.upperActionKeyframes.filter { abs(it.timeMs - t) <= 180L }.minByOrNull { abs(it.timeMs - t) }
-            val targetTime = nearUpper?.timeMs ?: t
-            val filtered = el.upperActionKeyframes.filterNot { abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L }
+            val targetTime = when {
+              nearUpper != null -> nearUpper.timeMs
+              autoKey -> t
+              el.upperActionKeyframes.isNotEmpty() -> el.upperActionKeyframes.minByOrNull { abs(it.timeMs - t) }!!.timeMs
+              else -> el.startMs
+            }
+            val filtered = el.upperActionKeyframes.filterNot { abs(it.timeMs - targetTime) <= 180L }
             val cleanedPoses = el.poseKeyframes.mapNotNull { pk ->
               if (abs(pk.timeMs - targetTime) > 180L) pk
               else {
@@ -2301,14 +2340,20 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun setLowerBodyAction(action: LowerBodyAction) {
     val id = _uiState.value.selectedElementId ?: return
     val t = _uiState.value.playheadMs
+    val autoKey = _uiState.value.autoKeyframe
     val phaseOffset = if (_uiState.value.isPlaying) 0L else (action.cycleMs / 4L)
     commitProject { proj ->
       proj.copy(
         elements = proj.elements.map { el ->
           if (el.id != id || el.type != StageElementType.CHARACTER) el else {
             val nearLower = el.lowerActionKeyframes.filter { abs(it.timeMs - t) <= 180L }.minByOrNull { abs(it.timeMs - t) }
-            val targetTime = nearLower?.timeMs ?: t
-            val filtered = el.lowerActionKeyframes.filterNot { abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L }
+            val targetTime = when {
+              nearLower != null -> nearLower.timeMs
+              autoKey -> t
+              el.lowerActionKeyframes.isNotEmpty() -> el.lowerActionKeyframes.minByOrNull { abs(it.timeMs - t) }!!.timeMs
+              else -> el.startMs
+            }
+            val filtered = el.lowerActionKeyframes.filterNot { abs(it.timeMs - targetTime) <= 180L }
             val cleanedPoses = el.poseKeyframes.mapNotNull { pk ->
               if (abs(pk.timeMs - targetTime) > 180L) pk
               else {
@@ -2329,13 +2374,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun applyCharacterExpression(expression: FacialExpression) {
     val id = _uiState.value.selectedElementId ?: return
     val t = _uiState.value.playheadMs
+    val autoKey = _uiState.value.autoKeyframe
     commitProject { proj ->
       proj.copy(
         elements = proj.elements.map { el ->
           if (el.id != id || el.type != StageElementType.CHARACTER) el else {
             val nearExp = el.expressionKeyframes.filter { abs(it.timeMs - t) <= 180L }.minByOrNull { abs(it.timeMs - t) }
-            val targetTime = nearExp?.timeMs ?: t
-            val filtered = el.expressionKeyframes.filterNot { abs(it.timeMs - t) <= 180L || abs(it.timeMs - targetTime) <= 180L }
+            val targetTime = when {
+              nearExp != null -> nearExp.timeMs
+              autoKey -> t
+              el.expressionKeyframes.isNotEmpty() -> el.expressionKeyframes.minByOrNull { abs(it.timeMs - t) }!!.timeMs
+              else -> el.startMs
+            }
+            val filtered = el.expressionKeyframes.filterNot { abs(it.timeMs - targetTime) <= 180L }
             val kf = ExpressionKeyframe(timeMs = targetTime, expression = expression)
             el.copy(expressionKeyframes = (filtered + kf).sortedBy { it.timeMs })
           }
@@ -2347,6 +2398,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
   fun toggleFlipX() {
     val id = _uiState.value.selectedElementId ?: return
     val t = _uiState.value.playheadMs
+    val autoKey = _uiState.value.autoKeyframe
     commitProject { proj ->
       proj.copy(
         elements = proj.elements.map { el ->
@@ -2361,6 +2413,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 el.transformKeyframes.map { it.copy(flipX = nextFlip) }
               }
               el.copy(flipX = nextFlip, transformKeyframes = updatedTfs)
+            } else if (!autoKey) {
+              val sorted = el.transformKeyframes.sortedBy { it.timeMs }
+              val existingNear = sorted.firstOrNull { abs(it.timeMs - t) < 40L }
+              val targetKf = existingNear ?: sorted.minByOrNull { abs(it.timeMs - t) }
+              if (targetKf == null) {
+                val defaultY = if (el.type == StageElementType.BACKGROUND) 0.5f else 0.68f
+                el.copy(
+                  flipX = nextFlip,
+                  transformKeyframes = listOf(TransformKeyframe(timeMs = el.startMs, y = defaultY, flipX = nextFlip)),
+                )
+              } else {
+                val updatedTfs = el.transformKeyframes.map {
+                  if (it.id == targetKf.id) it.copy(flipX = nextFlip) else it
+                }
+                el.copy(
+                  flipX = if (el.transformKeyframes.size == 1) nextFlip else el.flipX,
+                  transformKeyframes = updatedTfs,
+                )
+              }
             } else {
               val defaultY = if (el.type == StageElementType.BACKGROUND) 0.5f else 0.68f
               val curr = TimelineAndCameraMath.evaluateTransform(el.transformKeyframes, t, defaultY = defaultY)
@@ -2692,21 +2763,39 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     panY: Float? = null,
     zoom: Float? = null,
     shake: Float? = null,
+    forceCreate: Boolean = false,
   ) {
     val t = _uiState.value.playheadMs
+    val autoKey = _uiState.value.autoKeyframe || forceCreate
     commitProject { proj ->
       val curr = TimelineAndCameraMath.evaluateCamera(proj.cameraKeyframes, t)
-      val filtered = proj.cameraKeyframes.filterNot { abs(it.timeMs - t) < 50L }
-      val kf = CameraKeyframe(
-        timeMs = t,
-        panX = (panX ?: curr.panX).coerceIn(-0.6f, 0.6f),
-        panY = (panY ?: curr.panY).coerceIn(-0.6f, 0.6f),
-        zoom = (zoom ?: curr.zoom).coerceIn(0.5f, 3.0f),
-        rotationDeg = curr.rotationDeg,
-        shakeIntensity = (shake ?: 0f).coerceIn(0f, 1f),
-        curve = _uiState.value.selectedCurve,
-      )
-      proj.copy(cameraKeyframes = (filtered + kf).sortedBy { it.timeMs })
+      val existingNear = proj.cameraKeyframes.firstOrNull { abs(it.timeMs - t) < 50L }
+      if (autoKey || existingNear != null || proj.cameraKeyframes.isEmpty()) {
+        val targetTime = existingNear?.timeMs ?: if (autoKey) t else 0L
+        val filtered = proj.cameraKeyframes.filterNot { abs(it.timeMs - targetTime) < 50L }
+        val kf = CameraKeyframe(
+          timeMs = targetTime,
+          panX = (panX ?: curr.panX).coerceIn(-0.6f, 0.6f),
+          panY = (panY ?: curr.panY).coerceIn(-0.6f, 0.6f),
+          zoom = (zoom ?: curr.zoom).coerceIn(0.5f, 3.0f),
+          rotationDeg = curr.rotationDeg,
+          shakeIntensity = (shake ?: existingNear?.shakeIntensity ?: 0f).coerceIn(0f, 1f),
+          curve = existingNear?.curve ?: _uiState.value.selectedCurve,
+        )
+        proj.copy(cameraKeyframes = (filtered + kf).sortedBy { it.timeMs })
+      } else {
+        val nearest = proj.cameraKeyframes.minByOrNull { abs(it.timeMs - t) } ?: return@commitProject proj
+        proj.copy(
+          cameraKeyframes = proj.cameraKeyframes.map {
+            if (it.id == nearest.id) it.copy(
+              panX = (panX ?: it.panX).coerceIn(-0.6f, 0.6f),
+              panY = (panY ?: it.panY).coerceIn(-0.6f, 0.6f),
+              zoom = (zoom ?: it.zoom).coerceIn(0.5f, 3.0f),
+              shakeIntensity = (shake ?: it.shakeIntensity).coerceIn(0f, 1f),
+            ) else it
+          },
+        )
+      }
     }
   }
 
