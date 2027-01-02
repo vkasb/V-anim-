@@ -189,14 +189,14 @@ object VectorCharacterRenderer {
   }
 
   private fun defaultSlotBaseZ(slot: SpriteSlot, isFrontView: Boolean): Int = when (slot) {
-    SpriteSlot.UPPER_LEG_L -> 0
-    SpriteSlot.LOWER_LEG_L -> 1
-    SpriteSlot.FOOT_L -> 2
-    SpriteSlot.FULL_LEG_L -> 1
-    SpriteSlot.UPPER_LEG_R -> 10
-    SpriteSlot.LOWER_LEG_R -> 11
-    SpriteSlot.FOOT_R -> 12
-    SpriteSlot.FULL_LEG_R -> 11
+    SpriteSlot.UPPER_LEG_L -> if (isFrontView) 0 else 10
+    SpriteSlot.LOWER_LEG_L -> if (isFrontView) 1 else 11
+    SpriteSlot.FOOT_L -> if (isFrontView) 2 else 12
+    SpriteSlot.FULL_LEG_L -> if (isFrontView) 1 else 11
+    SpriteSlot.UPPER_LEG_R -> if (isFrontView) 10 else 0
+    SpriteSlot.LOWER_LEG_R -> if (isFrontView) 11 else 1
+    SpriteSlot.FOOT_R -> if (isFrontView) 12 else 2
+    SpriteSlot.FULL_LEG_R -> if (isFrontView) 11 else 1
     SpriteSlot.DHOTI_LEGS -> 14
     SpriteSlot.DHOTI_LEGS_SEATED -> 14
     SpriteSlot.UPPER_ARM_L -> if (isFrontView) 42 else 60
@@ -1058,48 +1058,61 @@ object VectorCharacterRenderer {
       }
     }
 
-    // 1. Back Leg (tucked behind torso/clothes by default) + Footwear
+    val legLIsFront = !rig.isFrontView
+    // 1. Left Leg (front overlapping leg in 3/4 view matching front ARM_L; back leg in Front view) + Footwear
     if (!isSuppressed(SpriteSlot.UPPER_LEG_L) && !isSuppressed(SpriteSlot.LOWER_LEG_L)) {
       queueTwoBoneLimb(
-        baseZ = 0, upperId = BoneId.UPPER_LEG_L, lowerId = BoneId.LOWER_LEG_L,
-        rRoot = h * 0.043f * ls, rMid = h * 0.034f * ls, rEnd = h * 0.025f * ls,
-        upperColor = pantsShade, upperShade = darken(pantsShade, 0.85f),
-        lowerColor = if (hasBareLowerLegs) skinShade else pantsShade,
-        lowerShade = if (hasBareLowerLegs) darken(skinShade, 0.85f) else darken(pantsShade, 0.85f),
+        baseZ = if (legLIsFront) 10 else 0, upperId = BoneId.UPPER_LEG_L, lowerId = BoneId.LOWER_LEG_L,
+        rRoot = h * (if (legLIsFront) 0.045f else 0.043f) * ls,
+        rMid = h * (if (legLIsFront) 0.036f else 0.034f) * ls,
+        rEnd = h * (if (legLIsFront) 0.026f else 0.025f) * ls,
+        upperColor = if (legLIsFront) pants else pantsShade,
+        upperShade = if (legLIsFront) pantsShade else darken(pantsShade, 0.85f),
+        lowerColor = if (hasBareLowerLegs) (if (legLIsFront) skin else skinShade) else (if (legLIsFront) pants else pantsShade),
+        lowerShade = if (hasBareLowerLegs) (if (legLIsFront) skinShade else darken(skinShade, 0.85f)) else (if (legLIsFront) pantsShade else darken(pantsShade, 0.85f)),
         sleeveRatioOnUpper = shortsRatio, clothPattern = ClothPattern.NONE, strokeRootCap = true,
       )
     }
     if (!isSuppressed(SpriteSlot.FOOT_L)) {
-      renderLayers += boneZ(2, BoneId.FOOT_L) to {
+      renderLayers += boneZ(if (legLIsFront) 12 else 2, BoneId.FOOT_L) to {
         if (isTribeStick) {
           drawTribeStickFootTick(canvas, rig, BoneId.FOOT_L, h, wf, alphaInt)
         } else {
           ComicCharacterPartPainters.drawFootwear(
-            canvas, rig, BoneId.FOOT_L, shoeShade, darken(shoeShade, 0.75f), skinShade,
+            canvas, rig, BoneId.FOOT_L,
+            if (legLIsFront) shoeColor else shoeShade,
+            if (legLIsFront) shoeShade else darken(shoeShade, 0.75f),
+            if (legLIsFront) skin else skinShade,
             style.footwearStyle, h, ls, alphaInt, fillPaint, outlinePaint,
           )
         }
       }
     }
 
-    // 2. Front Leg ( ALSO drawn BEFORE Torso so thigh top tucks cleanly inside/under belly & clothes! ) + Footwear
+    // 2. Right Leg (behind LEG_L in 3/4 view matching back ARM_R; front leg in Front view) + Footwear
     if (!isSuppressed(SpriteSlot.UPPER_LEG_R) && !isSuppressed(SpriteSlot.LOWER_LEG_R)) {
       queueTwoBoneLimb(
-        baseZ = 10, upperId = BoneId.UPPER_LEG_R, lowerId = BoneId.LOWER_LEG_R,
-        rRoot = h * 0.045f * ls, rMid = h * 0.036f * ls, rEnd = h * 0.026f * ls,
-        upperColor = pants, upperShade = pantsShade,
-        lowerColor = if (hasBareLowerLegs) skin else pants,
-        lowerShade = if (hasBareLowerLegs) skinShade else pantsShade,
+        baseZ = if (legLIsFront) 0 else 10, upperId = BoneId.UPPER_LEG_R, lowerId = BoneId.LOWER_LEG_R,
+        rRoot = h * (if (legLIsFront) 0.043f else 0.045f) * ls,
+        rMid = h * (if (legLIsFront) 0.034f else 0.036f) * ls,
+        rEnd = h * (if (legLIsFront) 0.025f else 0.026f) * ls,
+        upperColor = if (legLIsFront) pantsShade else pants,
+        upperShade = if (legLIsFront) darken(pantsShade, 0.85f) else pantsShade,
+        lowerColor = if (hasBareLowerLegs) (if (legLIsFront) skinShade else skin) else (if (legLIsFront) pantsShade else pants),
+        lowerShade = if (hasBareLowerLegs) (if (legLIsFront) darken(skinShade, 0.85f) else skinShade) else (if (legLIsFront) darken(pantsShade, 0.85f) else pantsShade),
         sleeveRatioOnUpper = shortsRatio, clothPattern = ClothPattern.NONE, strokeRootCap = true,
       )
     }
     if (!isSuppressed(SpriteSlot.FOOT_R)) {
-      renderLayers += boneZ(12, BoneId.FOOT_R) to {
+      renderLayers += boneZ(if (legLIsFront) 2 else 12, BoneId.FOOT_R) to {
         if (isTribeStick) {
           drawTribeStickFootTick(canvas, rig, BoneId.FOOT_R, h, wf, alphaInt)
         } else {
           ComicCharacterPartPainters.drawFootwear(
-            canvas, rig, BoneId.FOOT_R, shoeColor, shoeShade, skin,
+            canvas, rig, BoneId.FOOT_R,
+            if (legLIsFront) shoeShade else shoeColor,
+            if (legLIsFront) darken(shoeShade, 0.75f) else shoeShade,
+            if (legLIsFront) skinShade else skin,
             style.footwearStyle, h, ls, alphaInt, fillPaint, outlinePaint,
           )
         }
@@ -1199,10 +1212,10 @@ object VectorCharacterRenderer {
           fillPaint.colorFilter = null
           fillPaint.alpha = alphaInt
           fillPaint.shader = LinearGradient(0f, -nr, 0f, nr, skinShade, darken(skinShade, 0.90f), Shader.TileMode.CLAMP)
-          canvas.drawRect(-nLen * 0.30f, -nr, nLen * 1.45f, nr, fillPaint)
+          canvas.drawRect(-nLen * 1.20f, -nr, nLen * 1.55f, nr, fillPaint)
           fillPaint.shader = null
-          canvas.drawLine(-nLen * 0.15f, -nr, nLen * 1.25f, -nr, outlinePaint)
-          canvas.drawLine(-nLen * 0.15f, nr, nLen * 1.25f, nr, outlinePaint)
+          canvas.drawLine(-nLen * 0.95f, -nr, nLen * 1.25f, -nr, outlinePaint)
+          canvas.drawLine(-nLen * 0.95f, nr, nLen * 1.25f, nr, outlinePaint)
           canvas.restore()
         }
       }
@@ -1456,14 +1469,14 @@ object VectorCharacterRenderer {
         } else {
           lineTo(backHipX * 0.94f, -len * 0.42f)
         }
-        // Smooth left/back sloping shoulder curving up into collar
-        cubicTo(lShEdge * 1.02f, -len * 0.68f, lShEdge * 0.98f, -len * 0.83f, lShEdge * 0.76f, -len * 0.89f)
-        quadTo(backNeckX * 1.15f, -len * 0.95f, backNeckX * 0.62f, -len * 0.94f)
-        // Soft curved collar dip across top under shortened neck
-        quadTo(cx34 * 0.40f, -len * 0.90f, frontChestX * 0.44f, -len * 0.94f)
-        // Smooth right/front sloping shoulder descending cleanly
-        quadTo(rShEdge * 0.86f, -len * 0.91f, rShEdge, -len * 0.78f)
-        cubicTo(rShEdge * 1.02f, -len * 0.56f, frontWaistX * 0.98f, -len * 0.32f, frontBellyX, -len * 0.10f)
+        // Smooth rounded sloping shoulders matching user's drawn upper-body arch
+        cubicTo(lShEdge * 1.00f, -len * 0.62f, lShEdge * 0.94f, -len * 0.78f, lShEdge * 0.72f, -len * 0.855f)
+        quadTo(backNeckX * 1.15f, -len * 0.885f, backNeckX * 0.85f, -len * 0.875f)
+        // Clean collar line directly beneath neck
+        lineTo(frontChestX * 0.40f, -len * 0.875f)
+        // Smooth right/front rounded sloping shoulder matching left dome
+        quadTo(rShEdge * 0.80f, -len * 0.885f, rShEdge * 0.96f, -len * 0.77f)
+        cubicTo(rShEdge * 1.02f, -len * 0.62f, frontWaistX * 0.98f, -len * 0.34f, frontBellyX, -len * 0.10f)
         if (style.garmentCut == GarmentCutStyle.NONE) {
           cubicTo(frontBellyX * 1.02f, len * 0.05f, frontBellyX * 0.74f, hemY, cx34 * 0.35f, hemY)
         } else {
@@ -1528,27 +1541,41 @@ object VectorCharacterRenderer {
       )
     }
 
-    val frontX = if (isFront) 0f else frontChestX * 0.48f
+    val frontX = 0f
+    val vHalfW = h * 0.034f
+    val vTopY = -len * 0.90f
+    val vApexY = -len * 0.66f
+    fun drawCenteredVNeck() {
+      fillPaint.color = skin
+      val vPath = Path().apply {
+        moveTo(-vHalfW, vTopY)
+        lineTo(vHalfW, vTopY)
+        lineTo(0f, vApexY)
+        close()
+      }
+      canvas.drawPath(vPath, fillPaint)
+      canvas.drawLine(-vHalfW, vTopY, 0f, vApexY, outlinePaint)
+      canvas.drawLine(0f, vApexY, vHalfW, vTopY, outlinePaint)
+    }
     when (style.outfit) {
       CharacterOutfit.VEST_LUNGI -> {
         // Sleeveless white ribbed cotton baniyan neckline & scoop
         fillPaint.color = skin
-        canvas.drawOval(RectF(frontX - h * 0.028f, -len * 1.03f, frontX + h * 0.030f, -len * 0.72f), fillPaint)
-        canvas.drawArc(RectF(frontX - h * 0.028f, -len * 1.03f, frontX + h * 0.030f, -len * 0.72f), 0f, 180f, false, outlinePaint)
+        canvas.drawOval(RectF(frontX - h * 0.028f, -len * 0.94f, frontX + h * 0.030f, -len * 0.68f), fillPaint)
+        canvas.drawArc(RectF(frontX - h * 0.028f, -len * 0.94f, frontX + h * 0.030f, -len * 0.68f), 0f, 180f, false, outlinePaint)
         val ribP = Paint(outlinePaint).apply { strokeWidth = (outlinePaint.strokeWidth * 0.4f).coerceAtLeast(1f); color = darken(shirt, 0.88f) }
         for (ri in -2..2) {
-          val rx = frontX * 0.5f + ri * h * 0.018f
-          canvas.drawLine(rx, -len * 0.72f, rx, -len * 0.14f, ribP)
+          val rx = ri * h * 0.018f
+          canvas.drawLine(rx, -len * 0.68f, rx, -len * 0.14f, ribP)
         }
       }
       CharacterOutfit.KURTA_DHOTI, CharacterOutfit.GAMCHA_KURTA -> {
-        // Mandarin kurta collar + central button placket
-        fillPaint.color = accent
-        canvas.drawRoundRect(RectF(backNeckX * 0.7f, -len * 0.99f, frontChestX * 0.62f, -len * 0.85f), 5f, 5f, fillPaint)
-        canvas.drawLine(frontX, -len * 0.86f, frontX + h * 0.004f, -len * 0.42f, outlinePaint)
+        // Centered V-cut kurta neckline + vertical button placket
+        drawCenteredVNeck()
+        canvas.drawLine(0f, vApexY, 0f, -len * 0.36f, outlinePaint)
         fillPaint.color = accent
         for (bi in 0..2) {
-          canvas.drawCircle(frontX + h * 0.002f, -len * (0.76f - bi * 0.12f), h * 0.007f, fillPaint)
+          canvas.drawCircle(0f, -len * (0.58f - bi * 0.10f), h * 0.0065f, fillPaint)
         }
       }
       CharacterOutfit.SAREE_TRADITIONAL, CharacterOutfit.BRIDE_LEHENGA -> {
@@ -1845,21 +1872,15 @@ object VectorCharacterRenderer {
           val syTop = -len * (0.86f - si * 0.18f)
           canvas.drawRect(backHipX * 1.15f, syTop, frontBellyX * 1.15f, syTop + len * 0.075f, fillPaint)
         }
-        fillPaint.color = skin
-        val scoop = RectF(frontX - h * 0.025f, -len * 1.04f, frontX + h * 0.025f, -len * 0.80f)
-        canvas.drawArc(scoop, 0f, 180f, true, fillPaint)
-        canvas.drawArc(scoop, 0f, 180f, false, outlinePaint)
+        drawCenteredVNeck()
       }
       else -> {
-        // Clean round shirt neck cut with collar trim
-        fillPaint.color = skin
-        val scoop = RectF(frontX - h * 0.025f, -len * 1.04f, frontX + h * 0.025f, -len * 0.80f)
-        canvas.drawArc(scoop, 0f, 180f, true, fillPaint)
-        canvas.drawArc(scoop, 0f, 180f, false, outlinePaint)
+        // Clean centered V-neck cut directly beneath the neck matching user sketch
+        drawCenteredVNeck()
       }
     }
 
-    // Centered vertical button placket ("button wali patti") below round collar cut on shirts & kurtas
+    // Centered vertical button placket ("button wali patti") starting cleanly below the V-neck apex
     val drawsButtonPlacket = style.outfit in setOf(
       CharacterOutfit.CASUAL, CharacterOutfit.CHECK_SHIRT, CharacterOutfit.TSHIRT_SHORTS,
       CharacterOutfit.STRIPED_TEE, CharacterOutfit.POLICE_DAROGA, CharacterOutfit.POLICE_SIPAHI,
@@ -1868,7 +1889,7 @@ object VectorCharacterRenderer {
     )
     if (drawsButtonPlacket) {
       val pattiHalfW = (h * 0.0115f).coerceAtLeast(2.2f)
-      val pattiTop = -len * 0.81f
+      val pattiTop = vApexY
       val pattiBot = -len * 0.18f
       val pattiRect = RectF(frontX - pattiHalfW, pattiTop, frontX + pattiHalfW, pattiBot)
       val trimP = Paint(outlinePaint).apply { strokeWidth = (outlinePaint.strokeWidth * 0.58f).coerceAtLeast(1.1f) }
@@ -1877,7 +1898,7 @@ object VectorCharacterRenderer {
       canvas.drawRoundRect(pattiRect, 3f, 3f, trimP)
       val btnR = (h * 0.0062f).coerceIn(1.5f, 3.4f)
       for (bi in 0..2) {
-        val by = -len * (0.71f - bi * 0.19f)
+        val by = -len * (0.56f - bi * 0.15f)
         fillPaint.color = darken(shirt, 0.52f)
         canvas.drawCircle(frontX, by, btnR * 1.15f, fillPaint)
         fillPaint.color = Color.argb(alphaInt, 248, 250, 252)
@@ -1905,7 +1926,7 @@ object VectorCharacterRenderer {
       canvas.drawLine(pattiRect.left, pattiRect.bottom, pattiRect.right, pattiRect.bottom, pattiOutline)
       // Small front clasp / patti highlight
       fillPaint.color = if (usesSash) lighten(accent, 1.18f) else Color.argb(alphaInt, 250, 204, 21)
-      val claspCx = if (isFront) 0f else frontChestX * 0.43f
+      val claspCx = 0f
       val buckle = RectF(claspCx - h * 0.015f, beltTop + len * 0.01f, claspCx + h * 0.015f, beltBot - len * 0.01f)
       canvas.drawRoundRect(buckle, 3f, 3f, fillPaint)
       canvas.drawRoundRect(buckle, 3f, 3f, pattiOutline)
@@ -1914,6 +1935,32 @@ object VectorCharacterRenderer {
 
     // Crisp comic ink outline on torso (deterministic sketch/marker/flat styles supported)
     ComicCharacterPartPainters.drawArtOutline(canvas, torsoPath, outlinePaint, style.artStyle, seed = 3.6f)
+
+    // Seamless centered V-neck bridge over the top collar outline so neck flows straight into the body
+    val usesCenteredVNeck = style.outfit in setOf(
+      CharacterOutfit.CASUAL, CharacterOutfit.CHECK_SHIRT, CharacterOutfit.TSHIRT_SHORTS,
+      CharacterOutfit.STRIPED_TEE, CharacterOutfit.KURTA_DHOTI, CharacterOutfit.GAMCHA_KURTA,
+      CharacterOutfit.SALWAR_KAMEEZ, CharacterOutfit.POLICE_DAROGA, CharacterOutfit.POLICE_SIPAHI,
+      CharacterOutfit.DRIVER_UNIFORM, CharacterOutfit.FAUJI_CAMO, CharacterOutfit.GROOM_SHERWANI,
+      CharacterOutfit.RAJA_ROYAL,
+    )
+    if (usesCenteredVNeck) {
+      fillPaint.colorFilter = null
+      fillPaint.alpha = alphaInt
+      val neckBaseShade = darken(skin, 0.88f)
+      fillPaint.shader = LinearGradient(-vHalfW, 0f, vHalfW, 0f, neckBaseShade, darken(neckBaseShade, 0.90f), Shader.TileMode.CLAMP)
+      val openNeckTop = -len * 0.90f
+      val bridgePath = Path().apply {
+        moveTo(-vHalfW, openNeckTop)
+        lineTo(vHalfW, openNeckTop)
+        lineTo(0f, vApexY)
+        close()
+      }
+      canvas.drawPath(bridgePath, fillPaint)
+      fillPaint.shader = null
+      canvas.drawLine(-vHalfW, -len * 0.875f, 0f, vApexY, outlinePaint)
+      canvas.drawLine(0f, vApexY, vHalfW, -len * 0.875f, outlinePaint)
+    }
 
     // Gamcha (checkered red/accent scarf) draped over shoulder with swaying tail
     if (style.hasGamcha || style.outfit == CharacterOutfit.GAMCHA_KURTA) {

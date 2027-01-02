@@ -1395,12 +1395,12 @@ object ChromaToonsRigEngine {
       )
       recordBone(BoneId.HEAD, headStartX, headStartY, hdX, hdY)
 
-      // CLAVICLE_L (len 0.080, rest +78°, pointsDown) -> UPPER_ARM_L (inheritParentRotation = false -> inherits torsoA)
+      // CLAVICLE_L (len 0.088, rest +52°, pointsDown) -> UPPER_ARM_L (inheritParentRotation = false -> inherits torsoA)
       val (clLOffX, clLOffY) = rotOffset(ex("CLAVICLE_L"), ey("CLAVICLE_L"), torsoA)
       val (clLShX, clLShY, _) = stepRigDown(
         shX + clLOffX, shY + clLOffY,
-        torsoA + 78f + er("CLAVICLE_L"),
-        0.080f * h * es("CLAVICLE_L"),
+        torsoA + 52f + er("CLAVICLE_L"),
+        0.088f * h * es("CLAVICLE_L"),
       )
       val (lUaOffX, lUaOffY) = rotOffset(bx(BoneId.UPPER_ARM_L), by(BoneId.UPPER_ARM_L), torsoA)
       val lShX = clLShX + lUaOffX
@@ -1426,12 +1426,12 @@ object ChromaToonsRigEngine {
       )
       recordBone(BoneId.HAND_L, lWrX + lHnOffX, lWrY + lHnOffY, lHnX, lHnY)
 
-      // CLAVICLE_R (len 0.086, rest -76°, pointsDown) -> UPPER_ARM_R (inheritParentRotation = false -> inherits torsoA)
+      // CLAVICLE_R (len 0.090, rest -50°, pointsDown) -> UPPER_ARM_R (inheritParentRotation = false -> inherits torsoA)
       val (clROffX, clROffY) = rotOffset(ex("CLAVICLE_R"), ey("CLAVICLE_R"), torsoA)
       val (clRShX, clRShY, _) = stepRigDown(
         shX + clROffX, shY + clROffY,
-        torsoA - 76f + er("CLAVICLE_R"),
-        0.086f * h * es("CLAVICLE_R"),
+        torsoA - 50f + er("CLAVICLE_R"),
+        0.090f * h * es("CLAVICLE_R"),
       )
       val (rUaOffX, rUaOffY) = rotOffset(bx(BoneId.UPPER_ARM_R), by(BoneId.UPPER_ARM_R), torsoA)
       val rShX = clRShX + rUaOffX
@@ -1556,9 +1556,9 @@ object ChromaToonsRigEngine {
         0.038f
       }
 
-      // Rotate shoulder socket offsets WITH torsoA so arms stay rigidly pinned to shoulders during Walk/Run/Sit!
-      val lShBaseX = if (isFrontView) -shoulderSpread * h else -0.058f * wf * h
-      val lShBaseY = if (isFrontView) shoulderDrop * h else 0.032f * h
+      // Rotate shoulder socket offsets WITH torsoA so arms stay rigidly pinned right inside rounded shoulders!
+      val lShBaseX = if (isFrontView) -shoulderSpread * h else -0.056f * wf * h
+      val lShBaseY = if (isFrontView) shoulderDrop * h else 0.068f * h
       val (lShOffX, lShOffY) = rotOffset(lShBaseX + bx(BoneId.UPPER_ARM_L), lShBaseY + by(BoneId.UPPER_ARM_L), torsoA)
       val lShX = shX + lShOffX
       val lShY = shY + lShOffY
@@ -1575,8 +1575,8 @@ object ChromaToonsRigEngine {
       val (lHnX, lHnY, _) = step(lHnStartX, lHnStartY, lLaA + pose.handLDeg + br(BoneId.HAND_L), dims.handLen * bs(BoneId.HAND_L), upIsNegativeY = false)
       recordBone(BoneId.HAND_L, lHnStartX, lHnStartY, lHnX, lHnY)
 
-      val rShBaseX = if (isFrontView) shoulderSpread * h else 0.068f * wf * h
-      val rShBaseY = if (isFrontView) shoulderDrop * h else 0.034f * h
+      val rShBaseX = if (isFrontView) shoulderSpread * h else 0.060f * wf * h
+      val rShBaseY = if (isFrontView) shoulderDrop * h else 0.068f * h
       val (rShOffX, rShOffY) = rotOffset(rShBaseX + bx(BoneId.UPPER_ARM_R), rShBaseY + by(BoneId.UPPER_ARM_R), torsoA)
       val rShX = shX + rShOffX
       val rShY = shY + rShOffY
