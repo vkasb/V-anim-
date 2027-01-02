@@ -1205,17 +1205,17 @@ object VectorCharacterRenderer {
           val nDy = neck.endY - neck.startY
           val nLen = hypot(nDx, nDy).coerceAtLeast(4f)
           val nAng = atan2(nDy, nDx) * (180f / PI.toFloat())
-          val nr = h * if (isKid) 0.036f else 0.033f
+          val nr = h * if (isKid) 0.027f else 0.025f
           canvas.save()
           canvas.translate(neck.startX, neck.startY)
           canvas.rotate(nAng)
           fillPaint.colorFilter = null
           fillPaint.alpha = alphaInt
           fillPaint.shader = LinearGradient(0f, -nr, 0f, nr, skinShade, darken(skinShade, 0.90f), Shader.TileMode.CLAMP)
-          canvas.drawRect(-nLen * 1.20f, -nr, nLen * 1.55f, nr, fillPaint)
+          canvas.drawRect(-nLen * 2.10f, -nr, nLen * 1.85f, nr, fillPaint)
           fillPaint.shader = null
-          canvas.drawLine(-nLen * 0.95f, -nr, nLen * 1.25f, -nr, outlinePaint)
-          canvas.drawLine(-nLen * 0.95f, nr, nLen * 1.25f, nr, outlinePaint)
+          canvas.drawLine(-nLen * 1.80f, -nr, nLen * 1.45f, -nr, outlinePaint)
+          canvas.drawLine(-nLen * 1.80f, nr, nLen * 1.45f, nr, outlinePaint)
           canvas.restore()
         }
       }
@@ -1542,20 +1542,25 @@ object VectorCharacterRenderer {
     }
 
     val frontX = 0f
-    val vHalfW = h * 0.034f
-    val vTopY = -len * 0.90f
-    val vApexY = -len * 0.66f
-    fun drawCenteredVNeck() {
+    val vHalfW = h * if (isKid) 0.028f else 0.026f
+    val vTopY = -len * 0.895f
+    val vApexY = -len * 0.795f
+    val vCtrlY = -len * 0.715f
+    fun drawCenteredRoundNeck() {
       fillPaint.color = skin
-      val vPath = Path().apply {
+      val neckCutPath = Path().apply {
         moveTo(-vHalfW, vTopY)
         lineTo(vHalfW, vTopY)
-        lineTo(0f, vApexY)
+        lineTo(vHalfW, -len * 0.875f)
+        quadTo(0f, vCtrlY, -vHalfW, -len * 0.875f)
         close()
       }
-      canvas.drawPath(vPath, fillPaint)
-      canvas.drawLine(-vHalfW, vTopY, 0f, vApexY, outlinePaint)
-      canvas.drawLine(0f, vApexY, vHalfW, vTopY, outlinePaint)
+      canvas.drawPath(neckCutPath, fillPaint)
+      val curveOutline = Path().apply {
+        moveTo(-vHalfW, -len * 0.875f)
+        quadTo(0f, vCtrlY, vHalfW, -len * 0.875f)
+      }
+      canvas.drawPath(curveOutline, outlinePaint)
     }
     when (style.outfit) {
       CharacterOutfit.VEST_LUNGI -> {
@@ -1570,12 +1575,12 @@ object VectorCharacterRenderer {
         }
       }
       CharacterOutfit.KURTA_DHOTI, CharacterOutfit.GAMCHA_KURTA -> {
-        // Centered V-cut kurta neckline + vertical button placket
-        drawCenteredVNeck()
+        // Centered small round kurta neckline + vertical button placket
+        drawCenteredRoundNeck()
         canvas.drawLine(0f, vApexY, 0f, -len * 0.36f, outlinePaint)
         fillPaint.color = accent
         for (bi in 0..2) {
-          canvas.drawCircle(0f, -len * (0.58f - bi * 0.10f), h * 0.0065f, fillPaint)
+          canvas.drawCircle(0f, -len * (0.68f - bi * 0.12f), h * 0.0065f, fillPaint)
         }
       }
       CharacterOutfit.SAREE_TRADITIONAL, CharacterOutfit.BRIDE_LEHENGA -> {
@@ -1872,15 +1877,15 @@ object VectorCharacterRenderer {
           val syTop = -len * (0.86f - si * 0.18f)
           canvas.drawRect(backHipX * 1.15f, syTop, frontBellyX * 1.15f, syTop + len * 0.075f, fillPaint)
         }
-        drawCenteredVNeck()
+        drawCenteredRoundNeck()
       }
       else -> {
-        // Clean centered V-neck cut directly beneath the neck matching user sketch
-        drawCenteredVNeck()
+        // Clean small rounded collar cut directly beneath the neck
+        drawCenteredRoundNeck()
       }
     }
 
-    // Centered vertical button placket ("button wali patti") starting cleanly below the V-neck apex
+    // Centered vertical button placket ("button wali patti") starting cleanly below the rounded collar
     val drawsButtonPlacket = style.outfit in setOf(
       CharacterOutfit.CASUAL, CharacterOutfit.CHECK_SHIRT, CharacterOutfit.TSHIRT_SHORTS,
       CharacterOutfit.STRIPED_TEE, CharacterOutfit.POLICE_DAROGA, CharacterOutfit.POLICE_SIPAHI,
@@ -1898,7 +1903,7 @@ object VectorCharacterRenderer {
       canvas.drawRoundRect(pattiRect, 3f, 3f, trimP)
       val btnR = (h * 0.0062f).coerceIn(1.5f, 3.4f)
       for (bi in 0..2) {
-        val by = -len * (0.56f - bi * 0.15f)
+        val by = -len * (0.66f - bi * 0.16f)
         fillPaint.color = darken(shirt, 0.52f)
         canvas.drawCircle(frontX, by, btnR * 1.15f, fillPaint)
         fillPaint.color = Color.argb(alphaInt, 248, 250, 252)
@@ -1936,15 +1941,15 @@ object VectorCharacterRenderer {
     // Crisp comic ink outline on torso (deterministic sketch/marker/flat styles supported)
     ComicCharacterPartPainters.drawArtOutline(canvas, torsoPath, outlinePaint, style.artStyle, seed = 3.6f)
 
-    // Seamless centered V-neck bridge over the top collar outline so neck flows straight into the body
-    val usesCenteredVNeck = style.outfit in setOf(
+    // Seamless centered rounded neck bridge over the top collar outline so neck flows straight into the body
+    val usesCenteredRoundNeck = style.outfit in setOf(
       CharacterOutfit.CASUAL, CharacterOutfit.CHECK_SHIRT, CharacterOutfit.TSHIRT_SHORTS,
       CharacterOutfit.STRIPED_TEE, CharacterOutfit.KURTA_DHOTI, CharacterOutfit.GAMCHA_KURTA,
       CharacterOutfit.SALWAR_KAMEEZ, CharacterOutfit.POLICE_DAROGA, CharacterOutfit.POLICE_SIPAHI,
       CharacterOutfit.DRIVER_UNIFORM, CharacterOutfit.FAUJI_CAMO, CharacterOutfit.GROOM_SHERWANI,
       CharacterOutfit.RAJA_ROYAL,
     )
-    if (usesCenteredVNeck) {
+    if (usesCenteredRoundNeck) {
       fillPaint.colorFilter = null
       fillPaint.alpha = alphaInt
       val neckBaseShade = darken(skin, 0.88f)
@@ -1953,13 +1958,17 @@ object VectorCharacterRenderer {
       val bridgePath = Path().apply {
         moveTo(-vHalfW, openNeckTop)
         lineTo(vHalfW, openNeckTop)
-        lineTo(0f, vApexY)
+        lineTo(vHalfW, -len * 0.875f)
+        quadTo(0f, vCtrlY, -vHalfW, -len * 0.875f)
         close()
       }
       canvas.drawPath(bridgePath, fillPaint)
       fillPaint.shader = null
-      canvas.drawLine(-vHalfW, -len * 0.875f, 0f, vApexY, outlinePaint)
-      canvas.drawLine(0f, vApexY, vHalfW, -len * 0.875f, outlinePaint)
+      val curveOutline = Path().apply {
+        moveTo(-vHalfW, -len * 0.875f)
+        quadTo(0f, vCtrlY, vHalfW, -len * 0.875f)
+      }
+      canvas.drawPath(curveOutline, outlinePaint)
     }
 
     // Gamcha (checkered red/accent scarf) draped over shoulder with swaying tail

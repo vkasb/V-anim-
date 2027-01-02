@@ -449,7 +449,7 @@ class RigForgeUnitTest {
 
         // 1. Exact human bone lengths & zero waist gap
         assertEquals(0.270f * h, solved.bones[BoneId.TORSO]!!.lengthPx, 0.05f)
-        assertEquals(0.036f * h, solved.bones[BoneId.NECK]!!.lengthPx, 0.05f)
+        assertEquals(0.022f * h, solved.bones[BoneId.NECK]!!.lengthPx, 0.05f)
         assertEquals(0.205f * h, solved.bones[BoneId.HEAD]!!.lengthPx, 0.05f)
         assertEquals(0.132f * h, solved.bones[BoneId.UPPER_ARM_L]!!.lengthPx, 0.05f)
         assertEquals(0.122f * h, solved.bones[BoneId.LOWER_ARM_L]!!.lengthPx, 0.05f)
